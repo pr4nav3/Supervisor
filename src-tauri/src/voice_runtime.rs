@@ -572,17 +572,18 @@ fn extract_zip(archive_path: &Path, out_dir: &Path, cancel: &AtomicBool) -> Resu
             return Err(DOWNLOAD_CANCELLED.to_string());
         }
         let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
-        let Some(relative) = safe_relative_path(entry.name()) else {
+        let name = entry.name().map_err(|error| error.to_string())?.into_owned();
+        let Some(relative) = safe_relative_path(&name) else {
             return Err(format!(
                 "The voice engine download contains an unsafe path: {}",
-                entry.name()
+                name
             ));
         };
         // A link extracted earlier must not become a way out: nothing is written through one.
         if passes_through_link(out_dir, &relative) {
             return Err(format!(
                 "The voice engine download writes through a link: {}",
-                entry.name()
+                name
             ));
         }
         let out_path = out_dir.join(&relative);
@@ -602,13 +603,13 @@ fn extract_zip(archive_path: &Path, out_dir: &Path, cancel: &AtomicBool) -> Resu
             if !symlink_stays_inside(&relative, &target) {
                 return Err(format!(
                     "The voice engine download contains an unsafe link: {} -> {target}",
-                    entry.name()
+                    name
                 ));
             }
             #[cfg(unix)]
             std::os::unix::fs::symlink(&target, &out_path).map_err(|error| error.to_string())?;
             #[cfg(not(unix))]
-            return Err(format!("The voice engine download contains a link: {}", entry.name()));
+            return Err(format!("The voice engine download contains a link: {}", name));
             #[cfg(unix)]
             continue;
         }
