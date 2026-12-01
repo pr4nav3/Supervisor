@@ -216,7 +216,7 @@ function renderFirstRunBody(step: FirstRunStep, back: string): string {
   if (step === "access") {
     const missing = accessibilityMissing();
     return `
-      <p class="first-run-copy">That's how it tells YouTube from Google Docs. Only the address is read, never the page, and nothing leaves this Mac.</p>
+      <p class="first-run-copy">That's how it tells YouTube from Google Docs. Supervisor reads only the address of the window in front, only while a session runs, never the page, and nothing leaves this Mac.</p>
       <section class="panel first-run-block">
         <div class="setting-row">
           <span>Accessibility</span>
