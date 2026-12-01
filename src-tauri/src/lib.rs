@@ -288,7 +288,7 @@ fn get_settings(state: State<'_, AppState>) -> Result<SessionSettings, String> {
 struct CaptureAccess {
     platform: &'static str,
     permissions: activity::CapturePermissions,
-    /// macOS granted Accessibility to an earlier build and no longer honours it: System
+    /// macOS granted Accessibility to an earlier build and no longer honors it: System
     /// Settings still lists Supervisor as allowed, but every read fails. Happens when a build
     /// is signed differently from the one that was allowed. Only removing Supervisor from the
     /// list and adding it again fixes it, so the user has to be told exactly that.

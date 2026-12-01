@@ -285,7 +285,7 @@ function renderVoiceHelpModal(): string {
           </div>
           <button class="small-button" type="button" data-action="close-voice-help">Close</button>
         </div>
-        <p>Supervisor reminds you with short spoken lines. Record anyone for about twenty seconds, generate their lines once, and from then on they play instantly, offline.</p>
+        <p>Supervisor reminds you with short spoken lines. Record anyone for about twenty seconds and generate their lines once. After that the lines are files on this computer, ready to play.</p>
         <ol class="voice-help-steps">
           <li><strong>Record a voice.</strong> Press + New voice and read the prompt aloud. The starter voices come ready.</li>
           <li><strong>Pick a personality.</strong> It's what the voice says, from Gentle to Stern, or one you write. Each has lines for when you get distracted, when your phone or watch shows up, and when a round or session ends.</li>
@@ -488,7 +488,7 @@ function renderVoiceInfoModal(): string {
           ${
             profileId
               ? `<button class="danger" type="button" data-action="confirm-delete-voice" data-profile-id="${attr(profileId)}">Delete voice</button>`
-              : `<p class="voice-info-note">Starter voices stay on this device.</p>`
+              : `<p class="voice-info-note">Starter voices stay on this computer.</p>`
           }
           <button class="primary" type="button" data-action="close-voice-info">Done</button>
         </div>
@@ -699,7 +699,7 @@ async function pollDownload(): Promise<void> {
       voiceBusy = null;
       await refreshVoiceStatus(false);
       render();
-      showFeedback("Download cancelled");
+      showFeedback("Download canceled");
       return;
     }
     if (download.phase === "error") {
@@ -1779,7 +1779,7 @@ export function cleanSlug(value: string): string {
 
 function defaultVoiceName(): string {
   const count = voiceBackend?.profiles.length ?? 0;
-  return `Custom Local ${count + 1}`;
+  return `Voice ${count + 1}`;
 }
 
 function recordingDurationSeconds(): number {

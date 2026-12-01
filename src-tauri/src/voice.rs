@@ -407,7 +407,7 @@ impl VoiceWorker {
                 }
                 drop(live);
                 self.kill();
-                return Err("voice generation cancelled".to_string());
+                return Err("Generating was canceled.".to_string());
             }
             if started.elapsed() >= MAX_VOICE_GENERATION {
                 if let Some(killer) = &killer {
@@ -438,7 +438,7 @@ impl VoiceWorker {
             drop(live);
             self.kill();
             return Err(if cancelled {
-                "voice generation cancelled".to_string()
+                "Generating was canceled.".to_string()
             } else {
                 failure
             });
@@ -938,7 +938,7 @@ pub fn delete_profile(
     let root = voice_root(app)?;
     let id = clean_id(&profile_id)?;
     if is_starter_profile(&id) {
-        return Err("Starter voices stay on this device.".into());
+        return Err("Starter voices stay on this computer.".into());
     }
     let dir = profile_dir(&root, &id);
     if dir.exists() {
@@ -1909,7 +1909,7 @@ fn validate_phrases(phrases: &[VoicePhraseInput]) -> Result<(), String> {
     for phrase in phrases {
         clean_id(&phrase.id)?;
         if phrase.text.trim().is_empty() {
-            return Err(format!("Line {} has no text.", phrase.id));
+            return Err("One of the lines has no words. Edit it, then generate again.".to_string());
         }
     }
     Ok(())

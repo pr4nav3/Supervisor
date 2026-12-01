@@ -64,11 +64,11 @@ function accessibilityMissing(): boolean {
   return captureAccess?.platform === "macos" && captureAccess.permissions.accessibility === "missing";
 }
 
-/** How to get Accessibility back. A grant macOS stopped honouring after an update still shows
+/** How to get Accessibility back. A grant macOS stopped honoring after an update still shows
  *  as allowed, and switching it off and on does nothing: the entry has to be made again. */
 function accessibilityHowTo(): string {
   return captureAccess?.accessibility_lost
-    ? "If Supervisor is already on in the list, macOS stopped honouring it when Supervisor was updated: remove it with the minus button, then add it again with plus. If it is off, turn it on."
+    ? "If Supervisor is already on in the list, macOS stopped honoring it when Supervisor was updated: remove it with the minus button, then add it again with plus. If it is off, turn it on."
     : "Turn Supervisor on in the Accessibility list.";
 }
 
@@ -257,7 +257,7 @@ function renderFirstRunBody(step: FirstRunStep, back: string): string {
     const voice = practiceVoiceName();
     if (!target) {
       return `
-        <p class="first-run-copy">There's nothing on your distractions list to practise with. Go back and add one.</p>
+        <p class="first-run-copy">There's nothing on your distractions list to practice with. Go back and add one.</p>
         <div class="first-run-actions">${back}<span></span></div>
       `;
     }
@@ -284,7 +284,7 @@ function renderFirstRunBody(step: FirstRunStep, back: string): string {
     `;
   }
   return `
-    <p class="first-run-copy">Start a session whenever you want to focus: press Start Focus Session on the Session tab.</p>
+    <p class="first-run-copy">Start a session whenever you want to focus: press <b>Start focus session</b> on the Session tab.</p>
     <p class="first-run-where">Everything you set up is in Settings, and finished sessions show up in History.</p>
     <div class="first-run-actions"><span></span><button class="primary" type="button" data-action="first-run-close">Done</button></div>
   `;

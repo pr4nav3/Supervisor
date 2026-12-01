@@ -44,7 +44,7 @@ export function renderPreflightModal(): string {
         <div class="preflight-main">
           <label class="preflight-goal">
             <span>What are you working on?</span>
-            <input id="preflight-goal" maxlength="120" value="${attr(draft.goal)}" placeholder="Finish the Supervisor UI overhaul" autofocus />
+            <input id="preflight-goal" maxlength="120" value="${attr(draft.goal)}" placeholder="Finish the first draft" autofocus />
           </label>
 
           <div class="mode-tabs" role="group" aria-label="Session kind">
