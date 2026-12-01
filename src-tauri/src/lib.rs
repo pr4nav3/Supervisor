@@ -853,6 +853,13 @@ fn sessions(state: &AppState) -> std::sync::MutexGuard<'_, SessionManager> {
 
 /// One turn of a background loop. A panic inside is logged and swallowed, so the thread goes on
 /// to its next turn instead of dying with the UI still showing a session nothing tracks.
+/// An error for the screen: `message` is the sentence the person reads; `detail` (an OS or
+/// parser error, a path) goes to log.txt, which Report a problem attaches.
+pub(crate) fn plain(message: &str, detail: impl std::fmt::Display) -> String {
+    eprintln!("{message} ({detail})");
+    message.to_string()
+}
+
 pub(crate) fn guarded(name: &str, body: impl FnOnce()) {
     if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
         let message = payload

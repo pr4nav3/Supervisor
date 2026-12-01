@@ -19,6 +19,8 @@ const STAGING_DIR: &str = "staging";
 const PREVIOUS_DIR: &str = "previous";
 const INSTALL_FILE: &str = "install.json";
 pub(crate) const DOWNLOAD_CANCELLED: &str = "download cancelled";
+/// The published list of engines failed a check; which check goes to the log.
+const ENGINE_LIST_DAMAGED: &str = "The voice engine list is damaged. Try again later.";
 /// No whole-request timeout: a gigabyte on a slow line takes as long as it takes. A stall is
 /// what ends an attempt, and the next one resumes from the partial file.
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -390,26 +392,22 @@ fn select_runtime_asset(
         .filter(|runtime| runtime.target == target);
     let asset = matches
         .next()
-        .ok_or_else(|| format!("The voice engine is not available for this computer yet ({target})."))?;
+        .ok_or_else(|| crate::plain("The voice engine is not available for this kind of computer yet.", target))?;
     if matches.next().is_some() {
-        return Err(format!(
-            "The voice engine list is damaged: duplicate target {target}."
-        ));
+        return Err(crate::plain(ENGINE_LIST_DAMAGED, format!("duplicate target {target}")));
     }
     if asset.bytes == 0 {
-        return Err(format!("The voice engine list is damaged: {target} has an invalid byte count."));
+        return Err(crate::plain(ENGINE_LIST_DAMAGED, format!("{target} has an invalid byte count")));
     }
     if asset.sha256.len() != 64 || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(format!("The voice engine list is damaged: {target} has an invalid checksum."));
+        return Err(crate::plain(ENGINE_LIST_DAMAGED, format!("{target} has an invalid checksum")));
     }
     if !asset.url.starts_with("https://") {
-        return Err(format!("The voice engine list is damaged: {target} must use HTTPS."));
+        return Err(crate::plain(ENGINE_LIST_DAMAGED, format!("{target} must use HTTPS")));
     }
     let executable = asset.executable.clone().unwrap_or_else(default_executable);
     if safe_relative_path(&executable).is_none() {
-        return Err(format!(
-            "The voice engine list is damaged: {target} has an unsafe executable path."
-        ));
+        return Err(crate::plain(ENGINE_LIST_DAMAGED, format!("{target} has an unsafe executable path")));
     }
 
     Ok(asset.clone())
@@ -479,7 +477,7 @@ fn install_archive(
         let executable_path = staging.join(&executable);
         if !executable_path.is_file() {
             let _ = fs::remove_dir_all(&staging);
-            return Err(format!("The voice engine download is missing its program ({executable})."));
+            return Err(crate::plain("The voice engine download is incomplete. Try again.", executable));
         }
         make_executable(&executable_path)?;
 
@@ -931,15 +929,11 @@ new bytes!"
         assert!(select_runtime_asset(&manifest, &target).is_ok());
 
         manifest.runtimes.push(manifest.runtimes[0].clone());
-        assert!(select_runtime_asset(&manifest, &target)
-            .unwrap_err()
-            .contains("duplicate target"));
+        assert_eq!(select_runtime_asset(&manifest, &target).unwrap_err(), ENGINE_LIST_DAMAGED);
 
         manifest.runtimes.pop();
         manifest.runtimes[0].executable = Some("../worker".to_string());
-        assert!(select_runtime_asset(&manifest, &target)
-            .unwrap_err()
-            .contains("unsafe executable"));
+        assert_eq!(select_runtime_asset(&manifest, &target).unwrap_err(), ENGINE_LIST_DAMAGED);
     }
 
     #[test]
@@ -1026,7 +1020,7 @@ new bytes!"
         )
         .unwrap_err();
 
-        assert!(error.contains("missing its program"));
+        assert!(error.contains("incomplete"));
         assert_eq!(fs::read(current.join("keep.txt")).unwrap(), b"keep");
 
         let _ = fs::remove_dir_all(root);

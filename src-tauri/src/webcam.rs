@@ -164,7 +164,7 @@ impl WebcamPreview {
         let mut slot = self
             .child
             .lock()
-            .map_err(|_| "webcam lock unavailable".to_string())?;
+            .map_err(|_| "Supervisor needs a restart before it can use the webcam again.".to_string())?;
         *slot = Some(child);
         Ok(())
     }
@@ -173,7 +173,7 @@ impl WebcamPreview {
         let mut slot = self
             .stop
             .lock()
-            .map_err(|_| "webcam lock unavailable".to_string())?;
+            .map_err(|_| "Supervisor needs a restart before it can use the webcam again.".to_string())?;
         slot.store(true, Ordering::SeqCst);
         let next = Arc::new(AtomicBool::new(false));
         *slot = Arc::clone(&next);
@@ -211,7 +211,7 @@ pub fn start_worker(
     let _one_start_at_a_time = state
         .starting
         .lock()
-        .map_err(|_| "webcam lock unavailable".to_string())?;
+        .map_err(|_| "Supervisor needs a restart before it can use the webcam again.".to_string())?;
     if state.is_running() && (state.is_preview() || !preview) {
         return Ok(());
     }
@@ -261,7 +261,7 @@ fn spawn_worker(
 
     let mut child = command
         .spawn()
-        .map_err(|error| format!("Could not start the camera: {error}"))?;
+        .map_err(|error| crate::plain("Could not start the camera.", error))?;
     let stdout = child
         .stdout
         .take()
@@ -456,7 +456,7 @@ fn worker_command(app: &AppHandle) -> Result<Command, String> {
     let root = app
         .path()
         .resource_dir()
-        .map_err(|error| format!("Could not find Supervisor's install folder: {error}"))?
+        .map_err(|error| crate::plain("Supervisor's webcam files are missing. Reinstall Supervisor.", error))?
         .join("webcam");
     let worker = root
         .join("worker")

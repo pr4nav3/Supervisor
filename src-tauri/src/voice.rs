@@ -415,7 +415,7 @@ impl VoiceWorker {
                 }
                 drop(live);
                 self.kill();
-                return Err("voice generation timed out".to_string());
+                return Err("The voice engine took too long. Try the line again.".to_string());
             }
             if let Some(used) = process_tree_ram(pid).filter(|&used| used > peak) {
                 peak = used;
@@ -451,7 +451,7 @@ impl VoiceWorker {
             Err(error) => {
                 drop(live);
                 self.kill();
-                return Err(format!("The voice engine sent an unreadable reply: {error}"));
+                return Err(crate::plain("The voice engine sent a reply Supervisor could not read. Try again.", error));
             }
         };
         self.inner
@@ -737,7 +737,7 @@ pub fn start_model_download(
     {
         let download = state
             .lock()
-            .map_err(|_| "voice download state unavailable".to_string())?;
+            .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
         if matches!(
             download.phase,
             VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading | VoiceDownloadPhase::Cancelling
@@ -754,7 +754,7 @@ pub fn start_model_download(
     {
         let mut download = state
             .lock()
-            .map_err(|_| "voice download state unavailable".to_string())?;
+            .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
         download.phase = VoiceDownloadPhase::Checking;
         download.downloaded_bytes = 0;
         download.started_downloaded_bytes = 0;
@@ -790,7 +790,7 @@ pub fn start_model_download(
                 }
             })
         }))
-        .unwrap_or_else(|_| Err("the download stopped unexpectedly".to_string()));
+        .unwrap_or_else(|_| Err("The download stopped. Try again.".to_string()));
 
         if let Ok(mut download) = download_state.lock() {
             download.current_file = None;
@@ -825,7 +825,7 @@ pub fn start_model_download(
 
     let download = state
         .lock()
-        .map_err(|_| "voice download state unavailable".to_string())?;
+        .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
     Ok(download_snapshot(&download, &root))
 }
 
@@ -838,6 +838,10 @@ pub fn engine_installed(app: &AppHandle) -> bool {
 fn engine_installed_at(root: &Path) -> bool {
     model_status(root).installed && voice_runtime::status(root).installed
 }
+
+/// A poisoned lock: a background thread crashed holding it. Only a restart clears it.
+const RESTART_FOR_DOWNLOADS: &str = "Supervisor needs a restart before it can download the voice engine again.";
+const RESTART_FOR_RECORDING: &str = "Supervisor needs a restart before it can record again.";
 
 const UPDATE_CHECK_FILE: &str = "last-update-check";
 
@@ -899,7 +903,7 @@ pub fn model_download_snapshot(
     let root = voice_root(app)?;
     let download = state
         .lock()
-        .map_err(|_| "voice download state unavailable".to_string())?;
+        .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
     Ok(download_snapshot(&download, &root))
 }
 
@@ -910,7 +914,7 @@ pub fn cancel_model_download(
     let root = voice_root(app)?;
     let mut download = state
         .lock()
-        .map_err(|_| "voice download state unavailable".to_string())?;
+        .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
     if matches!(download.phase, VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading) {
         download.phase = VoiceDownloadPhase::Cancelling;
         download.current_file = None;
@@ -991,7 +995,7 @@ pub fn start_recording(
     fs::create_dir_all(recordings_dir(&root)).map_err(|error| error.to_string())?;
     let mut recording = state
         .lock()
-        .map_err(|_| "voice recording state unavailable".to_string())?;
+        .map_err(|_| RESTART_FOR_RECORDING.to_string())?;
     if recording.phase == VoiceRecordingPhase::Recording {
         return Ok(recording_snapshot(&recording));
     }
@@ -1020,7 +1024,7 @@ pub fn stop_recording(
     let command = {
         let mut recording = state
             .lock()
-            .map_err(|_| "voice recording state unavailable".to_string())?;
+            .map_err(|_| RESTART_FOR_RECORDING.to_string())?;
         if recording.phase != VoiceRecordingPhase::Recording {
             return Ok(recording_snapshot(&recording));
         }
@@ -1029,7 +1033,7 @@ pub fn stop_recording(
     let Some(command) = command else {
         let mut recording = state
             .lock()
-            .map_err(|_| "voice recording state unavailable".to_string())?;
+            .map_err(|_| RESTART_FOR_RECORDING.to_string())?;
         recording.phase = VoiceRecordingPhase::Error;
         recording.error = Some("Recording stream was not available.".to_string());
         return Ok(recording_snapshot(&recording));
@@ -1051,7 +1055,7 @@ pub fn stop_recording(
 
     let mut recording = state
         .lock()
-        .map_err(|_| "voice recording state unavailable".to_string())?;
+        .map_err(|_| RESTART_FOR_RECORDING.to_string())?;
     recording.started_at = None;
     match clip {
         Ok(clip) => {
@@ -1078,7 +1082,7 @@ pub fn clear_recording(
     let command = {
         let mut recording = state
             .lock()
-            .map_err(|_| "voice recording state unavailable".to_string())?;
+            .map_err(|_| RESTART_FOR_RECORDING.to_string())?;
         recording.command.take()
     };
     if let Some(command) = command {
@@ -1089,7 +1093,7 @@ pub fn clear_recording(
 
     let mut recording = state
         .lock()
-        .map_err(|_| "voice recording state unavailable".to_string())?;
+        .map_err(|_| RESTART_FOR_RECORDING.to_string())?;
     if let Some(last) = recording.last.take() {
         let _ = fs::remove_file(last.path);
     }
@@ -1452,7 +1456,7 @@ fn download_model_files(
         }
         if hash != file.sha256 {
             let _ = fs::remove_file(&tmp);
-            return Err(format!("The download of {} was damaged. Try again.", file.path));
+            return Err(crate::plain("Part of the download was damaged. Try again.", file.path));
         }
         if target.exists() {
             fs::remove_file(&target).map_err(|error| error.to_string())?;
@@ -1923,7 +1927,7 @@ fn clean_id(value: &str) -> Result<String, String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
     {
-        return Err(format!("invalid id: {value}"));
+        return Err(crate::plain("That line's id is not valid.", value));
     }
     Ok(trimmed.to_string())
 }
@@ -2083,14 +2087,15 @@ impl Drop for ClearOnDrop<'_> {
     }
 }
 
-/// The EOF message plus the worker's last stderr line, so a startup failure says why.
+/// The person reads that the engine stopped; its last stderr line goes to the log, so a
+/// startup failure can still be traced.
 fn worker_stopped(tail: &Mutex<Vec<u8>>) -> String {
     let text = tail
         .lock()
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default();
     match text.lines().rev().find(|line| !line.trim().is_empty()) {
-        Some(line) => format!("The voice engine stopped: {}", line.trim().chars().take(200).collect::<String>()),
+        Some(line) => crate::plain("The voice engine stopped.", line.trim().chars().take(200).collect::<String>()),
         None => "The voice engine stopped.".to_string(),
     }
 }
