@@ -444,7 +444,6 @@ function renderRecordingModal(): string {
                     <button type="button" data-action="rerecord-voice">Re-record</button>
                     <button class="primary" type="button" data-action="save-recorded-voice" ${canSave ? "" : "disabled"}>Save voice</button>
                   </div>
-                  <p class="quiet">Saving is instant. You pick which lines to generate next.</p>
                 </section>
               `
               : ""

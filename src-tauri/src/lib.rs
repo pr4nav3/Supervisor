@@ -185,6 +185,15 @@ fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSna
     Ok(snapshot)
 }
 
+/// The practice's reminder was answered: the practice is over, and Supervisor comes to the
+/// front so the person sees Getting started finish.
+#[tauri::command]
+fn finish_practice(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+    let snapshot = stop_session(app.clone(), state)?;
+    show_main_window(&app);
+    Ok(snapshot)
+}
+
 #[tauri::command]
 async fn flag_current_distracting(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
@@ -978,6 +987,7 @@ pub fn run() {
             resume_session,
             snooze_session,
             stop_session,
+            finish_practice,
             flag_current_distracting,
             allow_current_for_session,
             get_history,

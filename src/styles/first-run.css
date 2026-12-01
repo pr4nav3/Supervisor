@@ -178,14 +178,6 @@
   color: var(--sv-muted);
 }
 
-.reminder-preview-foot {
-  margin: 0;
-  padding-top: 10px;
-  border-top: 1px solid color-mix(in srgb, var(--sv-ink) 25%, transparent);
-  color: var(--sv-muted);
-  font-size: var(--sv-type-4);
-}
-
 /* While the practice runs: what Supervisor sees right now. */
 .practice-live {
   display: grid;

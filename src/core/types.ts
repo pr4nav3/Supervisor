@@ -120,6 +120,8 @@ export interface CurrentSession {
   elapsed_seconds: number;
   remaining_seconds: number;
   strictness: Strictness;
+  /** The Getting started practice: the card's buttons end it and bring Supervisor back. */
+  practice: boolean;
   status: SessionStatus;
   snoozed_until_seconds: number | null;
   metrics: SessionMetrics;

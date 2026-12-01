@@ -263,7 +263,7 @@ function renderFirstRunBody(step: FirstRunStep, back: string): string {
     }
     if (!practice) {
       return `
-        <p class="first-run-copy">Press <b>Start practice</b>, then open <b>${escapeHtml(target)}</b> and leave it open. About 30 seconds later, a reminder pops up on your screen${voice ? `, and ${escapeHtml(voice)} tells you to get back to work` : ""}.</p>
+        <p class="first-run-copy">Press <b>Start practice</b>, then open <b>${escapeHtml(target)}</b> and leave it open. About 20 seconds later, a reminder pops up on your screen${voice ? `, and ${escapeHtml(voice)} tells you to get back to work` : ""}.</p>
         ${renderReminderPreview(target, voice)}
         ${practiceNeedsAccessibility() ? `<p class="first-run-where">Supervisor can't tell one website from another until Accessibility is allowed (step 1), so this practice can't catch ${escapeHtml(target)} yet. Go back and allow it, or add an app to the list.</p>` : ""}
         <div class="first-run-actions">${back}<button class="primary" type="button" data-action="first-run-practice">Start practice</button></div>
@@ -272,7 +272,7 @@ function renderFirstRunBody(step: FirstRunStep, back: string): string {
     if (!practice.caught) {
       // The poll rebuilds the layer when the browser in front changes, so the notice tracks it.
       return `
-        <p class="first-run-copy">Open <b>${escapeHtml(target)}</b> and leave it open. Supervisor notices after about 30 seconds.</p>
+        <p class="first-run-copy">Open <b>${escapeHtml(target)}</b> and leave it open. Supervisor notices after about 20 seconds.</p>
         ${renderPracticeLive(snapshot?.current ?? null, target)}
         ${renderUnreadableBrowserNotice(snapshot?.current?.unreadable_browser ?? null)}
         <div class="first-run-actions"><span></span><button type="button" data-action="first-run-end-practice">End practice</button></div>
@@ -307,7 +307,6 @@ function renderReminderPreview(target: string, voice: string | null): string {
       <dl class="reminder-preview-keys">
         <div><dt>Back to my task</dt><dd>Closes the reminder. Open any distraction again and a reminder will reappear.</dd></div>
         <div><dt>Allow once</dt><dd>Removes this website or app from your distractions list for this session, allowing you to use it freely.</dd></div>
-        <p class="reminder-preview-foot">To permanently remove something from distractions, go to Settings.</p>
       </dl>
     </div>
   `;
@@ -357,7 +356,7 @@ export function paintFirstRunLive(current: CurrentSession | null): void {
   }
 }
 
-/** A real session on the Strict setting, so the first nudge comes in about 30 seconds. */
+/** A real session with the practice's own timings: distracted at 5 seconds, the reminder at 20. */
 async function startPractice(): Promise<void> {
   const target = practiceTarget();
   if (!target || snapshot?.current) {

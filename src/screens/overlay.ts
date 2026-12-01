@@ -421,6 +421,15 @@ export async function overlayAction(action: string): Promise<void> {
     return;
   }
 
+  if (action === "dismiss-distraction" || action === "allow-session") {
+    // In the practice the card is the lesson: either answer ends it and brings Supervisor
+    // back, where Getting started shows its last step.
+    if (snapshot?.current?.practice) {
+      await invokeSnapshot("finish_practice", undefined, false);
+      return;
+    }
+  }
+
   if (action === "dismiss-distraction") {
     // The card's own distraction, which may no longer be the one in front.
     const live = snapshot?.current;

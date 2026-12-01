@@ -23,6 +23,16 @@ const CAMERA_STALE_AFTER: Duration = Duration::from_secs(3);
 const CAMERA_AWAY_AFTER: Duration = Duration::from_secs(60);
 /// A span state of its own, apart from the focus states: the phone outranks the window.
 const PHONE_STATE: &str = "phone";
+/// The start source the Getting started practice sends.
+const PRACTICE_SOURCE: &str = "practice";
+/// The practice is short and the person is waiting for the reminder: distracted at five
+/// seconds, the reminder at twenty, which is quick to see and still long enough to show the
+/// yellow "open" stage before it.
+const PRACTICE_FOCUS: FocusConfig = FocusConfig {
+    distracted_after_seconds: 5,
+    nudge_after_seconds: 20,
+    nudge_cooldown_seconds: 90,
+};
 /// A browser whose address can't be read is named to the user after this long in front, and
 /// the notice goes after another app has been in front this long, so a quick switch doesn't
 /// flicker it.
@@ -274,7 +284,8 @@ impl SessionManager {
                 }),
             None => 0,
         };
-        let mut session = Session::new(session_id, goal, duration_seconds, strictness, rules, exceptions, now);
+        let practice = input.source.as_deref() == Some(PRACTICE_SOURCE);
+        let mut session = Session::new(session_id, goal, duration_seconds, strictness, practice, rules, exceptions, now);
         session.persist_event(now, "start", input.source.as_deref(), self.storage.as_ref());
         for rule in session.exceptions.clone() {
             session.persist_event(now, "allowed", Some(&allowed_detail(&rule)), self.storage.as_ref());
@@ -617,6 +628,8 @@ struct Session {
     rules: Vec<AppRule>,
     exceptions: Vec<AppRule>,
     engine: FocusEngine,
+    /// The Getting started practice: its own timings, and the card's buttons end it.
+    practice: bool,
     last_accounted_at: Duration,
     /// The state of Supervisor's own window while it is in front (Focused or Idle).
     supervisor_state: Option<FocusState>,
@@ -701,17 +714,20 @@ impl Session {
         goal: String,
         duration_seconds: u64,
         strictness: Strictness,
+        practice: bool,
         rules: Vec<AppRule>,
         exceptions: Vec<AppRule>,
         now: Duration,
     ) -> Self {
-        let mut engine = FocusEngine::new(strictness.focus_config(), rules.clone());
+        let config = if practice { PRACTICE_FOCUS } else { strictness.focus_config() };
+        let mut engine = FocusEngine::new(config, rules.clone());
         engine.set_exceptions(exceptions.clone());
         Self {
             id,
             goal,
             duration_seconds,
             strictness,
+            practice,
             status: SessionStatus::Active,
             started_at_seconds: now.as_secs(),
             snoozed_until_seconds: None,
@@ -1266,6 +1282,7 @@ impl Session {
             elapsed_seconds,
             remaining_seconds: self.duration_seconds.saturating_sub(elapsed_seconds),
             strictness: self.strictness,
+            practice: self.practice,
             status: self.status,
             snoozed_until_seconds: self.snoozed_until_seconds,
             metrics: self.metrics.clone(),
@@ -1546,7 +1563,7 @@ impl Session {
         // A phone is a new distraction, so its first reminder plays with its card whatever the
         // window reminders' cooldown; but only once per cooldown, or a phone picked up again
         // (or a detector dropout) would bring a reminder every few seconds.
-        let cooldown = self.strictness.focus_config().nudge_cooldown_seconds;
+        let cooldown = self.focus_config().nudge_cooldown_seconds;
         let first = !self.camera.phone_nudged
             && !self.engine.is_muted()
             && self.camera.last_phone_nudge_at.is_none_or(|at| now.saturating_sub(at).as_secs() >= cooldown);
@@ -1563,7 +1580,11 @@ impl Session {
     /// A phone in hand is a distraction with no doubt about it, so it skips the long wait a
     /// site gets: it is distracted, and nudged, after the strictness's Slipping grace.
     fn phone_grace_seconds(&self) -> u64 {
-        self.strictness.focus_config().distracted_after_seconds
+        self.focus_config().distracted_after_seconds
+    }
+
+    fn focus_config(&self) -> FocusConfig {
+        if self.practice { PRACTICE_FOCUS } else { self.strictness.focus_config() }
     }
 
     fn camera_status(&self, now: Duration) -> CameraStatus {
@@ -1750,6 +1771,8 @@ pub struct CurrentSession {
     pub elapsed_seconds: u64,
     pub remaining_seconds: u64,
     pub strictness: Strictness,
+    /// The Getting started practice: the card's buttons end it and bring Supervisor back.
+    pub practice: bool,
     pub status: SessionStatus,
     pub snoozed_until_seconds: Option<u64>,
     pub metrics: SessionMetrics,
@@ -3198,6 +3221,23 @@ mod tests {
 
     fn input(goal: &str, strictness: Strictness) -> StartSessionInput {
         input_minutes(goal, strictness, 25)
+    }
+
+    #[test]
+    fn the_practice_reminds_at_twenty_seconds_whatever_the_strictness_says() {
+        let mut manager = test_manager();
+        let mut input = input("Practice: open YouTube", Strictness::Gentle);
+        input.source = Some("practice".to_string());
+        manager.start(input, seconds(0));
+        assert!(manager.snapshot(seconds(0)).current.unwrap().practice);
+        record(&mut manager, site("youtube.com", 0.0), seconds(0));
+        let open = record(&mut manager, site("youtube.com", 0.0), seconds(3)).current.unwrap().focus.unwrap();
+        assert_eq!(open.state, FocusState::Suspicious);
+        let distracted = record(&mut manager, site("youtube.com", 0.0), seconds(6)).current.unwrap().focus.unwrap();
+        assert_eq!(distracted.state, FocusState::Distracted);
+        assert!(!distracted.should_nudge);
+        let reminded = record(&mut manager, site("youtube.com", 0.0), seconds(20)).current.unwrap().focus.unwrap();
+        assert!(reminded.should_nudge);
     }
 
     fn input_minutes(
