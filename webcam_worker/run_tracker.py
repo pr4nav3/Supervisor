@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List, Optional
 
@@ -48,10 +49,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--fps", type=float, default=2.0, help="watch rate while no phone is suspected")
-    parser.add_argument("--preview", action="store_true", help="include a jpeg in every line for the app")
-    parser.add_argument(
-        "--preview-fps", type=float, default=15.0, help="picture rate in preview mode; detection still runs at --fps"
-    )
+    parser.add_argument("--preview", action="store_true", help="send every camera frame as a jpeg for the app")
     parser.add_argument("--device", choices=["cpu", "gpu"], default="cpu")
     parser.add_argument("--self-test", action="store_true", help="load models, run one blank frame, exit")
     parser.add_argument("--models", type=Path, default=MODELS_DIR)
@@ -167,10 +165,32 @@ def main() -> int:
     # Read the newest frame, not one queued while the last frame was being checked.
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
-    last_size = None
     tracker_state = TrackerState.default()
-    # The preview sends pictures faster than it detects: between detections a frame goes out
-    # with the last labels and boxes, so the picture moves like video at the detection's cost.
+    last_size = None
+
+    def detect(frame):
+        nonlocal last_size
+        detections = object_detector.detect(frame)
+        phones = [b for b in detections if b.class_id == CELL_PHONE_CLASS]
+        persons = [b for b in detections if b.class_id == PERSON_CLASS]
+        # Present means a face or a person. A person already answers it, so the face pass
+        # only runs when nobody was found, or for the Settings preview that draws it.
+        face = None
+        if args.preview or not persons:
+            face, last_size = detect_face(face_detector, frame, last_size)
+        labels = compose_frame(
+            tracker_state,
+            face_in_frame=face is not None,
+            person_in_frame=bool(persons),
+            phone_raw=bool(phones),
+        )
+        return labels, face, phones, persons
+
+    # The preview sends every camera frame and detects on a second thread, so a detection
+    # (hundreds of milliseconds on a CPU) never holds the picture up. Between detections a
+    # frame goes out with the last labels and boxes.
+    detector = ThreadPoolExecutor(1) if args.preview else None
+    pending = None
     labels = None
     last_detect = 0.0
     face, phones, persons = None, [], []
@@ -188,36 +208,38 @@ def main() -> int:
             # Watch slowly; check fast while any recent frame looked like a phone, so it is
             # confirmed or cleared in about a second without paying the fast rate all session.
             detect_fps = BURST_FPS if tracker_state.phone.recent_hit() else args.fps
-            detect = labels is None or started - last_detect >= 1.0 / detect_fps
-            if detect:
-                last_detect = started
-                detections = object_detector.detect(frame)
-                phones = [b for b in detections if b.class_id == CELL_PHONE_CLASS]
-                persons = [b for b in detections if b.class_id == PERSON_CLASS]
-                # Present means a face or a person. A person already answers it, so the face pass
-                # only runs when nobody was found, or for the Settings preview that draws it.
-                face = None
-                if args.preview or not persons:
-                    face, last_size = detect_face(face_detector, frame, last_size)
-                labels = compose_frame(
-                    tracker_state,
-                    face_in_frame=face is not None,
-                    person_in_frame=bool(persons),
-                    phone_raw=bool(phones),
-                )
-            row = {"detected": detect, **labels}
-            if args.preview:
-                draw_boxes(frame, face, phones, persons)
-                row["jpeg"] = encode_preview(frame)
-            emit(row)
+            due = labels is None or started - last_detect >= 1.0 / detect_fps
+            detected = False
+            if detector is None:
+                if due:
+                    last_detect = started
+                    labels, face, phones, persons = detect(frame)
+                    detected = True
+            else:
+                if pending is not None and pending.done():
+                    labels, face, phones, persons = pending.result()
+                    pending = None
+                    detected = True
+                if due and pending is None:
+                    last_detect = started
+                    pending = detector.submit(detect, frame.copy())
+            if labels is not None:
+                row = {"detected": detected, **labels}
+                if args.preview:
+                    draw_boxes(frame, face, phones, persons)
+                    row["jpeg"] = encode_preview(frame)
+                emit(row)
 
-            rate = args.preview_fps if args.preview else detect_fps
-            leftover = 1.0 / rate - (time.monotonic() - started)
-            if leftover > 0:
-                time.sleep(leftover)
+            # The preview runs at the camera's own rate: read() waits for the next frame.
+            if detector is None:
+                leftover = 1.0 / detect_fps - (time.monotonic() - started)
+                if leftover > 0:
+                    time.sleep(leftover)
     except KeyboardInterrupt:
         pass
     finally:
+        if detector is not None:
+            detector.shutdown(wait=True, cancel_futures=True)
         cap.release()
     return 0
 

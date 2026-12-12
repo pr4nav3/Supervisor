@@ -803,7 +803,8 @@ fn stop_webcam_preview(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 /// Called for every reading, preview or not. Frames themselves never leave the webcam module
 /// except as the preview JPEG, which only the Settings page asks for and nothing stores.
 fn on_webcam_frame(app: &AppHandle, frame: &webcam::WebcamFrame) {
-    if frame.error.is_none() {
+    // A preview picture between detections repeats the last labels; only a detection is news.
+    if frame.error.is_none() && frame.detected {
         with_sessions(app, |sessions, now| {
             sessions.record_webcam(frame.phone_in_frame, frame.present, now);
         });

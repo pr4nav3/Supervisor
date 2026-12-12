@@ -270,13 +270,17 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
     void fireWebcamAlert();
   }
   if (settingsView === "webcam" && activeTab === "settings") {
-    paintWebcamDom();
+    // Pictures come at the camera's rate; the words change only when a detection lands.
+    if (frame.detected === false) {
+      paintWebcamPicture();
+    } else {
+      paintWebcamDom();
+    }
   }
 }
 
-export function paintWebcamDom(): void {
+function paintWebcamPicture(): void {
   const frame = webcamFrame;
-  const alerting = webcamWouldAlert(frame);
   const img = document.getElementById("webcam-preview") as HTMLImageElement | null;
   const wrap = document.getElementById("webcam-frame-wrap");
   // A frame from before the switch went off is not shown as live.
@@ -291,6 +295,12 @@ export function paintWebcamDom(): void {
       img.alt = "";
     }
   }
+}
+
+export function paintWebcamDom(): void {
+  const frame = webcamFrame;
+  const alerting = webcamWouldAlert(frame);
+  paintWebcamPicture();
   const title = document.getElementById("webcam-title");
   if (title) {
     title.textContent = webcamTitle(frame, alerting);

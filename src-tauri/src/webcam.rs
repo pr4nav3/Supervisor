@@ -14,10 +14,9 @@ const WORKER_EVENT: &str = "webcam-frame";
 /// Watch rate during a session. The worker jumps to its burst rate (5) from the first frame that
 /// looks like a phone, so with 3-of-5 smoothing a phone still shows up in about a second.
 const SESSION_FPS: &str = "2";
-/// The Settings preview detects at this rate (a phone still clears in about a second)…
+/// The Settings preview detects at this rate (a phone still clears in about a second), and
+/// sends every camera frame between detections, so the preview moves like video.
 const PREVIEW_DETECT_FPS: &str = "4";
-/// …and sends pictures at this rate between detections, so the preview looks like video.
-const PREVIEW_FPS: &str = "15";
 /// A worker that was sending frames and then goes this long without one is stuck (frozen camera
 /// driver). Frames come at least twice a second, so this is never just a slow frame.
 const STALL_AFTER: Duration = Duration::from_secs(15);
@@ -234,7 +233,7 @@ fn spawn_worker(
 
     let mut command = worker_command(&app)?;
     if preview {
-        command.arg("--preview").arg("--preview-fps").arg(PREVIEW_FPS);
+        command.arg("--preview");
     }
     command
         .arg("--fps")
