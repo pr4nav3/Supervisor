@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const SCHEMA_VERSION: i32 = 15;
+const SCHEMA_VERSION: i32 = 16;
 /// Weeks of history the Trends page and the attention-span chart can draw.
 /// Weeks the History card and the home page read; Trends itself reads every week.
 const TREND_WEEK_COUNT: usize = 8;
@@ -516,22 +516,9 @@ impl SessionStorage {
 
     /// Observed app labels plus the user's names, for rule chips and name editing.
     pub fn app_names(&self) -> Result<HashMap<String, String>, String> {
+        // Holds every observed app's latest label, so no second pass over the spans is needed.
         self.refresh_native_app_names()?;
-        let mut names = HashMap::new();
-        let mut stmt = self.conn.prepare(
-            "SELECT activity_key, label FROM span
-             WHERE kind = 'app' AND source != 'none' AND activity_key != ''
-             ORDER BY id DESC",
-        ).map_err(|error| error.to_string())?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-            .map_err(|error| error.to_string())?;
-        for row in rows {
-            let (key, label) = row.map_err(|error| error.to_string())?;
-            if !legacy_unidentified_window(&key) {
-                names.entry(key).or_insert(label);
-            }
-        }
-        names.extend(self.native_app_names.borrow().clone());
+        let mut names = self.native_app_names.borrow().clone();
         for (key, label) in names.iter_mut() {
             *label = app_identity::display_label(key, label);
         }
@@ -747,6 +734,16 @@ impl SessionStorage {
                 "BEGIN;
                  CREATE INDEX IF NOT EXISTS event_session ON event(session_id, at_offset_seconds);
                  PRAGMA user_version = 15;
+                 COMMIT;",
+            ).map_err(|error| error.to_string())?;
+        }
+        if version < 16 {
+            // Each app's latest label was found by scanning every span: a third of a second
+            // with two years of history, twice at every launch (both windows ask).
+            self.conn.execute_batch(
+                "BEGIN;
+                 CREATE INDEX IF NOT EXISTS span_app_latest ON span(activity_key, id) WHERE kind = 'app' AND source != 'none';
+                 PRAGMA user_version = 16;
                  COMMIT;",
             ).map_err(|error| error.to_string())?;
         }
@@ -3113,10 +3110,10 @@ mod tests {
         storage.conn.execute_batch("DROP INDEX event_session; PRAGMA user_version = 14;").unwrap();
         let reopened = SessionStorage::from_connection(storage.conn).unwrap();
         assert!(has_index(&reopened));
-        assert_eq!(version(&reopened), 15);
-        // A v15 database opens as it is.
+        assert_eq!(version(&reopened), SCHEMA_VERSION);
+        // A current database opens as it is.
         let again = SessionStorage::from_connection(reopened.conn).unwrap();
-        assert_eq!(version(&again), 15);
+        assert_eq!(version(&again), SCHEMA_VERSION);
         let report = again.get_session_report(id).unwrap();
         assert_eq!((report.focused_seconds, report.events.len()), (60, 1));
     }
@@ -3141,6 +3138,7 @@ mod tests {
             "table setting setting CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             "table site_name site_name CREATE TABLE site_name (key TEXT PRIMARY KEY, name TEXT NOT NULL)",
             "table span span CREATE TABLE span (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES session(id) ON DELETE CASCADE, app TEXT NOT NULL, category TEXT NOT NULL, state TEXT NOT NULL, started_offset_seconds INTEGER NOT NULL, seconds INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'app', activity_key TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'app')",
+            "index span_app_latest span CREATE INDEX span_app_latest ON span(activity_key, id) WHERE kind = 'app' AND source != 'none'",
             "index span_session span CREATE INDEX span_session ON span(session_id, started_offset_seconds)",
             "index sqlite_autoindex_app_identity_1 app_identity ",
             "index sqlite_autoindex_app_identity_2 app_identity ",
@@ -3148,7 +3146,28 @@ mod tests {
             "index sqlite_autoindex_setting_1 setting ",
             "index sqlite_autoindex_site_name_1 site_name ",
         ]);
-        assert_eq!(storage.conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(), 15);
+        assert_eq!(storage.conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(), 16);
+    }
+
+    #[test]
+    fn version_sixteen_finds_app_labels_through_an_index() {
+        let storage = SessionStorage::open_in_memory().unwrap();
+        let id = storage.insert_session("Kept", Strictness::Normal, "2026-11-01T12:00:00Z", 600).unwrap();
+        storage.insert_span(id, &app("Code"), "focused", 0, 60).unwrap();
+        storage.close_session(id, "2026-11-01T12:01:00Z", "stopped", 60).unwrap();
+        let names = storage.app_names().unwrap();
+        storage.conn.execute_batch("DROP INDEX span_app_latest; PRAGMA user_version = 15;").unwrap();
+        let reopened = SessionStorage::from_connection(storage.conn).unwrap();
+        let plan: Vec<String> = reopened.conn
+            .prepare("EXPLAIN QUERY PLAN SELECT MAX(id) FROM span WHERE kind = 'app' AND source != 'none' AND activity_key != '' GROUP BY activity_key")
+            .unwrap()
+            .query_map([], |row| row.get(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(plan.iter().any(|step| step.contains("span_app_latest")), "{plan:?}");
+        assert_eq!(reopened.app_names().unwrap(), names);
+        assert_eq!(names.get("code").map(String::as_str), Some("Code"));
     }
 
     #[test]
