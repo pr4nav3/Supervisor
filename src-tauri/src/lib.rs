@@ -967,6 +967,7 @@ pub fn run() {
             setup_status_window(app)?;
             if let Some(main) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 size_page_exactly(&main);
+                show_animation(&main, false);
             }
             text_scale::watch(app.handle(), MAIN_SIZE, MAIN_MIN_SIZE);
             // The Mac install script (an update) sends TERM and waits ten seconds. Nothing
@@ -1435,16 +1436,47 @@ fn window_painted(window: tauri::WebviewWindow, dark: bool) {
     let _ = window.set_background_color(Some(if dark { DARK_CANVAS } else { LIGHT_CANVAS }));
     if window.label() == MAIN_WINDOW_LABEL && !MAIN_WINDOW_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let _ = window.show();
+        restore_show_animation(window);
     }
 }
 
+/// Windows zooms and fades a window in as it is shown. At launch the page is already drawn, so
+/// that reads as the window changing size: the first show skips it, and later ones (from the
+/// tray) keep it once that first show is over.
+fn show_animation(window: &tauri::WebviewWindow, on: bool) {
+    #[cfg(windows)]
+    if let Ok(handle) = window.hwnd() {
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+        let disabled = i32::from(!on);
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                windows::Win32::Foundation::HWND(handle.0 as *mut _),
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                &disabled as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+    let _ = (window, on);
+}
+
+fn restore_show_animation(window: tauri::WebviewWindow) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        show_animation(&window, true);
+    });
+}
+
 fn show_main_window(app: &tauri::AppHandle) {
-    MAIN_WINDOW_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+    let first = !MAIN_WINDOW_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         unhide_app(app);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        if first {
+            restore_show_animation(window);
+        }
     }
 }
 

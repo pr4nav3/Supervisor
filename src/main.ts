@@ -252,8 +252,8 @@ async function init(): Promise<void> {
   historyHydrated = true;
 
   if (appView === "main") {
-    // One rebuild once the focus days and the voice list are both in, so the calendar pops in
-    // with its data, once. That is the first frame worth showing.
+    // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
+    // with its data. That is the first frame worth showing.
     void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).then(() => {
       render();
       windowPainted();

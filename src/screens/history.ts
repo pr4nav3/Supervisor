@@ -1085,11 +1085,12 @@ async function runHistoryCommand(
 }
 
 /**
- * Session and History animate in when you arrive on them (and Session at launch), once: the
- * first draw that shows the calendar or the week's charts plays it, and every later redraw
- * leaves them standing.
+ * Session and History animate in when you arrive on them, once: the first draw that shows the
+ * calendar or the week's charts plays it, and every later redraw leaves them standing. Not at
+ * launch: the window is shown once the page is drawn, and a calendar still popping in would
+ * read as an empty one.
  */
-export const pendingAnimations = new Set<"calendar" | "history" | "trends">(["calendar"]);
+export const pendingAnimations = new Set<"calendar" | "history" | "trends">();
 
 export function animateOnArrival(tab: Tab): void {
   if (tab === "session") {
