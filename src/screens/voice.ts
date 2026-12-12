@@ -1098,7 +1098,8 @@ export async function playLine(clip: VoiceClipSummary | null): Promise<boolean> 
     if (error instanceof DOMException && error.name === "AbortError") {
       return false;
     }
-    voiceError = `Could not play the line: ${errorText(error)}`;
+    voiceError = "Could not play the line.";
+    console.error(error);
     // Settings shows the error; during a session the card is where the user looks.
     void emit("nudge-voice", { speaking: false, failed: true, ...lastNudgeVoice } satisfies NudgeVoice);
     render();
@@ -1195,7 +1196,8 @@ async function playClip(path: string): Promise<void> {
     paintPlayingClip();
     voiceError = "";
   } catch (error) {
-    voiceError = `Could not play the line: ${errorText(error)}`;
+    voiceError = "Could not play the line.";
+    console.error(error);
     render();
   }
 }
@@ -1523,7 +1525,8 @@ async function toggleVoicePreview(): Promise<void> {
     if (voicePreviewAudio !== audio) {
       return;
     }
-    voiceError = `Could not play the line: ${errorText(error)}`;
+    voiceError = "Could not play the line.";
+    console.error(error);
     render();
   }
 }
