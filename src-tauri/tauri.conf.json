@@ -23,7 +23,8 @@
         "acceptFirstMouse": true,
         "dragDropEnabled": false,
         "backgroundThrottling": "disabled",
-        "backgroundColor": "#f4ead7"
+        "backgroundColor": "#f4ead7",
+        "visible": false
       }
     ],
     "security": {

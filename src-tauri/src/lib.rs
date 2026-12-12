@@ -979,6 +979,14 @@ pub fn run() {
             setup_tray(app)?;
             #[cfg(target_os = "macos")]
             take_over_quit_menu(app)?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(MAIN_WINDOW_SHOW_FALLBACK);
+                if !MAIN_WINDOW_SHOWN.load(std::sync::atomic::Ordering::SeqCst) {
+                    eprintln!("supervisor: the page did not draw in time; showing the window anyway");
+                    show_main_window(&handle);
+                }
+            });
             start_session_ticker(app.handle().clone());
             start_voice_worker_ticker(app.handle().clone());
             start_voice_update_check(app.handle().clone());
@@ -990,6 +998,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             start_session,
             get_session_snapshot,
+            window_painted,
             quit_app,
             pause_session,
             resume_session,
@@ -1408,7 +1417,29 @@ fn unhide_app(app: &tauri::AppHandle) {
     let _ = app;
 }
 
+/// The main window starts hidden (tauri.conf.json), so launch never shows an empty frame: the
+/// page shows it once its first real frame is drawn (`window_painted`), or this long after
+/// launch if the page never gets that far.
+const MAIN_WINDOW_SHOW_FALLBACK: Duration = Duration::from_secs(3);
+/// Set the first time the main window is shown, by whichever path gets there first.
+static MAIN_WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The theme's canvas colour (base.css `--sv-canvas`), so a frame shown before the page paints,
+/// or the strip a resize uncovers, matches the page.
+const LIGHT_CANVAS: tauri::window::Color = tauri::window::Color(0xf4, 0xea, 0xd7, 0xff);
+const DARK_CANVAS: tauri::window::Color = tauri::window::Color(0x40, 0x40, 0x3c, 0xff);
+
+/// A page drew its first real frame, or switched theme.
+#[tauri::command]
+fn window_painted(window: tauri::WebviewWindow, dark: bool) {
+    let _ = window.set_background_color(Some(if dark { DARK_CANVAS } else { LIGHT_CANVAS }));
+    if window.label() == MAIN_WINDOW_LABEL && !MAIN_WINDOW_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let _ = window.show();
+    }
+}
+
 fn show_main_window(app: &tauri::AppHandle) {
+    MAIN_WINDOW_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         unhide_app(app);
         let _ = window.unminimize();

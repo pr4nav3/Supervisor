@@ -253,9 +253,20 @@ async function init(): Promise<void> {
 
   if (appView === "main") {
     // One rebuild once the focus days and the voice list are both in, so the calendar pops in
-    // with its data, once.
-    void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).then(() => render());
+    // with its data, once. That is the first frame worth showing.
+    void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).then(() => {
+      render();
+      windowPainted();
+    });
     void refreshVoiceDownload();
+  }
+}
+
+/** The main window starts hidden, so launch never shows an empty frame: it is shown once the
+ *  frame just drawn is on its way to the screen. Also gives the window the theme's colour. */
+function windowPainted(): void {
+  if (appView === "main") {
+    requestAnimationFrame(() => void invoke("window_painted", { dark: theme === "dark" }).catch(() => {}));
   }
 }
 
@@ -951,6 +962,7 @@ export async function runAction(action: string, source?: HTMLElement): Promise<v
     setTheme(theme === "dark" ? "light" : "dark");
     localStorage.setItem("supervisor-theme", theme);
     document.documentElement.dataset.theme = theme;
+    windowPainted();
     // Waves are drawn in the theme's ink; the drawn key includes the theme, so they redraw.
     bindVoiceWaveforms();
     // The share cards are drawn in the theme's colours too.
