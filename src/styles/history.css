@@ -217,10 +217,6 @@ button.wp-day.is-future:disabled {
   outline: none;
 }
 
-.history-search input::-webkit-search-cancel-button {
-  cursor: pointer;
-}
-
 .history-search-head {
   display: flex;
   flex-wrap: wrap;

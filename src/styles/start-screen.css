@@ -18,8 +18,9 @@
   border: 2px solid var(--sv-border);
   border-radius: 5px;
   /* --range-p is 0 to 1. The thumb's centre runs from 12px to 100% - 12px (its own width),
-     so the yellow fill ends under it and the labels below sit under its stops. */
-  --thumb: calc(12px + var(--range-p, 0) * (100% - 24px));
+     so the yellow fill ends under it and the labels below sit under its stops. At the
+     first stop there is no fill, so no yellow shows past the thumb's rounded corners. */
+  --thumb: min(calc(12px + var(--range-p, 0) * (100% - 24px)), var(--range-p, 0) * 99999px);
   background:
     linear-gradient(
       90deg,
