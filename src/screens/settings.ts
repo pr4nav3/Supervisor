@@ -160,7 +160,7 @@ export function renderSettings(): string {
           <p class="eyebrow">Something broke?</p>
           <div class="voice-summary">
             <strong>Tell us</strong>
-            <span class="explain">A form opens in your browser with the app's details filled in. The app's log is log.txt in its data folder.</span>
+            <span class="explain">A form opens in your browser with the app's details filled in.</span>
             <button type="button" data-action="report-problem">Report a problem</button>
           </div>
         </section>${renderAppUpdateCard()}

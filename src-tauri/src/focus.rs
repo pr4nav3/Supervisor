@@ -469,8 +469,8 @@ fn is_plain_name(text: &str) -> bool {
 /// domain, so twitter.com, which sends everyone to x.com, needs no rule of its own.
 pub fn starter_rules() -> Vec<AppRule> {
     [
-        "youtube.com", "netflix.com", "twitch.tv", "hulu.com", "disneyplus.com", "max.com", "primevideo.com",
-        "tiktok.com", "instagram.com", "reddit.com", "x.com", "facebook.com", "pinterest.com", "snapchat.com",
+        "youtube.com", "netflix.com", "twitch.tv", "disneyplus.com", "primevideo.com",
+        "tiktok.com", "instagram.com", "reddit.com", "x.com", "facebook.com",
     ]
     .into_iter()
     .map(AppRule::website)
