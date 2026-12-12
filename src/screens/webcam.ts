@@ -93,7 +93,8 @@ function osFloor(): string {
   return mac ? "macOS 14 or later" : "Windows 10 or later";
 }
 
-/** The cameras the OS lists; none means the switch has nothing to turn on. The saved one always shows. */
+/** The cameras the OS lists; none means the switch has nothing to turn on. The saved one always shows.
+ *  A camera's number is its place in the OS list, so a hidden entry keeps its place. */
 function cameraOptions(): string {
   if (webcamCameras.length === 0) {
     return `<option value="${settings.webcam_camera}" selected disabled>No camera found</option>`;
@@ -104,8 +105,13 @@ function cameraOptions(): string {
   }
   return names
     .map((name, index) => `<option value="${index}" ${settings.webcam_camera === index ? "selected" : ""}>${escapeHtml(name)}</option>`)
+    .filter((_, index) => index === settings.webcam_camera || !HIDDEN_CAMERAS.has(names[index]))
     .join("");
 }
+
+/** Windows lists a phone used as a webcam through Phone Link as a camera of its own; it only
+ *  works while the phone is linked, so it stays out of the picker unless it is already chosen. */
+const HIDDEN_CAMERAS = new Set(["Phone Link"]);
 
 async function refreshCameras(): Promise<void> {
   try {
