@@ -1339,8 +1339,13 @@ impl SessionStorage {
             params![from, to],
             |summary| local_day_in(&summary.started_at, &start, &end).is_some(),
         )?;
+        // Start times are UTC and sort as text, so the first one is the oldest day.
+        let oldest: Option<String> = self
+            .conn
+            .query_row("SELECT MIN(started_at) FROM session WHERE ended_at IS NOT NULL", [], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
         Ok(HistoryWeek {
-            oldest_day: self.recap_sessions(None, None)?.into_iter().map(|session| session.day).min(),
+            oldest_day: oldest.as_deref().map(local_day),
             week_start: start,
             sessions,
         })
@@ -1876,7 +1881,15 @@ fn recovered_end(started_at: &str, last_span_end: Option<i64>) -> Option<String>
     ended.format(&rfc3339).ok()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread turned a start time into a local day, for the cost tests.
+    static LOCAL_DAYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn local_day(started_at: &str) -> String {
+    #[cfg(test)]
+    LOCAL_DAYS.with(|count| count.set(count.get() + 1));
     let prefix = started_at.get(..10).unwrap_or(started_at).to_string();
     let Ok(instant) = time::OffsetDateTime::parse(
         started_at,
@@ -2767,6 +2780,22 @@ mod tests {
                 ("Work", "Notepad", 20),
             ]
         );
+    }
+
+    #[test]
+    fn the_oldest_day_does_not_read_every_session() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        for day in 1..=30 {
+            let started_at = format!("2026-09-{day:02}T12:00:00Z");
+            let id = storage.insert_session("Old", Strictness::Normal, &started_at, 600).unwrap();
+            storage.close_session(id, &format!("2026-09-{day:02}T12:10:00Z"), "stopped", 600).unwrap();
+        }
+        LOCAL_DAYS.with(|count| count.set(0));
+        let week = storage.get_history_week("2026-11-02").expect("history week");
+        assert_eq!(week.oldest_day.as_deref(), Some("2026-09-01"));
+        assert!(week.sessions.is_empty());
+        let read = LOCAL_DAYS.with(std::cell::Cell::get);
+        assert!(read <= 1, "the oldest day read {read} sessions; one query finds it");
     }
 
     #[test]
