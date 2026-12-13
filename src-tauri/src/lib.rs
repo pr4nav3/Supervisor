@@ -124,6 +124,10 @@ async fn start_session(
     drop(sessions);
     state.voice_worker.release();
     sync_session_webcam(&app);
+    // Even with the timer off: its page is what shows a distraction's card.
+    if let Err(error) = status_window(&app) {
+        eprintln!("Could not open the timer window: {error}");
+    }
     // The timer window doesn't poll while idle; this is how it hears a session began.
     let _ = app.emit(SESSION_START_EVENT, ());
 
@@ -966,7 +970,6 @@ pub fn run() {
                 // Held for the life of the app.
                 std::mem::forget(activity);
             }
-            setup_status_window(app)?;
             if let Some(main) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 size_page_exactly(&main);
                 show_animation(&main, false);
@@ -1126,7 +1129,13 @@ pub fn run() {
         });
 }
 
-fn setup_status_window(app: &mut tauri::App) -> tauri::Result<()> {
+/// The session timer's window, built the first time it is needed (a session starting, or the
+/// tray's Show session timer) rather than at launch. Never from a sync command: building a
+/// webview there deadlocks on Windows.
+fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        return Ok(window);
+    }
     let overlay_size = text_scale::scaled(OVERLAY_WIDTH, OVERLAY_HEIGHT);
     let builder = WebviewWindowBuilder::new(
         app,
@@ -1158,22 +1167,26 @@ fn setup_status_window(app: &mut tauri::App) -> tauri::Result<()> {
     // rewrites, which a style set by hand would not survive.
     #[cfg(windows)]
     let builder = builder.focusable(false);
-    builder.build()?;
+    let window = builder.build()?;
 
+    // AppKit is main-thread only, and a session starts on another thread.
     #[cfg(target_os = "macos")]
-    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
-        if let Ok(pointer) = window.ns_window() {
-            let ns_window: &NSWindow = unsafe { &*pointer.cast::<NSWindow>() };
-            ns_window.setCollectionBehavior(
-                ns_window.collectionBehavior()
-                    | NSWindowCollectionBehavior::CanJoinAllSpaces
-                    | NSWindowCollectionBehavior::FullScreenAuxiliary,
-            );
-        }
+    {
+        let window = window.clone();
+        app.run_on_main_thread(move || {
+            use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+            if let Ok(pointer) = window.ns_window() {
+                let ns_window: &NSWindow = unsafe { &*pointer.cast::<NSWindow>() };
+                ns_window.setCollectionBehavior(
+                    ns_window.collectionBehavior()
+                        | NSWindowCollectionBehavior::CanJoinAllSpaces
+                        | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                );
+            }
+        })?;
     }
 
-    Ok(())
+    Ok(window)
 }
 
 /// The default app menu's Quit (Cmd-Q) calls `terminate:` straight away, so nothing in the app
@@ -1265,6 +1278,7 @@ fn tray_action(app: &AppHandle, id: &str) {
             with_sessions(app, |sessions, now| {
                 sessions.set_status_window_enabled(true, now);
             });
+            let _ = status_window(app);
             let _ = show_status_window_internal(app);
         }
         "pin_status" => {
@@ -1272,6 +1286,7 @@ fn tray_action(app: &AppHandle, id: &str) {
                 sessions.set_status_window_enabled(true, now);
                 sessions.set_status_window_on_top(true, now);
             });
+            let _ = status_window(app);
             let _ = set_status_window_on_top_internal(app, true);
             let _ = show_status_window_internal(app);
         }
@@ -1296,9 +1311,10 @@ fn tray_action(app: &AppHandle, id: &str) {
     }
 }
 
-/// Debug builds only, for the automation hook: runs a tray menu item by id.
+/// Debug builds only, for the automation hook: runs a tray menu item by id. Async, since Show
+/// session timer may build the timer window.
 #[tauri::command]
-fn automation_tray(id: String, app: AppHandle) -> Result<(), String> {
+async fn automation_tray(id: String, app: AppHandle) -> Result<(), String> {
     if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
         return Err("automation is off".to_string());
     }
@@ -2096,6 +2112,17 @@ mod tests {
         guarded("test", || panic!("{}", String::from("boom")));
         guarded("test", || after = true);
         assert!(after);
+    }
+
+    #[test]
+    fn launch_does_not_build_the_timer_window() {
+        let source = include_str!("lib.rs");
+        let setup = &source[source.find(".setup(|app| {").unwrap()..source.find(".invoke_handler(").unwrap()];
+        assert!(!setup.contains("status_window"), "the timer window is built at launch");
+        // A session starting builds it (cards need its page even with the timer off), and so
+        // does the tray's Show session timer.
+        let start = &source[source.find("async fn start_session(").unwrap()..source.find("fn get_session_snapshot(").unwrap()];
+        assert!(start.contains(" status_window(&app)"), "a session start must build it");
     }
 
     #[test]
