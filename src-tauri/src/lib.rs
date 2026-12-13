@@ -14,7 +14,7 @@ mod webcam;
 mod website;
 
 use session::{
-    SessionManager, SessionSettings, SessionSnapshot, SessionSummary, SettingsUpdate,
+    Beat, SessionManager, SessionSettings, SessionSnapshot, SessionSummary, SettingsUpdate,
     StartSessionInput, SupervisorIdentity,
 };
 use storage::{DailyFocus, HistoryWeek, MonthRecap, WeekRecap, SessionReport, StoredPhraseLibrary, TrendPeriod, TrendUnit, TrendsData};
@@ -83,8 +83,8 @@ struct AppState {
 }
 
 /// What the tray's pause item would do for this session.
-fn tray_pause_label(snapshot: &SessionSnapshot) -> String {
-    let Some(current) = snapshot.current.as_ref() else {
+fn tray_pause_label(beat: Option<&Beat>) -> String {
+    let Some(current) = beat else {
         return "Pause".to_string();
     };
     match current.status {
@@ -1866,32 +1866,24 @@ fn start_voice_worker_ticker(app: AppHandle) {
 /// OS throttles while the window is minimized or hidden (up to a minute late); this thread isn't.
 const NUDGE_EVENT: &str = "session-nudge";
 
-/// Tells the windows about a reminder or a Pomodoro moment that `snapshot` is the first to show.
-fn announce(app: &AppHandle, snapshot: &SessionSnapshot, nudges_seen: &mut (u64, u64), moments_seen: &mut (u64, u64)) {
-    if new_nudge(nudges_seen, snapshot) {
+/// Tells the windows about a reminder or a Pomodoro moment that `beat` is the first to show.
+fn announce(app: &AppHandle, beat: Option<&Beat>, nudges_seen: &mut (u64, u64), moments_seen: &mut (u64, u64)) {
+    let Some(beat) = beat else {
+        return;
+    };
+    if counted_new_nudge(nudges_seen, beat.id, beat.nudges) {
         let _ = app.emit(NUDGE_EVENT, ());
     }
-    if let Some(phase) = new_moment(moments_seen, snapshot) {
-        let _ = app.emit(MOMENT_EVENT, phase);
+    if let Some(pomodoro) = beat.pomodoro {
+        if counted_new_nudge(moments_seen, beat.id, pomodoro.moments) {
+            let _ = app.emit(MOMENT_EVENT, pomodoro.phase);
+        }
     }
-}
-
-fn new_nudge(seen: &mut (u64, u64), snapshot: &SessionSnapshot) -> bool {
-    let Some(current) = snapshot.current.as_ref() else {
-        return false;
-    };
-    counted_new_nudge(seen, current.id, current.metrics.nudges)
 }
 
 /// A Pomodoro round ended ("break") or its break ran out ("break_over"): the main window plays
 /// a line for it and the status window shows its card. Sent once per moment, like a nudge.
 const MOMENT_EVENT: &str = "session-moment";
-
-fn new_moment(seen: &mut (u64, u64), snapshot: &SessionSnapshot) -> Option<&'static str> {
-    let current = snapshot.current.as_ref()?;
-    let pomodoro = current.pomodoro.as_ref()?;
-    counted_new_nudge(seen, current.id, pomodoro.moments).then_some(pomodoro.phase)
-}
 
 fn counted_new_nudge(seen: &mut (u64, u64), id: u64, nudges: u64) -> bool {
     let before = if seen.0 == id { seen.1 } else { 0 };
@@ -1992,13 +1984,13 @@ fn start_session_ticker(app: AppHandle) {
                     moments_seen = (0, 0);
                 }
                 was_running = had_current;
-                let snapshot = sessions.tick(now);
+                let beat = sessions.tick(now);
                 // A phone nudge can come from a webcam frame or this tick; both show up here.
-                announce(&app, &snapshot, &mut nudges_seen, &mut moments_seen);
+                announce(&app, beat.as_ref(), &mut nudges_seen, &mut moments_seen);
                 (
-                    had_current && matches!(snapshot.status, session::SessionStatus::Idle),
+                    had_current && beat.is_none(),
                     sessions.should_poll_activity(),
-                    tray_pause_label(&snapshot),
+                    tray_pause_label(beat.as_ref()),
                 )
             };
             set_tray_pause_label(&app, &mut tray_label, pause_label);
@@ -2018,8 +2010,7 @@ fn start_session_ticker(app: AppHandle) {
                     last_loop = now;
                     sessions.record_capture_gap(now);
                     let had_current = sessions.has_current();
-                    let snapshot = sessions.tick(now);
-                    had_current && matches!(snapshot.status, session::SessionStatus::Idle)
+                    had_current && sessions.tick(now).is_none()
                 };
                 if ended {
                     session_ended(&app);
@@ -2033,11 +2024,11 @@ fn start_session_ticker(app: AppHandle) {
                 let mut sessions = sessions(&state);
                 let now = state.started_at.elapsed();
                 let was_polling = sessions.should_poll_activity();
-                let snapshot = sessions.record_sample(sample, now, &identity);
+                let beat = sessions.record_sample(sample, now, &identity);
                 // A slow capture (a hung Accessibility read) is not the machine sleeping.
                 last_loop = now;
-                announce(&app, &snapshot, &mut nudges_seen, &mut moments_seen);
-                was_polling && matches!(snapshot.status, session::SessionStatus::Idle)
+                announce(&app, beat.as_ref(), &mut nudges_seen, &mut moments_seen);
+                was_polling && beat.is_none()
             };
 
             if ended {

@@ -306,7 +306,7 @@ impl SessionManager {
         sample: ActivitySample,
         now: Duration,
         supervisor: &SupervisorIdentity,
-    ) -> SessionSnapshot {
+    ) -> Option<Beat> {
         self.tick_current(now);
         self.finish_expired(now);
         if let Some(session) = self.current.as_mut() {
@@ -314,7 +314,7 @@ impl SessionManager {
         }
         self.tick_current(now);
         self.finish_expired(now);
-        self.snapshot(now)
+        self.current.as_ref().map(Session::beat)
     }
 
     /// The ticker went silent from `from` to `now` (sleep or a freeze): nobody observed it.
@@ -334,10 +334,11 @@ impl SessionManager {
         }
     }
 
-    pub fn tick(&mut self, now: Duration) -> SessionSnapshot {
+    /// The running session after this second, or `None` once none is running.
+    pub fn tick(&mut self, now: Duration) -> Option<Beat> {
         self.tick_current(now);
         self.finish_expired(now);
-        self.snapshot(now)
+        self.current.as_ref().map(Session::beat)
     }
 
     /// One webcam reading (two a second, five while a phone may be in view). Ignored unless the
@@ -682,6 +683,16 @@ struct Pomodoro {
     moments: u64,
 }
 
+impl Pomodoro {
+    fn phase(&self) -> &'static str {
+        match self.break_until {
+            Some(_) if self.break_over => "break_over",
+            Some(_) => "break",
+            None => "work",
+        }
+    }
+}
+
 /// What the webcam last said. Only flags and times: frames never reach the session.
 #[derive(Debug, Default)]
 struct Camera {
@@ -837,21 +848,18 @@ impl Session {
 
     fn pomodoro_status(&self, now: Duration) -> Option<PomodoroStatus> {
         let plan = self.pomodoro.as_ref()?;
-        let (phase, phase_remaining_seconds) = match plan.break_until {
+        let phase_remaining_seconds = match plan.break_until {
             // Break over: how long until the next round starts by itself.
-            Some(_) if plan.break_over => ("break_over", (plan.break_over_at + plan.break_seconds).saturating_sub(now.as_secs())),
-            Some(until) => ("break", until.saturating_sub(now.as_secs())),
-            None => (
-                "work",
-                (plan.work_seconds * u64::from(plan.round)).saturating_sub(self.timer_elapsed_seconds(now)),
-            ),
+            Some(_) if plan.break_over => (plan.break_over_at + plan.break_seconds).saturating_sub(now.as_secs()),
+            Some(until) => until.saturating_sub(now.as_secs()),
+            None => (plan.work_seconds * u64::from(plan.round)).saturating_sub(self.timer_elapsed_seconds(now)),
         };
         Some(PomodoroStatus {
             round: plan.round,
             rounds: plan.rounds,
             work_seconds: plan.work_seconds,
             break_seconds: plan.break_seconds,
-            phase,
+            phase: plan.phase(),
             phase_remaining_seconds,
             rounds_focused_seconds: plan.rounds_focused_seconds.clone(),
             moments: plan.moments,
@@ -1273,6 +1281,19 @@ impl Session {
         });
     }
 
+    fn beat(&self) -> Beat {
+        Beat {
+            id: self.id,
+            status: self.status,
+            nudges: self.metrics.nudges,
+            pomodoro: self.pomodoro.as_ref().map(|plan| PomodoroBeat {
+                round: plan.round,
+                phase: plan.phase(),
+                moments: plan.moments,
+            }),
+        }
+    }
+
     fn snapshot(&self, now: Duration) -> CurrentSession {
         let elapsed_seconds = self.timer_elapsed_seconds(now);
         CurrentSession {
@@ -1649,6 +1670,25 @@ pub struct PomodoroInput {
     pub work_minutes: u64,
     pub break_minutes: u64,
     pub rounds: u32,
+}
+
+/// What the ticker needs from each second, in place of a whole snapshot: which session runs,
+/// whether it is paused, and its reminder and Pomodoro counts (the events it sends, and the
+/// tray's pause item, come from these).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beat {
+    pub id: u64,
+    pub status: SessionStatus,
+    pub nudges: u64,
+    pub pomodoro: Option<PomodoroBeat>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PomodoroBeat {
+    pub round: u32,
+    /// As in `PomodoroStatus::phase`.
+    pub phase: &'static str,
+    pub moments: u64,
 }
 
 /// Where a Pomodoro session is. A break is a pause the session takes by itself: nothing is
@@ -2481,12 +2521,7 @@ mod tests {
             input("Focus", Strictness::Strict),
             seconds(0),
         );
-        let supervisor = identity();
-        let snapshot = manager.record_sample(
-            sample_with_pid("Supervisor", "Supervisor", 7, 0.0),
-            seconds(20),
-            &supervisor,
-        );
+        let snapshot = record(&mut manager, sample_with_pid("Supervisor", "Supervisor", 7, 0.0), seconds(20));
         let current = snapshot.current.unwrap();
 
         assert_eq!(metric_total(&current.metrics), 0);
@@ -2509,11 +2544,7 @@ mod tests {
             seconds(20),
             &supervisor,
         );
-        let snapshot = manager.record_sample(
-            sample_with_pid("Supervisor", "Supervisor", 7, 0.0),
-            seconds(60),
-            &supervisor,
-        );
+        let snapshot = record(&mut manager, sample_with_pid("Supervisor", "Supervisor", 7, 0.0), seconds(60));
         let metrics = snapshot.current.unwrap().metrics;
 
         // YouTube keeps its 20s; the 40s in Supervisor is work, never judged.
@@ -2736,7 +2767,7 @@ mod tests {
             &supervisor,
         );
 
-        let current = manager.tick(seconds(60)).current.unwrap();
+        let current = ticked(&mut manager, seconds(60)).current.unwrap();
 
         assert_eq!(current.elapsed_seconds, 60);
         assert_eq!(current.remaining_seconds, 24 * 60);
@@ -2754,19 +2785,19 @@ mod tests {
         manager.pause(seconds(10));
 
         assert_eq!(
-            manager.tick(seconds(70)).current.unwrap().elapsed_seconds,
+            ticked(&mut manager, seconds(70)).current.unwrap().elapsed_seconds,
             10
         );
 
         manager.resume(seconds(70));
         assert_eq!(
-            manager.tick(seconds(80)).current.unwrap().elapsed_seconds,
+            ticked(&mut manager, seconds(80)).current.unwrap().elapsed_seconds,
             20
         );
 
         manager.snooze(seconds(80), 300);
         assert_eq!(
-            manager.tick(seconds(200)).current.unwrap().elapsed_seconds,
+            ticked(&mut manager, seconds(200)).current.unwrap().elapsed_seconds,
             140
         );
     }
@@ -2786,7 +2817,7 @@ mod tests {
             &supervisor,
         );
 
-        let snapshot = manager.tick(seconds(300));
+        let snapshot = ticked(&mut manager, seconds(300));
 
         assert_eq!(snapshot.status, SessionStatus::Idle);
         assert_eq!(snapshot.history.len(), 1);
@@ -2819,8 +2850,7 @@ mod tests {
             seconds(0),
         );
         assert!(
-            !manager
-                .record_sample(site("youtube.com", 0.0), seconds(0), &identity())
+            !record(&mut manager, site("youtube.com", 0.0), seconds(0))
                 .current
                 .unwrap()
                 .focus
@@ -2828,8 +2858,7 @@ mod tests {
                 .should_nudge
         );
         assert!(
-            !manager
-                .record_sample(site("youtube.com", 0.0), seconds(59), &identity())
+            !record(&mut manager, site("youtube.com", 0.0), seconds(59))
                 .current
                 .unwrap()
                 .focus
@@ -2837,8 +2866,7 @@ mod tests {
                 .should_nudge
         );
         assert!(
-            manager
-                .record_sample(site("youtube.com", 0.0), seconds(60), &identity())
+            record(&mut manager, site("youtube.com", 0.0), seconds(60))
                 .current
                 .unwrap()
                 .focus
@@ -3364,12 +3392,18 @@ mod tests {
         assert_eq!(cursor, 600);
     }
 
+    fn ticked(manager: &mut SessionManager, now: Duration) -> SessionSnapshot {
+        manager.tick(now);
+        manager.snapshot(now)
+    }
+
     fn record(
         manager: &mut SessionManager,
         sample: ActivitySample,
         now: Duration,
     ) -> SessionSnapshot {
-        manager.record_sample(sample, now, &identity())
+        manager.record_sample(sample, now, &identity());
+        manager.snapshot(now)
     }
 
     fn identity() -> SupervisorIdentity {
@@ -3596,6 +3630,29 @@ mod tests {
     }
 
     #[test]
+    fn the_ticker_gets_a_beat_not_a_snapshot() {
+        let mut manager = test_manager();
+        assert_eq!(manager.tick(seconds(0)), None);
+        let mut input = input_minutes("A", Strictness::Normal, 100);
+        input.pomodoro = Some(PomodoroInput { work_minutes: 25, break_minutes: 5, rounds: 4 });
+        manager.start(input, seconds(0));
+        for t in 0..=1500 {
+            let beat: Option<Beat> = manager.record_sample(sample("Code", "x", 0.0), seconds(t), &identity());
+            assert!(beat.is_some());
+        }
+        let beat: Beat = manager.tick(seconds(1501)).unwrap();
+        let current = manager.snapshot(seconds(1501)).current.unwrap();
+        let pomodoro = current.pomodoro.unwrap();
+        assert_eq!(beat.id, current.id);
+        assert_eq!(beat.status, current.status);
+        assert_eq!(beat.nudges, current.metrics.nudges);
+        assert_eq!(beat.pomodoro, Some(PomodoroBeat { round: 1, phase: "break", moments: pomodoro.moments }));
+        assert_eq!(pomodoro.phase, "break");
+        manager.stop(seconds(1502));
+        assert_eq!(manager.tick(seconds(1503)), None);
+    }
+
+    #[test]
     fn a_break_slept_through_still_waits_before_the_next_round() {
         let mut manager = test_manager();
         let mut input = input_minutes("A", Strictness::Normal, 100);
@@ -3607,12 +3664,12 @@ mod tests {
         let on_break = manager.snapshot(seconds(1501)).current.unwrap().pomodoro.unwrap();
         assert_eq!(on_break.phase, "break");
         // The machine sleeps from 1600 until 9000; the first tick after waking.
-        let woke = manager.tick(seconds(9000)).current.unwrap().pomodoro.unwrap();
+        let woke = ticked(&mut manager, seconds(9000)).current.unwrap().pomodoro.unwrap();
         assert_eq!(woke.phase, "break_over");
         assert_eq!(woke.phase_remaining_seconds, 300);
-        assert_eq!(manager.tick(seconds(9001)).current.unwrap().pomodoro.unwrap().phase, "break_over");
-        assert_eq!(manager.tick(seconds(9299)).current.unwrap().pomodoro.unwrap().phase, "break_over");
-        let started = manager.tick(seconds(9300)).current.unwrap().pomodoro.unwrap();
+        assert_eq!(ticked(&mut manager, seconds(9001)).current.unwrap().pomodoro.unwrap().phase, "break_over");
+        assert_eq!(ticked(&mut manager, seconds(9299)).current.unwrap().pomodoro.unwrap().phase, "break_over");
+        let started = ticked(&mut manager, seconds(9300)).current.unwrap().pomodoro.unwrap();
         assert_eq!(started.phase, "work");
         assert_eq!(started.round, 2);
     }
