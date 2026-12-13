@@ -12,7 +12,8 @@ import {
   setSnapshot, setTheme, settings, settingsView, snapshot, theme,
 } from "./core/state";
 import {
-  captureUiState, focusNewDialog, invokeSnapshot, reconcilePolling, refreshSnapshot, restoreUiState, wire,
+  captureUiState, focusNewDialog, invokeSnapshot, reconcilePolling, refreshHistory, refreshSnapshot, restoreUiState,
+  wire,
 } from "./core/shell";
 import { EYE_SVG } from "./core/cards";
 import { flippedStats } from "./screens/report";
@@ -219,7 +220,8 @@ async function init(): Promise<void> {
   }
   if (appView === "overlay") {
     // A card due while this window is hidden: its own 1 s timer is throttled, the push is not.
-    for (const name of ["session-nudge", "session-moment"]) {
+    // Idle, this window doesn't poll: a session starting is a push too.
+    for (const name of ["session-start", "session-nudge", "session-moment"]) {
       await listen(name, async () => {
         await refreshSnapshotNow();
         render();
@@ -274,7 +276,11 @@ function windowPainted(): void {
  *  opens its report and review once, from whichever arrives first; while a dialog or editor is
  *  open it stays pending and opens when the next snapshot finds the way clear. True when the
  *  report is opening (the caller draws nothing). */
-export function applySnapshot(next: SessionSnapshot): boolean {
+export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
+  // A session ending adds to History: read it before taking in the snapshot that shows the end.
+  if (appView === "main" && snapshot?.current && snapshot.current.id !== next.current?.id) {
+    await refreshHistory();
+  }
   setSnapshot(next);
   if (next.current) {
     setLastSessionId(next.current.id);
@@ -321,7 +327,7 @@ export function applySnapshot(next: SessionSnapshot): boolean {
 export async function refreshSnapshotNow(): Promise<void> {
   try {
     const next = await invoke<SessionSnapshot>("get_session_snapshot");
-    if (applySnapshot(next)) {
+    if (await applySnapshot(next)) {
       return;
     }
     if (appView === "main") {

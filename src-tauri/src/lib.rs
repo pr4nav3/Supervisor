@@ -124,6 +124,8 @@ async fn start_session(
     drop(sessions);
     state.voice_worker.release();
     sync_session_webcam(&app);
+    // The timer window doesn't poll while idle; this is how it hears a session began.
+    let _ = app.emit(SESSION_START_EVENT, ());
 
     if should_show_status {
         show_status_window_internal(&app)?;
@@ -1510,6 +1512,8 @@ fn hide_status_window(app: &AppHandle) {
         let _ = window.hide();
     }
 }
+
+const SESSION_START_EVENT: &str = "session-start";
 
 /// A session ended, run out or stopped: the status window goes, and the main window plays a
 /// closing line. Sent once per session, from wherever it ended.

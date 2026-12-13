@@ -169,6 +169,12 @@ export function formatSpan(totalSeconds: number): string {
   return `${seconds}s`;
 }
 
+/** Whether a window asks for the session every second: while one runs, and until the first
+ *  answer. An idle timer window hears of a new session from the backend's session-start push. */
+export function pollsSnapshot(snapshot: { current: unknown } | null): boolean {
+  return snapshot?.current !== null;
+}
+
 /**
  * How long a toast stays unless the caller says: 1.4 s for a glance-length line, then 60 ms a
  * character (about reading speed) past 16 characters, at most 7 s. Worked: "Line saved" (10)

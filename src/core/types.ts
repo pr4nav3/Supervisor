@@ -278,7 +278,6 @@ export interface SessionSnapshot {
   status: SessionStatus;
   settings: SessionSettings;
   current: CurrentSession | null;
-  history: SessionSummary[];
   storage_notice: StorageNotice | null;
 }
 

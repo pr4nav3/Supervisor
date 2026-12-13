@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppRule, DailyFocus, HistoryConfirm, HistoryView, HistoryWeek, MonthRecap, RecapApp, RulesSaved,
-  SessionReport, SessionSnapshot, SessionSummary, Tab, TrendPeriod, WeekRecap,
+  SessionReport, SessionSummary, Tab, TrendPeriod, WeekRecap,
 } from "../core/types";
 import {
   addDaysKey, addMonthsKey, dayKey, formatBytes, formatHours, formatRecovery, formatSpan,
@@ -11,9 +11,9 @@ import {
 import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
 import {
   clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
-  setLastError, setSettingsView, setSiteNames, setSnapshot, settingsView,
+  setLastError, setSettingsView, setSiteNames, settingsView,
 } from "../core/state";
-import { paintSlot, reconcilePolling, refreshSnapshotNow, render } from "../core/shell";
+import { paintSlot, reconcilePolling, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
 import { copyCanvas, drawMonthCard, drawWeekCard } from "../core/cards";
 import { flippedStats, flipStat, renderSessionReport } from "./report";
 import { refreshTrendPeriods, refreshTrends, renderTrends, setTrendPage, trends } from "./trends";
@@ -859,6 +859,7 @@ export async function saveAppEdit(): Promise<void> {
     }
     // Totals or names changed: the week, Trends and the day card read them too.
     setDayCardKey("");
+    await refreshHistory();
     await refreshSnapshotNow();
     await Promise.all([refreshHistoryWeek(false), refreshTrends(false)]);
   } catch (error) {
@@ -1072,7 +1073,7 @@ async function runHistoryCommand(
   try {
     await invoke(command, args ?? {});
     forget();
-    setSnapshot(await invoke<SessionSnapshot>("get_session_snapshot"));
+    await refreshHistory();
     history.forEach((item) => knownHistoryIds.add(item.id));
     setLastError("");
     await refreshTrends(false);

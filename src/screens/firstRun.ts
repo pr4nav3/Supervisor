@@ -1,11 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppRule, CapturePermissions, CurrentSession, RuleTarget, SessionSnapshot } from "../core/types";
+import type { AppRule, CapturePermissions, CurrentSession, RuleTarget } from "../core/types";
 import { appView, errorText, escapeHtml, modal, toggle } from "../core/dom";
 import {
-  draft, history, knownHistoryIds, setActiveTab, setLastError, setSnapshot,
+  draft, history, knownHistoryIds, setActiveTab, setLastError,
   settings, snapshot,
 } from "../core/state";
-import { invokeSnapshot, paintSlot, render } from "../core/shell";
+import { invokeSnapshot, paintSlot, refreshHistory, render } from "../core/shell";
 import { refreshTrends } from "./trends";
 import { permanentRules, renderRuleManager, ruleName, setRuleEditor } from "./rules";
 import { availableVoices, momentPhrases, renderVoiceCard, selectedVoice, stopClip, voiceTone } from "./voice";
@@ -408,7 +408,7 @@ export async function discardPractice(id: number): Promise<void> {
   }
   localStorage.removeItem(PRACTICE_KEY);
   try {
-    setSnapshot(await invoke<SessionSnapshot>("get_session_snapshot"));
+    await refreshHistory();
     await refreshTrends(false);
   } catch (error) {
     setLastError(errorText(error));

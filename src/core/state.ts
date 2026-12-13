@@ -33,11 +33,10 @@ export function setSettingsView(value: SettingsView): void {
   settingsView = value;
 }
 export let snapshot: SessionSnapshot | null = null;
-/** A snapshot carries the settings and history; taking one in takes all three. */
+/** A snapshot carries the settings; taking one in takes both. */
 export function setSnapshot(value: SessionSnapshot): void {
   snapshot = value;
   settings = value.settings;
-  history = value.history;
 }
 export let settings: SessionSettings = {
   default_strictness: "normal",

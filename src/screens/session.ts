@@ -9,7 +9,7 @@ import {
   clearLastError, draft, history, knownHistoryIds, lastSessionId, setAppNames, setSiteNames,
   snapshot,
 } from "../core/state";
-import { invokeSnapshot, paintSlot } from "../core/shell";
+import { invokeSnapshot, paintSlot, refreshHistory } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown, webcamError } from "./webcam";
 import { renderVoiceRow } from "./overlay";
 import {
@@ -359,6 +359,7 @@ async function saveSessionReview(): Promise<void> {
     setPermanentRules(saved.rules);
     sessionReview = null;
     setDayCardKey("");
+    await refreshHistory();
     await openHistoryReport(review.id);
   } catch (error) {
     review.saving = false;

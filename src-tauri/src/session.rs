@@ -561,7 +561,6 @@ impl SessionManager {
                 .unwrap_or(SessionStatus::Idle),
             settings: self.settings.clone(),
             current: self.current.as_ref().map(|session| session.snapshot(now)),
-            history: self.history.clone(),
             storage_notice: self.storage_notice(),
         }
     }
@@ -1793,7 +1792,6 @@ pub struct SessionSnapshot {
     pub status: SessionStatus,
     pub settings: SessionSettings,
     pub current: Option<CurrentSession>,
-    pub history: Vec<SessionSummary>,
     pub storage_notice: Option<StorageNotice>,
 }
 
@@ -1978,9 +1976,9 @@ mod tests {
         let snapshot = manager.stop(seconds(40));
 
         assert_eq!(snapshot.status, SessionStatus::Idle);
-        assert_eq!(snapshot.history.len(), 1);
-        assert_eq!(snapshot.history[0].goal, "Write tests");
-        assert!(snapshot.history[0].focus_seconds > 0);
+        assert_eq!(manager.history().len(), 1);
+        assert_eq!(manager.history()[0].goal, "Write tests");
+        assert!(manager.history()[0].focus_seconds > 0);
     }
 
     #[test]
@@ -1989,14 +1987,15 @@ mod tests {
         manager.start(input("Past", Strictness::Normal), seconds(0));
         record(&mut manager, sample("Notion", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Notion", "Plan", 0.0), seconds(30));
-        let past = manager.stop(seconds(60)).history[0].id;
+        manager.stop(seconds(60));
+        let past = manager.history()[0].id;
 
         manager.start(input("Now", Strictness::Normal), seconds(100));
         record(&mut manager, sample("Notion", "Plan", 0.0), seconds(100));
-        let flagged = manager.flag_current(seconds(110));
+        manager.flag_current(seconds(110));
         assert!(manager.rules().iter().any(|rule| rule.value == "notion"));
         // The past session keeps its 60s of work; only this session judges Notion from now.
-        assert_eq!(flagged.history[0].focus_seconds, 60);
+        assert_eq!(manager.history()[0].focus_seconds, 60);
         assert_eq!(manager.session_report(past).unwrap().focused_seconds, 60);
         assert_eq!(manager.session_report(past).unwrap().distracted_seconds, 0);
     }
@@ -2262,8 +2261,9 @@ mod tests {
         manager.snooze(seconds(10), 300);
         record(&mut manager, site("youtube.com", 0.0), seconds(20));
         record(&mut manager, site("youtube.com", 0.0), seconds(60));
-        let snapshot = manager.stop(seconds(90));
-        let session = &snapshot.history[0];
+        manager.stop(seconds(90));
+        let history = manager.history();
+        let session = &history[0];
         let report = manager.session_report(session.id).unwrap();
 
         assert_eq!(session.duration_seconds, 90);
@@ -2407,8 +2407,8 @@ mod tests {
             manager.record_webcam(true, true, seconds(t));
             record(&mut manager, sample("Code", "plan.md", 0.0), seconds(t));
         }
-        let snapshot = manager.stop(seconds(61));
-        assert_eq!(snapshot.history[0].nudges, 0);
+        manager.stop(seconds(61));
+        assert_eq!(manager.history()[0].nudges, 0);
         assert_eq!(manager.session_report(id).unwrap().phone_seconds, 60);
     }
 
@@ -2820,8 +2820,8 @@ mod tests {
         let snapshot = ticked(&mut manager, seconds(300));
 
         assert_eq!(snapshot.status, SessionStatus::Idle);
-        assert_eq!(snapshot.history.len(), 1);
-        assert_eq!(snapshot.history[0].duration_seconds, 300);
+        assert_eq!(manager.history().len(), 1);
+        assert_eq!(manager.history()[0].duration_seconds, 300);
     }
 
     #[test]
@@ -2835,11 +2835,11 @@ mod tests {
         record(&mut manager, site("youtube.com", 0.0), seconds(6));
         manager.pause(seconds(10));
         assert_eq!(manager.snooze(seconds(70), 300).status, SessionStatus::Paused);
-        let snapshot = manager.stop(seconds(80));
+        manager.stop(seconds(80));
 
-        let report = manager.session_report(snapshot.history[0].id).unwrap();
+        let report = manager.session_report(manager.history()[0].id).unwrap();
         assert_eq!(report.distracted_seconds, 10);
-        assert_eq!(snapshot.history[0].duration_seconds, 10);
+        assert_eq!(manager.history()[0].duration_seconds, 10);
     }
 
     #[test]
@@ -3122,11 +3122,9 @@ mod tests {
 
         let history = manager.history();
         assert_eq!(history.len(), 1);
-        assert_eq!(manager.snapshot(seconds(11)).history.len(), 1);
 
         manager.delete_session(history[0].id).expect("delete session");
         assert!(manager.history().is_empty());
-        assert!(manager.snapshot(seconds(11)).history.is_empty());
         assert_eq!(manager.snapshot(seconds(11)).storage_notice, None);
     }
 
@@ -3199,7 +3197,7 @@ mod tests {
 
         let snapshot = manager.stop(seconds(11));
         assert_eq!(snapshot.status, SessionStatus::Idle);
-        assert!(snapshot.history.is_empty());
+        assert!(manager.history().is_empty());
         assert_eq!(snapshot.storage_notice, Some(notice.clone()));
         assert!(manager.storage().is_err());
         assert_eq!(manager.dismiss_storage_notice(seconds(12)).storage_notice, Some(notice));
@@ -3241,10 +3239,10 @@ mod tests {
         );
         record(&mut manager, site("youtube.com", 0.0), seconds(0));
         record(&mut manager, site("youtube.com", 0.0), seconds(30));
-        let snapshot = manager.stop(seconds(31));
+        manager.stop(seconds(31));
 
-        assert_eq!(snapshot.history[0].top_hints, vec!["YouTube"]);
-        assert_eq!(snapshot.history[0].nudges, 1);
+        assert_eq!(manager.history()[0].top_hints, vec!["YouTube"]);
+        assert_eq!(manager.history()[0].nudges, 1);
     }
 
     fn input(goal: &str, strictness: Strictness) -> StartSessionInput {
@@ -3350,7 +3348,7 @@ mod tests {
         }
         let snapshot = manager.snapshot(seconds(701));
         assert!(snapshot.current.is_none(), "the last round ends the session");
-        assert_eq!(snapshot.history[0].focus_seconds, 600);
+        assert_eq!(manager.history()[0].focus_seconds, 600);
     }
 
     #[test]
@@ -3627,6 +3625,16 @@ mod tests {
         for pair in reminders.windows(2) {
             assert!(pair[1] - pair[0] >= 90, "reminders at {reminders:?}");
         }
+    }
+
+    #[test]
+    fn the_snapshot_leaves_the_history_to_get_history() {
+        let mut manager = test_manager();
+        manager.start(input("Write tests", Strictness::Normal), seconds(0));
+        manager.stop(seconds(60));
+        assert_eq!(manager.history().len(), 1);
+        let json = serde_json::to_value(manager.snapshot(seconds(61))).unwrap();
+        assert!(json.get("history").is_none(), "every poll would carry the history: {json}");
     }
 
     #[test]

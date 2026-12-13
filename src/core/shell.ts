@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { SessionSnapshot } from "./types";
-import { appView, errorText } from "./dom";
-import { setLastError, snapshot } from "./state";
+import type { SessionSnapshot, SessionSummary } from "./types";
+import { errorText } from "./dom";
+import { pollsSnapshot } from "./format";
+import { setHistory, setLastError, snapshot } from "./state";
 import type * as Main from "../main";
 
 /** What lives in main.ts but other modules call: main hands these over once, at load. */
@@ -120,7 +121,7 @@ export async function invokeSnapshot(command: string, args?: Record<string, unkn
   try {
     const next = await invoke<SessionSnapshot>(command, args);
     setLastError("");
-    if (applySnapshot(next)) {
+    if (await applySnapshot(next)) {
       return true;
     }
   } catch (error) {
@@ -137,8 +138,14 @@ export async function invokeSnapshot(command: string, args?: Record<string, unkn
   return true;
 }
 
+/** The recent sessions, read when they change (a session ends, one is deleted or renamed); the
+ *  snapshot doesn't carry them. */
+export async function refreshHistory(): Promise<void> {
+  setHistory(await invoke<SessionSummary[]>("get_history"));
+}
+
 export function reconcilePolling(): void {
-  const shouldPoll = appView === "overlay" || snapshot?.current !== null;
+  const shouldPoll = pollsSnapshot(snapshot);
   if (shouldPoll && pollId === null) {
     pollId = window.setInterval(refreshSnapshot, 1000);
   } else if (!shouldPoll && pollId !== null) {

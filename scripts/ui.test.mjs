@@ -93,3 +93,11 @@ test("the core never imports a screen, and nothing but main.ts imports main at r
   const screens = runtimeImports("../src/screens/");
   assert.deepEqual(screens.filter(([, from]) => from.endsWith("/main")), []);
 });
+
+test("a window asks for the session every second only while one runs", () => {
+  // Before the first answer there is nothing to go on: keep asking.
+  assert.equal(f.pollsSnapshot(null), true);
+  // Idle: the timer window waits for the backend's session-start push, as the main window does.
+  assert.equal(f.pollsSnapshot({ current: null }), false);
+  assert.equal(f.pollsSnapshot({ current: { id: 1 } }), true);
+});
