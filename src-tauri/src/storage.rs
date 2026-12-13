@@ -340,11 +340,14 @@ impl SessionStorage {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
+        // The app's exit empties the -wal; writes left in it mean the last run crashed, was
+        // killed or lost power, the only times the file is worth checking for damage.
+        let unclean = std::fs::metadata(format!("{}-wal", path.display())).is_ok_and(|meta| meta.len() > 0);
         let conn = Connection::open(path).map_err(|error| error.to_string())?;
         // Waits out a short hold by another program before the first PRAGMA fails on it.
         conn.busy_timeout(std::time::Duration::from_secs(1))
             .map_err(|error| error.to_string())?;
-        let storage = Self::from_connection(conn)?;
+        let storage = Self::from_connection(conn, unclean)?;
         storage.recover_orphans()?;
         let state = StoredState {
             settings: storage.load_settings()?,
@@ -356,10 +359,10 @@ impl SessionStorage {
 
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, String> {
-        Self::from_connection(Connection::open_in_memory().map_err(|error| error.to_string())?)
+        Self::from_connection(Connection::open_in_memory().map_err(|error| error.to_string())?, false)
     }
 
-    fn from_connection(conn: Connection) -> Result<Self, String> {
+    fn from_connection(conn: Connection, check: bool) -> Result<Self, String> {
         let storage = Self {
             conn,
             failure: RefCell::new(None),
@@ -370,7 +373,7 @@ impl SessionStorage {
             identity_labels: RefCell::default(),
             repaired_seconds: std::cell::Cell::new(0),
         };
-        storage.apply_pragmas()?;
+        storage.apply_pragmas(check)?;
         storage.migrate()?;
         storage.load_site_names()?;
         storage.load_app_names()?;
@@ -614,7 +617,7 @@ impl SessionStorage {
         Ok(())
     }
 
-    fn apply_pragmas(&self) -> Result<(), String> {
+    fn apply_pragmas(&self, check: bool) -> Result<(), String> {
         self.conn
             .execute_batch(
                 "
@@ -625,6 +628,9 @@ impl SessionStorage {
                 ",
             )
             .map_err(|error| error.to_string())?;
+        if !check {
+            return Ok(());
+        }
         let check: String = self
             .conn
             .query_row("PRAGMA quick_check", [], |row| row.get(0))
@@ -2286,7 +2292,7 @@ mod tests {
         assert_eq!(storage.app_key(beta, "App", "Beta"), "app#2");
         assert_eq!(storage.app_key(alpha, "App", "Alpha 2"), "app");
 
-        let reopened = SessionStorage::from_connection(storage.conn).unwrap();
+        let reopened = SessionStorage::from_connection(storage.conn, true).unwrap();
         assert_eq!(reopened.app_key(beta, "App", "Beta"), "app#2");
         assert_eq!(reopened.app_key(alpha, "App", "Alpha 2"), "app");
         assert_eq!(reopened.app_key("path:c:\\gamma\\app.exe", "app", "App"), "app#3");
@@ -3003,6 +3009,48 @@ mod tests {
     }
 
     #[test]
+    fn only_a_launch_after_an_unclean_exit_checks_the_file() {
+        let dir = std::env::temp_dir().join(format!("supervisor-storage-check-{}", std::process::id()));
+        let path = dir.join("sessions.db");
+        let _ = std::fs::remove_dir_all(&dir);
+        drop(SessionStorage::open(&path).expect("create db"));
+        // A table nothing reads at launch, its one page then damaged: only the check can see it.
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE scratch (value TEXT); INSERT INTO scratch VALUES ('x');").unwrap();
+        let (page, size): (u64, u64) = conn
+            .query_row(
+                "SELECT rootpage, (SELECT page_size FROM pragma_page_size) FROM sqlite_master WHERE name = 'scratch'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        drop(conn);
+        {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.seek(SeekFrom::Start((page - 1) * size)).unwrap();
+            file.write_all(&[0xFF; 8]).unwrap();
+        }
+
+        // Closed cleanly, twice: no check, so the damage goes unseen.
+        drop(SessionStorage::open(&path).expect("a clean close skips the check"));
+        drop(SessionStorage::open(&path).expect("a clean close skips the check"));
+        // The app's own exit: a checkpoint, then the process ends without closing the file.
+        let (storage, _) = SessionStorage::open(&path).expect("open");
+        storage.insert_session("Exit", Strictness::Normal, "2026-09-22T08:00:00Z", 600).unwrap();
+        storage.checkpoint().unwrap();
+        std::mem::forget(storage);
+        let (storage, _) = SessionStorage::open(&path).expect("the exit checkpoint skips the check");
+
+        // A crash: writes still in the -wal. The next launch checks, and refuses the damaged file.
+        storage.insert_session("Crash", Strictness::Normal, "2026-09-22T09:00:00Z", 600).unwrap();
+        std::mem::forget(storage);
+        let reason = SessionStorage::open(&path).err().expect("the check refuses the damaged file");
+        assert!(reason.starts_with("database is damaged"), "{reason}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn only_a_held_file_counts_as_worth_retrying() {
         assert!(should_retry("database is locked"));
         assert!(should_retry("database table is locked"));
@@ -3108,11 +3156,11 @@ mod tests {
         storage.insert_event(id, 30, "nudge", None).unwrap();
         storage.close_session(id, "2026-11-01T12:01:00Z", "stopped", 60).unwrap();
         storage.conn.execute_batch("DROP INDEX event_session; PRAGMA user_version = 14;").unwrap();
-        let reopened = SessionStorage::from_connection(storage.conn).unwrap();
+        let reopened = SessionStorage::from_connection(storage.conn, true).unwrap();
         assert!(has_index(&reopened));
         assert_eq!(version(&reopened), SCHEMA_VERSION);
         // A current database opens as it is.
-        let again = SessionStorage::from_connection(reopened.conn).unwrap();
+        let again = SessionStorage::from_connection(reopened.conn, true).unwrap();
         assert_eq!(version(&again), SCHEMA_VERSION);
         let report = again.get_session_report(id).unwrap();
         assert_eq!((report.focused_seconds, report.events.len()), (60, 1));
@@ -3157,7 +3205,7 @@ mod tests {
         storage.close_session(id, "2026-11-01T12:01:00Z", "stopped", 60).unwrap();
         let names = storage.app_names().unwrap();
         storage.conn.execute_batch("DROP INDEX span_app_latest; PRAGMA user_version = 15;").unwrap();
-        let reopened = SessionStorage::from_connection(storage.conn).unwrap();
+        let reopened = SessionStorage::from_connection(storage.conn, true).unwrap();
         let plan: Vec<String> = reopened.conn
             .prepare("EXPLAIN QUERY PLAN SELECT MAX(id) FROM span WHERE kind = 'app' AND source != 'none' AND activity_key != '' GROUP BY activity_key")
             .unwrap()
