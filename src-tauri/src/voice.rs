@@ -721,10 +721,16 @@ const MODEL_FILES: &[ModelFile] = &[
 ];
 
 pub fn get_status(app: &AppHandle, worker: &VoiceWorker) -> Result<VoiceBackendStatus, String> {
-    let root = voice_root(app)?;
-    fs::create_dir_all(&root).map_err(|error| error.to_string())?;
-    seed_starter_profiles(&root, Some(app));
-    Ok(status_for_root(&root, worker.is_loaded()))
+    status_at(&voice_root(app)?, Some(app), worker.is_loaded())
+}
+
+fn status_at(root: &Path, app: Option<&AppHandle>, loaded: bool) -> Result<VoiceBackendStatus, String> {
+    fs::create_dir_all(root).map_err(|error| error.to_string())?;
+    // Once a run: nothing in a run takes a starter voice away, and the check reads every
+    // starter's files. Generating a line still seeds first.
+    static SEEDED: std::sync::Once = std::sync::Once::new();
+    SEEDED.call_once(|| seed_starter_profiles(root, app));
+    Ok(status_for_root(root, loaded))
 }
 
 pub fn start_model_download(
@@ -2961,6 +2967,18 @@ mod tests {
         seed_starter_profiles(&root, None);
         assert_eq!(fs::read(derek.join("clips").join("03_gentle_come_on_back.wav")).unwrap(), vec![9u8; 100]);
         assert!(derek.join(STARTER_RECORDING_MARKER).is_file());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_starter_voices_are_checked_once_per_run() {
+        let root = test_dir("starter-once");
+        status_at(&root, None, false).unwrap();
+        let marker = profile_dir(&root, "derek").join(STARTER_CLIPS_MARKER);
+        assert!(marker.is_file(), "the first status call seeds the starter voices");
+        fs::remove_file(&marker).unwrap();
+        status_at(&root, None, false).unwrap();
+        assert!(!marker.exists(), "a second status call reads and writes no starter files");
         let _ = fs::remove_dir_all(root);
     }
 
