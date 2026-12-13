@@ -1129,8 +1129,9 @@ pub fn run() {
         });
 }
 
-/// The session timer's window, built the first time it is needed (a session starting, or the
-/// tray's Show session timer) rather than at launch. Never from a sync command: building a
+/// The session timer's window, built once the main window is up rather than before it, so
+/// launch does not wait on it; whatever first needs it (a session starting, the tray's Show
+/// session timer) builds it if that has not happened yet. Never from a sync command: building a
 /// webview there deadlocks on Windows.
 fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
@@ -1454,7 +1455,7 @@ fn window_painted(window: tauri::WebviewWindow, dark: bool) {
     let _ = window.set_background_color(Some(if dark { DARK_CANVAS } else { LIGHT_CANVAS }));
     if window.label() == MAIN_WINDOW_LABEL && !MAIN_WINDOW_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let _ = window.show();
-        restore_show_animation(window);
+        after_first_show(window);
     }
 }
 
@@ -1478,8 +1479,13 @@ fn show_animation(window: &tauri::WebviewWindow, on: bool) {
     let _ = (window, on);
 }
 
-fn restore_show_animation(window: tauri::WebviewWindow) {
+/// The main window is on screen: the timer window is built now, off the launch path and before
+/// any session needs it, and the show animation comes back once the first show is over.
+fn after_first_show(window: tauri::WebviewWindow) {
     std::thread::spawn(move || {
+        if let Err(error) = status_window(window.app_handle()) {
+            eprintln!("Could not open the timer window: {error}");
+        }
         std::thread::sleep(Duration::from_secs(1));
         show_animation(&window, true);
     });
@@ -1493,7 +1499,7 @@ fn show_main_window(app: &tauri::AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
         if first {
-            restore_show_animation(window);
+            after_first_show(window);
         }
     }
 }
