@@ -623,7 +623,8 @@ impl SessionStorage {
                 "
                 PRAGMA foreign_keys = ON;
                 PRAGMA journal_mode = WAL;
-                PRAGMA synchronous = FULL;
+                -- Safe from damage in WAL mode; a power cut can lose the latest writes.
+                PRAGMA synchronous = NORMAL;
                 PRAGMA secure_delete = ON;
                 ",
             )
@@ -3077,6 +3078,13 @@ mod tests {
         let reason = SessionStorage::open(&path).err().expect("the check refuses the damaged file");
         assert!(reason.starts_with("database is damaged"), "{reason}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writes_wait_for_the_disk_only_at_checkpoints() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        let synchronous: i64 = storage.conn.query_row("PRAGMA synchronous", [], |row| row.get(0)).unwrap();
+        assert_eq!(synchronous, 1, "NORMAL");
     }
 
     #[test]
