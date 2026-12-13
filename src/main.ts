@@ -96,70 +96,82 @@ let paintedViewKey = "";
 /** History's data is loading after a tab switch; the poll leaves the page to that one draw. */
 let historyArriving = false;
 
+/** The main window's own startup reads: settings, history, rules and lines, and the practice
+ *  or first run left over from last time. */
+async function loadMainState(): Promise<void> {
+  const [loadedSettings, loadedHistory, loadedRules, loadedPhraseLibrary] = await Promise.all([
+    invoke<SessionSettings>("get_settings"),
+    invoke<SessionSummary[]>("get_history"),
+    invoke<AppRule[]>("get_rules"),
+    invoke<PhraseLibraryState>("get_phrase_library"),
+  ]);
+  setSettings(loadedSettings);
+  setHistory(loadedHistory);
+  setPermanentRules(loadedRules);
+  // Only the chips read these; without them each rule shows under its own name.
+  setRuleNames(await invoke<Record<string, string>>("get_rule_names").catch(() => ({})));
+  setCustomPhraseSets(loadedPhraseLibrary.custom_tones);
+  setHiddenPhrases(new Set(loadedPhraseLibrary.hidden_phrases));
+  // An edited line whose bundled original is gone (the old break-over set) stays the user's.
+  const bundled = new Set(phraseBank.map((phrase) => phrase.id));
+  setCustomPhrases([
+    ...loadedPhraseLibrary.custom_phrases,
+    ...loadedPhraseLibrary.phrase_overrides.filter((phrase) => !bundled.has(phrase.id)),
+  ]);
+  setPhraseOverrides(Object.fromEntries(
+    loadedPhraseLibrary.phrase_overrides.filter((phrase) => bundled.has(phrase.id)).map((phrase) => [phrase.id, phrase]),
+  ));
+  // Every past session is known, except the newest one no report was ever offered for: a
+  // session ended by quitting, or finished while the window was away, is offered on launch.
+  const offered = Number(localStorage.getItem("review.lastOffered") ?? "0");
+  history.forEach((item, index) => {
+    if (index > 0 || item.id <= offered) {
+      knownHistoryIds.add(item.id);
+    }
+  });
+  void refreshCaptureAccess();
+  // Coming back from System Settings is when a permission changes.
+  window.addEventListener("focus", () => void refreshCaptureAccess());
+  draft.strictness = loadedSettings.default_strictness;
+  draft.voiceId = normalizeStoredVoiceId(loadedSettings.voice_profile);
+  // A practice the app closed on: never offered as a report, ended and removed now.
+  const stalePractice = Number(localStorage.getItem(PRACTICE_KEY) ?? "0");
+  if (stalePractice) {
+    practiceIds.add(stalePractice);
+    knownHistoryIds.add(stalePractice);
+    void (async () => {
+      try {
+        const now = await invoke<SessionSnapshot>("get_session_snapshot");
+        if (now.current?.id === stalePractice) {
+          setPracticeQuietUntil(Date.now() + 5000);
+          await invoke("stop_session");
+        }
+      } catch {
+        // Removed below either way.
+      }
+      await discardPractice(stalePractice);
+    })();
+  }
+  // The first launch opens the first run; after that it waits on Home's Getting started line.
+  if (history.length === 0 && localStorage.getItem(FIRST_RUN_KEY) !== "1") {
+    setFirstRunOpen(true);
+  }
+}
+
 async function init(): Promise<void> {
   render();
   try {
-    const [loadedSettings, loadedHistory, loadedRules, loadedPhraseLibrary, loadedSiteNames, loadedAppNames] = await Promise.all([
-      invoke<SessionSettings>("get_settings"),
-      invoke<SessionSummary[]>("get_history"),
-      invoke<AppRule[]>("get_rules"),
-      invoke<PhraseLibraryState>("get_phrase_library"),
-      invoke<Record<string, string>>("get_site_names"),
-      invoke<Record<string, string>>("get_app_names"),
+    // The timer window reads only the names it shows for what is in front; its settings come
+    // with each snapshot, and the rest is the main window's.
+    const [[loadedSiteNames, loadedAppNames]] = await Promise.all([
+      Promise.all([
+        invoke<Record<string, string>>("get_site_names"),
+        invoke<Record<string, string>>("get_app_names"),
+      ]),
+      appView === "main" ? loadMainState() : null,
     ]);
-    setSettings(loadedSettings);
     setSiteNames(loadedSiteNames);
     setAppNames(loadedAppNames);
-    setHistory(loadedHistory);
-    setPermanentRules(loadedRules);
-    // Only the chips read these; without them each rule shows under its own name.
-    setRuleNames(await invoke<Record<string, string>>("get_rule_names").catch(() => ({})));
-    setCustomPhraseSets(loadedPhraseLibrary.custom_tones);
-    setHiddenPhrases(new Set(loadedPhraseLibrary.hidden_phrases));
-    // An edited line whose bundled original is gone (the old break-over set) stays the user's.
-    const bundled = new Set(phraseBank.map((phrase) => phrase.id));
-    setCustomPhrases([
-      ...loadedPhraseLibrary.custom_phrases,
-      ...loadedPhraseLibrary.phrase_overrides.filter((phrase) => !bundled.has(phrase.id)),
-    ]);
-    setPhraseOverrides(Object.fromEntries(
-      loadedPhraseLibrary.phrase_overrides.filter((phrase) => bundled.has(phrase.id)).map((phrase) => [phrase.id, phrase]),
-    ));
-    // Every past session is known, except the newest one no report was ever offered for: a
-    // session ended by quitting, or finished while the window was away, is offered on launch.
-    const offered = Number(localStorage.getItem("review.lastOffered") ?? "0");
-    history.forEach((item, index) => {
-      if (index > 0 || item.id <= offered) {
-        knownHistoryIds.add(item.id);
-      }
-    });
-    void refreshCaptureAccess();
-    // Coming back from System Settings is when a permission changes.
-    window.addEventListener("focus", () => void refreshCaptureAccess());
-    draft.strictness = loadedSettings.default_strictness;
-    draft.voiceId = normalizeStoredVoiceId(loadedSettings.voice_profile);
-    // A practice the app closed on: never offered as a report, ended and removed now.
-    const stalePractice = Number(localStorage.getItem(PRACTICE_KEY) ?? "0");
-    if (stalePractice) {
-      practiceIds.add(stalePractice);
-      knownHistoryIds.add(stalePractice);
-      void (async () => {
-        try {
-          const now = await invoke<SessionSnapshot>("get_session_snapshot");
-          if (now.current?.id === stalePractice) {
-            setPracticeQuietUntil(Date.now() + 5000);
-            await invoke("stop_session");
-          }
-        } catch {
-          // Removed below either way.
-        }
-        await discardPractice(stalePractice);
-      })();
-    }
-    // The first launch opens the first run; after that it waits on Home's Getting started line.
-    if (appView === "main" && history.length === 0 && localStorage.getItem(FIRST_RUN_KEY) !== "1") {
-      setFirstRunOpen(true);
-    }
   } catch (error) {
     setLastError(errorText(error));
   }

@@ -101,3 +101,12 @@ test("a window asks for the session every second only while one runs", () => {
   assert.equal(f.pollsSnapshot({ current: null }), false);
   assert.equal(f.pollsSnapshot({ current: { id: 1 } }), true);
 });
+
+test("the timer window reads only the names it shows at launch", () => {
+  const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const init = main.slice(main.indexOf("async function init()"));
+  // Everything before init's first main-window-only branch runs in the timer window too.
+  const both = init.slice(0, init.indexOf('appView === "main"'));
+  const reads = [...both.matchAll(/invoke<[^(]*>\("(\w+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(reads, ["get_app_names", "get_site_names"]);
+});
