@@ -142,7 +142,7 @@ fn get_session_snapshot(state: State<'_, AppState>) -> Result<SessionSnapshot, S
 }
 
 #[tauri::command]
-fn pause_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+async fn pause_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     let snapshot = sessions.pause(now);
@@ -152,7 +152,7 @@ fn pause_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSn
 }
 
 #[tauri::command]
-fn resume_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+async fn resume_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     let snapshot = sessions.resume(now);
@@ -162,7 +162,7 @@ fn resume_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionS
 }
 
 #[tauri::command]
-fn snooze_session(state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+async fn snooze_session(state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     Ok(sessions.snooze(now, 5 * 60))
@@ -217,63 +217,63 @@ fn get_history(state: State<'_, AppState>) -> Result<Vec<SessionSummary>, String
 }
 
 #[tauri::command]
-fn get_session_report(id: u64, state: State<'_, AppState>) -> Result<SessionReport, String> {
+async fn get_session_report(id: u64, state: State<'_, AppState>) -> Result<SessionReport, String> {
     sessions(&state).session_report(id)
 }
 
 #[tauri::command]
-fn get_trends(state: State<'_, AppState>) -> Result<TrendsData, String> {
+async fn get_trends(state: State<'_, AppState>) -> Result<TrendsData, String> {
     sessions(&state).storage()?.get_trends()
 }
 
 #[tauri::command]
-fn get_trend_periods(unit: TrendUnit, state: State<'_, AppState>) -> Result<Vec<TrendPeriod>, String> {
+async fn get_trend_periods(unit: TrendUnit, state: State<'_, AppState>) -> Result<Vec<TrendPeriod>, String> {
     sessions(&state).storage()?.get_trend_periods(unit)
 }
 
 #[tauri::command]
-fn get_focus_days(start: String, end: String, state: State<'_, AppState>) -> Result<Vec<DailyFocus>, String> {
+async fn get_focus_days(start: String, end: String, state: State<'_, AppState>) -> Result<Vec<DailyFocus>, String> {
     sessions(&state).storage()?.get_focus_days(&start, &end)
 }
 
 #[tauri::command]
-fn get_history_week(week_start: String, state: State<'_, AppState>) -> Result<HistoryWeek, String> {
+async fn get_history_week(week_start: String, state: State<'_, AppState>) -> Result<HistoryWeek, String> {
     sessions(&state).storage()?.get_history_week(&week_start)
 }
 
 #[tauri::command]
-fn search_sessions(query: String, state: State<'_, AppState>) -> Result<Vec<SessionSummary>, String> {
+async fn search_sessions(query: String, state: State<'_, AppState>) -> Result<Vec<SessionSummary>, String> {
     sessions(&state).storage()?.search_sessions(&query)
 }
 
 #[tauri::command]
-fn get_week_recap(start: String, state: State<'_, AppState>) -> Result<WeekRecap, String> {
+async fn get_week_recap(start: String, state: State<'_, AppState>) -> Result<WeekRecap, String> {
     sessions(&state).storage()?.get_week_recap(&start)
 }
 
 /// The calendar month containing `start`, for the share card.
 #[tauri::command]
-fn get_month_recap(start: String, state: State<'_, AppState>) -> Result<MonthRecap, String> {
+async fn get_month_recap(start: String, state: State<'_, AppState>) -> Result<MonthRecap, String> {
     sessions(&state).storage()?.get_month_recap(&start)
 }
 
 #[tauri::command]
-fn delete_session(id: u64, state: State<'_, AppState>) -> Result<(), String> {
+async fn delete_session(id: u64, state: State<'_, AppState>) -> Result<(), String> {
     sessions(&state).delete_session(id)
 }
 
 #[tauri::command]
-fn get_history_size(state: State<'_, AppState>) -> Result<u64, String> {
+async fn get_history_size(state: State<'_, AppState>) -> Result<u64, String> {
     sessions(&state).storage()?.history_bytes()
 }
 
 #[tauri::command]
-fn delete_all_history(state: State<'_, AppState>) -> Result<(), String> {
+async fn delete_all_history(state: State<'_, AppState>) -> Result<(), String> {
     sessions(&state).delete_all_history()
 }
 
 #[tauri::command]
-fn dismiss_storage_notice(state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+async fn dismiss_storage_notice(state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     Ok(sessions.dismiss_storage_notice(now))
@@ -432,7 +432,7 @@ fn get_rules(state: State<'_, AppState>) -> Result<Vec<focus::AppRule>, String> 
 
 /// Turns what the user typed into a website or app rule, or says why it can't be one.
 #[tauri::command]
-fn resolve_rule_input(text: String, state: State<'_, AppState>) -> Result<focus::AppRule, String> {
+async fn resolve_rule_input(text: String, state: State<'_, AppState>) -> Result<focus::AppRule, String> {
     let names = sessions(&state).storage().and_then(|storage| storage.app_names()).unwrap_or_default();
     let rule = focus::AppRule::from_input_with_apps(&text, &names)?;
     if rule.names_a_browser() {
@@ -446,7 +446,7 @@ fn resolve_rule_input(text: String, state: State<'_, AppState>) -> Result<focus:
 
 /// The App box: what was typed, as an app, even when it is also a site's name.
 #[tauri::command]
-fn resolve_app_input(text: String, state: State<'_, AppState>) -> Result<focus::AppRule, String> {
+async fn resolve_app_input(text: String, state: State<'_, AppState>) -> Result<focus::AppRule, String> {
     let names = sessions(&state).storage().and_then(|storage| storage.app_names()).unwrap_or_default();
     let rule = focus::AppRule::app_from_input_with_apps(&text, &names)?;
     if rule.names_a_browser() {
@@ -457,22 +457,22 @@ fn resolve_app_input(text: String, state: State<'_, AppState>) -> Result<focus::
 }
 
 #[tauri::command]
-fn get_rule_names(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+async fn get_rule_names(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
     sessions(&state).storage()?.rule_names()
 }
 
 #[tauri::command]
-fn set_rule_names(names: HashMap<String, String>, state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+async fn set_rule_names(names: HashMap<String, String>, state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
     sessions(&state).storage()?.set_rule_names(names)
 }
 
 #[tauri::command]
-fn get_site_names(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+async fn get_site_names(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
     Ok(sessions(&state).site_names())
 }
 
 #[tauri::command]
-fn set_site_name(
+async fn set_site_name(
     key: String,
     name: String,
     state: State<'_, AppState>,
@@ -481,17 +481,17 @@ fn set_site_name(
 }
 
 #[tauri::command]
-fn get_app_names(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+async fn get_app_names(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
     sessions(&state).storage()?.app_names()
 }
 
 #[tauri::command]
-fn review_candidates(id: u64, state: State<'_, AppState>) -> Result<Vec<storage::RecapApp>, String> {
+async fn review_candidates(id: u64, state: State<'_, AppState>) -> Result<Vec<storage::RecapApp>, String> {
     sessions(&state).review_candidates(id)
 }
 
 #[tauri::command]
-fn review_session(
+async fn review_session(
     id: u64,
     distractions: Vec<focus::AppRule>,
     work: Vec<String>,
@@ -503,14 +503,14 @@ fn review_session(
 }
 
 #[tauri::command]
-fn set_session_exception(rule: focus::AppRule, allowed: bool, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+async fn set_session_exception(rule: focus::AppRule, allowed: bool, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     Ok(sessions.set_session_exception(rule, allowed, now))
 }
 
 #[tauri::command]
-fn reclassify_session_app(
+async fn reclassify_session_app(
     id: u64,
     kind: String,
     key: String,
@@ -521,7 +521,7 @@ fn reclassify_session_app(
 }
 
 #[tauri::command]
-fn set_app_name(
+async fn set_app_name(
     key: String,
     name: String,
     state: State<'_, AppState>,
@@ -543,12 +543,12 @@ async fn update_rules(
 }
 
 #[tauri::command]
-fn get_phrase_library(state: State<'_, AppState>) -> Result<StoredPhraseLibrary, String> {
+async fn get_phrase_library(state: State<'_, AppState>) -> Result<StoredPhraseLibrary, String> {
     sessions(&state).storage()?.load_phrase_library()
 }
 
 #[tauri::command]
-fn update_phrase_library(
+async fn update_phrase_library(
     library: StoredPhraseLibrary,
     state: State<'_, AppState>,
 ) -> Result<StoredPhraseLibrary, String> {
@@ -556,7 +556,7 @@ fn update_phrase_library(
 }
 
 #[tauri::command]
-fn update_settings(
+async fn update_settings(
     update: SettingsUpdate,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -650,7 +650,7 @@ async fn get_voice_model_download(
 }
 
 #[tauri::command]
-fn cancel_voice_model_download(
+async fn cancel_voice_model_download(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<voice::VoiceDownloadSnapshot, String> {
@@ -674,7 +674,7 @@ async fn delete_voice_cloning_model(
 }
 
 #[tauri::command]
-fn save_voice_reference_from_path(
+async fn save_voice_reference_from_path(
     app: AppHandle,
     input: voice::SaveVoiceReferenceFromPathInput,
 ) -> Result<voice::VoiceProfileSummary, String> {
@@ -698,7 +698,7 @@ async fn stop_voice_recording(
 }
 
 #[tauri::command]
-fn clear_voice_recording(
+async fn clear_voice_recording(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<voice::VoiceRecordingSnapshot, String> {
@@ -732,7 +732,7 @@ fn cancel_voice_generation(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-fn delete_voice_profile(
+async fn delete_voice_profile(
     app: AppHandle,
     profile_id: String,
     state: State<'_, AppState>,
@@ -745,7 +745,7 @@ fn delete_voice_profile(
 }
 
 #[tauri::command]
-fn set_voice_tone(
+async fn set_voice_tone(
     app: AppHandle,
     profile_id: String,
     tone: String,
@@ -754,7 +754,7 @@ fn set_voice_tone(
 }
 
 #[tauri::command]
-fn rename_voice_profile(
+async fn rename_voice_profile(
     app: AppHandle,
     profile_id: String,
     display_name: String,
@@ -763,7 +763,7 @@ fn rename_voice_profile(
 }
 
 #[tauri::command]
-fn delete_voice_profile_clips(
+async fn delete_voice_profile_clips(
     app: AppHandle,
     profile_id: String,
 ) -> Result<voice::VoiceProfileSummary, String> {
@@ -771,7 +771,7 @@ fn delete_voice_profile_clips(
 }
 
 #[tauri::command]
-fn delete_voice_clip(
+async fn delete_voice_clip(
     app: AppHandle,
     input: voice::DeleteVoiceClipInput,
 ) -> Result<voice::VoiceProfileSummary, String> {
