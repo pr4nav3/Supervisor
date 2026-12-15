@@ -1097,6 +1097,11 @@ pub fn run() {
                     let _ = window.hide();
                 }
                 if label != MAIN_WINDOW_LABEL {
+                    // Closed by hand, the timer stays off until it is turned on again; without
+                    // this the next card would bring it back.
+                    with_sessions(app, |sessions, now| {
+                        sessions.set_status_window_enabled(false, now);
+                    });
                     return;
                 }
                 // A Settings camera preview has no reason to run with nothing showing it.
@@ -1147,9 +1152,9 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     .inner_size(overlay_size.width, overlay_size.height)
     .resizable(false)
     .maximizable(false)
-    // Minimized from its own title bar it would never show a card again.
+    // Minimized from its own title bar it would never show a card again. Its close button turns
+    // the session timer off instead (see CloseRequested); a card still comes up.
     .minimizable(false)
-    .closable(false)
     .decorations(true)
     .always_on_top(true)
     // No taskbar button (a no-op on macOS, which has no such thing for a window).
