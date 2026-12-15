@@ -1169,6 +1169,8 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     #[cfg(windows)]
     let builder = builder.focusable(false);
     let window = builder.build()?;
+    // No zoom in or fade out: a card comes and goes in one frame.
+    show_animation(&window, false);
 
     // AppKit is main-thread only, and a session starts on another thread.
     #[cfg(target_os = "macos")]
@@ -1617,15 +1619,18 @@ fn set_status_window_size(
     // The page measured itself in its own pixels; the window grows with Windows' Text size.
     let size = text_scale::scaled(width.clamp(200.0, 800.0), height.clamp(120.0, 960.0));
     let (width, height) = (size.width, size.height);
-    window
-        .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(&window)))
-        .map_err(|error| error.to_string())?;
     // A card (centred) shows whether or not the session timer is on: with the timer off the
     // window is hidden the rest of the time, so it comes out for the card and goes back after.
     let timer_shown = app
         .try_state::<AppState>()
         .map(|state| sessions(&state).status_window_enabled())
         .unwrap_or(true);
+    // Hidden before it shrinks: resized first, the card was seen collapsing into the corner.
+    if !center && !timer_shown {
+        let _ = window.hide();
+    }
+    // Sized and placed before it shows, so a card never shows up at the old spot first.
+    place_status_window(&app, Some((width, height)), center)?;
     if center {
         // Show desktop (Win+D) can still minimize it, and on a Mac Hide (Cmd-H) or another
         // app's Hide Others can hide it; a card must come back from all of those.
@@ -1635,17 +1640,17 @@ fn set_status_window_size(
         #[cfg(windows)]
         bring_card_forward(&window);
         let _ = window.show();
-    } else if !timer_shown {
-        let _ = window.hide();
-    } else if let Some(state) = app.try_state::<AppState>() {
-        let pin = state
-            .sessions
-            .lock()
-            .map(|sessions| sessions.status_window_on_top())
-            .unwrap_or(true);
-        let _ = window.set_always_on_top(pin);
+    } else if timer_shown {
+        if let Some(state) = app.try_state::<AppState>() {
+            let pin = state
+                .sessions
+                .lock()
+                .map(|sessions| sessions.status_window_on_top())
+                .unwrap_or(true);
+            let _ = window.set_always_on_top(pin);
+        }
     }
-    place_status_window(&app, Some((width, height)), center)
+    Ok(())
 }
 
 /// Windows: the timer window belongs to the virtual desktop it was last shown on (tao's
@@ -1779,6 +1784,17 @@ fn place_status_window(
     } else {
         window.outer_size().unwrap_or(fallback_size)
     };
+    // One call for both: a resize at the old spot followed by a move was seen as the window
+    // shrinking in place and then jumping to the corner.
+    #[cfg(windows)]
+    if logical.is_some() {
+        return move_and_resize(&window, area, size, center);
+    }
+    if let Some((width, height)) = logical {
+        window
+            .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(&window)))
+            .map_err(|error| error.to_string())?;
+    }
     let min_x = area.position.x;
     let max_x = area.position.x + area.size.width as i32 - size.width as i32;
     let (x, y) = if center {
@@ -1807,6 +1823,43 @@ fn place_status_window(
         }
     }
     Ok(())
+}
+
+/// The window's frame set to hold a `page` of this many pixels, centred in `area` or in its top
+/// right corner, in one `SetWindowPos`. The frame's invisible resize border is measured while
+/// the window is on screen, so its visible edges touch the corner; hidden, it lands a few
+/// pixels in, and the show that follows places it again.
+#[cfg(windows)]
+fn move_and_resize(
+    window: &tauri::WebviewWindow,
+    area: &tauri::PhysicalRect<i32, u32>,
+    page: tauri::PhysicalSize<u32>,
+    center: bool,
+) -> Result<(), String> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    let hwnd = HWND(window.hwnd().map_err(|error| error.to_string())?.0 as *mut _);
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rect) }.map_err(|error| error.to_string())?;
+    let inner = window.inner_size().map_err(|error| error.to_string())?;
+    let outer_width = page.width as i32 + (rect.right - rect.left) - inner.width as i32;
+    let outer_height = page.height as i32 + (rect.bottom - rect.top) - inner.height as i32;
+    let (border_right, border_top) = visible_frame(window)
+        .map(|frame| (rect.right - frame.right, frame.top - rect.top))
+        .unwrap_or((0, 0));
+    let (x, y) = if center {
+        (
+            area.position.x + (area.size.width as i32 - outer_width) / 2,
+            area.position.y + (area.size.height as i32 - outer_height) / 2,
+        )
+    } else {
+        (
+            (area.position.x + area.size.width as i32 - outer_width + border_right).max(area.position.x),
+            area.position.y - border_top,
+        )
+    };
+    unsafe { SetWindowPos(hwnd, None, x, y, outer_width, outer_height, SWP_NOZORDER | SWP_NOACTIVATE) }
+        .map_err(|error| error.to_string())
 }
 
 struct FrameEdges {
