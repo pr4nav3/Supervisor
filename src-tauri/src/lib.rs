@@ -1617,7 +1617,8 @@ fn set_status_window_size(
         return Ok(());
     };
     // The page measured itself in its own pixels; the window grows with Windows' Text size.
-    let size = text_scale::scaled(width.clamp(200.0, 800.0), height.clamp(120.0, 960.0));
+    // As short as the page's content: idle, the window holds one small card.
+    let size = text_scale::scaled(width.clamp(200.0, 800.0), height.clamp(40.0, 960.0));
     let (width, height) = (size.width, size.height);
     // A card (centred) shows whether or not the session timer is on: with the timer off the
     // window is hidden the rest of the time, so it comes out for the card and goes back after.
@@ -1785,9 +1786,11 @@ fn place_status_window(
         window.outer_size().unwrap_or(fallback_size)
     };
     // One call for both: a resize at the old spot followed by a move was seen as the window
-    // shrinking in place and then jumping to the corner.
+    // shrinking in place and then jumping to the corner. Only on the display the window is on
+    // already: moved to one at another scale, Windows rescales it on arrival, so there the size
+    // is set where it is (in its own scale) and the move follows.
     #[cfg(windows)]
-    if logical.is_some() {
+    if logical.is_some() && window.scale_factor().ok() == Some(scale) {
         return move_and_resize(&window, area, size, center);
     }
     if let Some((width, height)) = logical {
