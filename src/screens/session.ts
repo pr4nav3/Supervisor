@@ -720,7 +720,7 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   }
   const ok = await invokeSnapshot(command, undefined, !action.startsWith("mark-"));
   if (ok && action.startsWith("mark-")) {
-    const name = snapshot?.current?.focus?.activity.label || "last window";
-    showFeedback(`Distraction: ${name}`);
+    const name = snapshot?.current?.focus?.activity.label;
+    showFeedback(name ? `${name} added to distractions` : "Added to distractions");
   }
 }
