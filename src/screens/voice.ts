@@ -656,14 +656,20 @@ async function startModelDownload(): Promise<void> {
   render();
 }
 
+/** Cancel is in the download popup, so the page is already busy with the download. */
 async function cancelModelDownload(): Promise<void> {
   try {
-    voiceBusy = "download-model";
     const download = await invoke<VoiceDownloadSnapshot>("cancel_voice_model_download");
     applyDownloadSnapshot(download);
     startDownloadPolling();
   } catch (error) {
-    voiceError = errorText(error);
+    // The download state can't be read (it is what failed), so the popup closes and the page
+    // is free; reopening the Voice page reads it again.
+    console.error(error);
+    stopDownloadPolling();
+    voiceBusy = null;
+    voiceDownload = null;
+    voiceError = "Couldn't cancel the download. Restart Supervisor to stop it.";
   }
   render();
 }
