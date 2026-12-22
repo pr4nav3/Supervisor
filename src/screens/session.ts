@@ -3,7 +3,7 @@ import type {
   AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp, RulesSaved,
   SessionReport, SessionSummary,
 } from "../core/types";
-import { formatDuration, formatHours, monthLabel } from "../core/format";
+import { formatDuration, formatHours, monthLabel, roundOverMuted } from "../core/format";
 import { attr, composing, confirmModal, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
 import {
   clearLastError, draft, history, knownHistoryIds, lastSessionId, setAppNames, setSiteNames,
@@ -592,7 +592,7 @@ export async function playNudge(current: CurrentSession | null): Promise<void> {
  *  line plays whatever the session's status. */
 export async function playMoment(phase: string): Promise<void> {
   // Mute means silence: the card still shows the moment.
-  if (phase === "break_over" || snapshot?.current?.status === "snoozed") {
+  if (phase === "break_over" || roundOverMuted(snapshot?.current)) {
     return;
   }
   // The round just finished takes the next line; moments also count break ends.

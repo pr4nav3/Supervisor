@@ -81,6 +81,11 @@ export function parseDayKey(key: string): Date {
   return new Date(year, month - 1, day);
 }
 
+/** Whole days from one local midnight to another; a daylight-saving change makes one day 23 or 25 hours. */
+export function daysBetween(from: Date, to: Date): number {
+  return Math.round((to.getTime() - from.getTime()) / 86400000);
+}
+
 export function mondayOf(date: Date): Date {
   const monday = new Date(date);
   monday.setHours(0, 0, 0, 0);
@@ -173,6 +178,12 @@ export function formatSpan(totalSeconds: number): string {
  *  answer. An idle timer window hears of a new session from the backend's session-start push. */
 export function pollsSnapshot(snapshot: { current: unknown } | null): boolean {
   return snapshot?.current !== null;
+}
+
+/** Whether a round-over line stays silent: reminders are muted. The round's end pauses the
+ *  session first, so the status reads paused; the mute's end time outlives the pause. */
+export function roundOverMuted(current: { status: string; snoozed_until_seconds: number | null } | null | undefined): boolean {
+  return current?.snoozed_until_seconds != null;
 }
 
 /**
