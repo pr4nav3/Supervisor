@@ -103,7 +103,7 @@ async fn start_session(
     let _ = app.emit(SESSION_START_EVENT, ());
 
     if should_show_status {
-        show_status_window_internal(&app)?;
+        show_status_window(&app);
         show_main_window(&app);
     } else {
         hide_status_window(&app);
@@ -570,14 +570,14 @@ fn set_status_window_enabled(
     let should_show_status = enabled && snapshot.current.is_some();
 
     if should_show_status {
-        show_status_window_internal(&app)?;
+        show_status_window(&app);
     } else {
         hide_status_window(&app);
     }
     Ok(snapshot)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_status_window_on_top(
     enabled: bool,
     app: AppHandle,
@@ -587,10 +587,10 @@ fn set_status_window_on_top(
     let now = state.started_at.elapsed();
     let snapshot = sessions.set_status_window_on_top(enabled, now);
     drop(sessions);
-
-    set_status_window_on_top_internal(&app, enabled)?;
-    if enabled {
-        show_status_window_internal(&app)?;
+    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        if let Err(error) = window.set_always_on_top(enabled) {
+            eprintln!("Could not pin the timer window: {error}");
+        }
     }
     Ok(snapshot)
 }
@@ -1418,29 +1418,25 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-fn show_status_window_internal(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        let pin = sessions(&app.state::<AppState>()).status_window_on_top();
-        unhide_app(app);
-        let _ = window.unminimize();
-        let _ = window.set_always_on_bottom(false);
-        window
-            .set_always_on_top(pin)
-            .map_err(|error| error.to_string())?;
-        place_status_window(app, None, false)?;
-        window.show().map_err(|error| error.to_string())?;
+/// The session timer in its corner. Called after the session or setting is saved, so a window
+/// that fails is logged rather than reported as the action failing.
+fn show_status_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
+        return;
+    };
+    let pin = sessions(&app.state::<AppState>()).status_window_on_top();
+    unhide_app(app);
+    let _ = window.unminimize();
+    let shown = window
+        .set_always_on_top(pin)
+        .map_err(|error| error.to_string())
+        .and_then(|()| place_status_window(app, None, false))
+        .and_then(|()| window.show().map_err(|error| error.to_string()))
         // The frame can only be measured once it is on screen.
-        place_status_window(app, None, false)?;
+        .and_then(|()| place_status_window(app, None, false));
+    if let Err(error) = shown {
+        eprintln!("Could not show the timer window: {error}");
     }
-    Ok(())
-}
-
-fn set_status_window_on_top_internal(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        let _ = window.set_always_on_bottom(false);
-        window.set_always_on_top(enabled).map_err(|error| error.to_string())?;
-    }
-    Ok(())
 }
 
 fn hide_status_window(app: &AppHandle) {
