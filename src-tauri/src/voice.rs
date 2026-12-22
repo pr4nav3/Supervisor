@@ -1406,10 +1406,14 @@ fn download_model_files(
         .filter(|file| !model_file_valid(dir, file))
         .map(|file| file.bytes)
         .sum();
-    if missing > 0 {
-        fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-        ensure_free_space(dir, missing)?;
+    // Every file the right size: each was hashed before it was moved into place, so the daily
+    // check does not read 1.9 GB again.
+    if missing == 0 {
+        progress(VoiceDownloadProgress { downloaded_bytes: total, total_bytes: total, current_file: None, step: DownloadStep::Checking });
+        return Ok(false);
     }
+    fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    ensure_free_space(dir, missing)?;
     let client = voice_runtime::download_client()?;
     let mut completed_bytes = 0u64;
     let mut fetched = false;
@@ -2867,6 +2871,25 @@ mod tests {
         assert!(!profile.join(".generation-123").exists());
         assert_eq!(fs::read(profile.join("clips").join("01_hello.wav")).unwrap(), b"line");
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_check_with_every_model_size_right_hashes_nothing() {
+        let dir = test_dir("sizes-match");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.bin"), b"installed").unwrap();
+        // The table's hash is wrong, so a check that hashed would fetch. The first report cancels,
+        // so a hash stops with an error before anything reaches for a server.
+        let table = [ModelFile { path: "a.bin", bytes: 9, sha256: "00" }];
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut reports = Vec::new();
+        let fetched = download_model_files(&dir, &table, Arc::clone(&cancel), |progress| {
+            cancel.store(true, Ordering::SeqCst);
+            reports.push(progress);
+        });
+        assert_eq!(fetched, Ok(false));
+        assert_eq!(reports.last().map(|report| report.downloaded_bytes), Some(9), "the bar reaches the end");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
