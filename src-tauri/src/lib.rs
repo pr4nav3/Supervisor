@@ -175,7 +175,7 @@ fn finish_practice(app: AppHandle, state: State<'_, AppState>) -> Result<Session
 async fn flag_current_distracting(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
-    let snapshot = sessions.flag_current(now);
+    let snapshot = sessions.flag_current(now)?;
     // The timer window changed the rules; the main window's Rules list reloads on this.
     let _ = app.emit(RULES_CHANGED_EVENT, ());
     Ok(snapshot)
@@ -246,7 +246,13 @@ async fn get_history_size(state: State<'_, AppState>) -> Result<u64, String> {
 
 #[tauri::command]
 async fn delete_all_history(state: State<'_, AppState>) -> Result<(), String> {
-    sessions(&state).delete_all_history()
+    // The sessions lock is released at the end of this statement (not so in an `if let`):
+    // compacting a large file must not keep every window waiting.
+    let path = sessions(&state).delete_all_history()?;
+    if let Some(path) = path {
+        storage::finish_deleting_history(&path);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -509,7 +515,7 @@ async fn update_rules(
 ) -> Result<session::RulesSaved, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
-    let saved = sessions.update_rules(rules, now);
+    let saved = sessions.update_rules(rules, now)?;
     let _ = app.emit(RULES_CHANGED_EVENT, ());
     Ok(saved)
 }

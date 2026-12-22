@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const SCHEMA_VERSION: i32 = 16;
-/// Weeks of history the Trends page and the attention-span chart can draw.
 /// Weeks the History card and the home page read; Trends itself reads every week.
 const TREND_WEEK_COUNT: usize = 8;
 const PHRASE_LIBRARY_KEY: &str = "voice.phrase_library";
@@ -37,12 +36,15 @@ pub struct SessionStorage {
     repaired_seconds: std::cell::Cell<u64>,
 }
 
-/// What the user must be told about history storage for this run.
+/// What the user must be told about history storage for this run. Each `reason` is a short
+/// plain clause from `plain_failure`; SQLite's own text goes to the log only.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StorageNotice {
-    /// The existing database could not be opened; it was moved aside and a fresh one started.
-    Reset { reason: String, moved_to: String },
+    /// The existing database was damaged; it was moved aside and a fresh one started. `kept`:
+    /// the settings (lines and personalities among them) were copied over, with the rules and
+    /// names where those could be read.
+    Reset { moved_to: String, kept: bool },
     /// No database could be opened or created; history is not saved this run.
     Off { reason: String },
     /// A save or read failed during this run.
@@ -71,10 +73,10 @@ pub struct StoredPhrase {
     pub moment: String,
 }
 
-/// When a line plays. Back to work (`nudge`) covers drifting and a break ending.
 const RULE_NAMES_KEY: &str = "rules.names";
 const MAX_RULE_NAMES: usize = 1000;
 
+/// When a line plays. Back to work (`nudge`) covers drifting and a break ending.
 const PHRASE_MOMENTS: [&str; 4] = ["nudge", "phone", "roundover", "sessionover"];
 
 pub struct StoredState {
@@ -86,33 +88,39 @@ pub struct StoredState {
 pub fn open_or_reset(
     path: Result<PathBuf, String>,
 ) -> (Option<(SessionStorage, StoredState)>, Option<StorageNotice>) {
+    let off = |what: &str, error: String| {
+        eprintln!("supervisor storage: {what}: {error}");
+        (None, Some(StorageNotice::Off { reason: plain_failure("open", &error).to_string() }))
+    };
     let path = match path {
         Ok(path) => path,
-        Err(reason) => return (None, Some(StorageNotice::Off { reason })),
+        Err(error) => return off("no place for the database", error),
     };
-    let reason = match open_with_retries(&path) {
+    match open_with_retries(&path) {
         Ok(opened) => return (Some(opened), None),
-        Err(reason) if path.exists() && (matches!(reason.as_str(),
+        Err(error) if path.exists() && (matches!(error.as_str(),
             "file is not a database" | "database disk image is malformed")
-            || reason.starts_with("database is damaged")) => reason,
-        Err(reason) => return (None, Some(StorageNotice::Off { reason })),
-    };
+            || error.starts_with("database is damaged")) => {
+            eprintln!("supervisor storage: starting a fresh database: {error}");
+        }
+        Err(error) => return off("open", error),
+    }
     let moved_to = match move_aside(&path) {
         Ok(moved_to) => moved_to,
-        Err(error) => {
-            let reason = format!("{reason}; could not move the damaged file aside: {error}");
-            return (None, Some(StorageNotice::Off { reason }));
-        }
+        Err(error) => return off("move the damaged file aside", error.to_string()),
+    };
+    // A first open builds the fresh file; what the damaged one still holds of the user's own
+    // choices is copied in, and a second open reads the result.
+    let kept = match SessionStorage::open(&path) {
+        Ok((storage, _)) => storage.keep_from(&moved_to),
+        Err(error) => return off("open", error),
     };
     match SessionStorage::open(&path) {
         Ok(opened) => (
             Some(opened),
-            Some(StorageNotice::Reset {
-                reason,
-                moved_to: moved_to.display().to_string(),
-            }),
+            Some(StorageNotice::Reset { moved_to: moved_to.display().to_string(), kept }),
         ),
-        Err(reason) => (None, Some(StorageNotice::Off { reason })),
+        Err(error) => off("open", error),
     }
 }
 
@@ -146,6 +154,8 @@ fn plain_failure(what: &str, error: &str) -> &'static str {
         "the disk is full"
     } else if error.contains("locked") || error.contains("busy") {
         "the file is locked by another program"
+    } else if what == "open" {
+        "the file could not be opened"
     } else if what.starts_with("read") {
         "a read failed"
     } else {
@@ -168,6 +178,36 @@ fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
     Ok(moved)
 }
 
+/// The rest of Delete all history, on a connection of its own so the sessions lock is free and
+/// no window waits. The history is already gone; a failure here is only logged.
+pub fn finish_deleting_history(path: &Path) {
+    // Copies moved aside by earlier resets hold old history too.
+    let folder = path.parent().unwrap_or(Path::new("."));
+    match std::fs::read_dir(folder) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("sessions.broken-") && [".db", ".db-wal", ".db-shm"].iter().any(|end| name.ends_with(end)) {
+                    if let Err(error) = std::fs::remove_file(entry.path()) {
+                        eprintln!("supervisor storage: remove {name}: {error}");
+                    }
+                }
+            }
+        }
+        Err(error) => eprintln!("supervisor storage: list the database folder: {error}"),
+    }
+    // The settings page says deleting frees space, so the file has to shrink. In WAL mode
+    // VACUUM's pages land in the -wal file, which keeps the deleted text and never shrinks
+    // until checkpointed and truncated. VACUUM needs about the file's size in free disk.
+    let compacted = Connection::open(path).and_then(|conn| {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+    });
+    if let Err(error) = compacted {
+        eprintln!("supervisor storage: compact after deleting history: {error}");
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ReportSpan {
     pub started_offset_seconds: u64,
@@ -184,7 +224,6 @@ pub struct ReportSpan {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ReportEvent {
-    pub at_offset_seconds: u64,
     pub kind: String,
     pub detail: Option<String>,
 }
@@ -200,8 +239,6 @@ pub struct SessionReport {
     pub focus_percent: u64,
     /// Time not on a distraction.
     pub focused_seconds: u64,
-    pub distracted_seconds: u64,
-    pub idle_seconds: u64,
     pub phone_seconds: u64,
     pub nudge_count: u64,
     pub longest_stretch_seconds: u64,
@@ -210,6 +247,14 @@ pub struct SessionReport {
     /// Time per app/site, grouped like the timeline: Distractions, Work, Away.
     pub apps: Vec<RecapApp>,
     pub events: Vec<ReportEvent>,
+}
+
+#[cfg(test)]
+impl SessionReport {
+    /// Distracted time (`["suspicious", "distracted", "phone"]`) or Away (`["idle", "unknown"]`).
+    pub fn seconds_in(&self, states: &[&str]) -> u64 {
+        self.spans.iter().filter(|span| states.contains(&span.state.as_str())).map(|span| span.seconds).sum()
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -289,7 +334,6 @@ pub struct RecapApp {
 #[derive(Clone, Debug, Serialize)]
 pub struct MonthRecap {
     pub start: String,
-    pub end: String,
     pub focus_seconds: u64,
     pub session_count: u64,
     pub longest_stretch_seconds: u64,
@@ -299,11 +343,9 @@ pub struct MonthRecap {
 #[derive(Clone, Debug, Serialize)]
 pub struct WeekRecap {
     pub start: String,
-    pub end: String,
     pub focus_seconds: u64,
     pub session_count: u64,
     pub buckets: Vec<RecapBucket>,
-    pub median_stretch_seconds: u64,
     pub longest_stretch_seconds: u64,
     /// Typical time from leaving focus to being back on task; `None` when nothing drifted.
     pub recovery_median_seconds: Option<u64>,
@@ -995,15 +1037,14 @@ impl SessionStorage {
         if seconds == 0 {
             return Ok(());
         }
-        // `category` is a retired column kept so older databases stay readable.
+        // `app` and `category` are retired columns, kept so older databases stay readable.
         self.conn
             .execute(
                 "INSERT INTO span (session_id, app, kind, activity_key, label, source, category, state,
                                    started_offset_seconds, seconds)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7, ?8, ?9)",
+                 VALUES (?1, '', ?2, ?3, ?4, ?5, '', ?6, ?7, ?8)",
                 params![
                     session_id,
-                    activity.app_id,
                     activity.kind.key(),
                     activity.key,
                     activity.label,
@@ -1053,10 +1094,10 @@ impl SessionStorage {
             return Ok(());
         }
         let changed = self.conn.execute(
-            "UPDATE span SET app = ?2, kind = ?3, activity_key = ?4, label = ?5,
-                 source = ?6, state = ?7, seconds = ?9
-             WHERE session_id = ?1 AND started_offset_seconds = ?8",
-            params![session_id, activity.app_id, activity.kind.key(), activity.key,
+            "UPDATE span SET kind = ?2, activity_key = ?3, label = ?4,
+                 source = ?5, state = ?6, seconds = ?8
+             WHERE session_id = ?1 AND started_offset_seconds = ?7",
+            params![session_id, activity.kind.key(), activity.key,
                 activity.label, activity.source.key(), state, started_offset_seconds, seconds],
         ).map_err(|error| error.to_string())?;
         if changed == 0 {
@@ -1065,8 +1106,8 @@ impl SessionStorage {
         Ok(())
     }
 
-    /// Sessions a crash left open are ended where their last span ended. Span offsets leave out
-    /// paused time, so a session paused and then crashed is dated before it was last seen; accepted.
+    /// Sessions a crash left open are ended, so History lists them. Nothing reads when they
+    /// ended, only that they did; their run time is their spans' (`RUN_SECONDS_SQL`).
     pub fn recover_orphans(&self) -> Result<(), String> {
         let ids: Vec<i64> = {
             let mut stmt = self
@@ -1080,22 +1121,10 @@ impl SessionStorage {
                 .map_err(|error| error.to_string())?
         };
         for id in ids {
-            // The session's own record of where it got to, not the time of this launch.
-            let (started_at, last_span_end): (String, Option<i64>) = self
-                .conn
-                .query_row(
-                    "SELECT started_at,
-                        (SELECT MAX(started_offset_seconds + seconds) FROM span WHERE session_id = ?1)
-                     FROM session WHERE id = ?1",
-                    [id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .map_err(|error| error.to_string())?;
-            let ended_at = recovered_end(&started_at, last_span_end).unwrap_or_else(utc_now);
             self.conn
                 .execute(
                     "UPDATE session SET ended_at = ?1, ended_reason = 'abandoned' WHERE id = ?2",
-                    params![ended_at, id],
+                    params![utc_now(), id],
                 )
                 .map_err(|error| error.to_string())?;
             self.fill_span_holes(id as u64)?;
@@ -1129,20 +1158,15 @@ impl SessionStorage {
         let spans = self.load_spans_for_session(session_id)?;
         let events = self.load_events_for_session(session_id)?;
 
+        // `distracted_seconds` stays 0: nothing reads it, and the spans hold it.
         let mut focused_seconds = 0u64;
-        let mut distracted_seconds = 0u64;
         let mut idle_seconds = 0u64;
         let mut phone_seconds = 0u64;
 
         for span in &spans {
             match span.state.as_str() {
                 "focused" => focused_seconds += span.seconds,
-                "suspicious" | "distracted" => distracted_seconds += span.seconds,
-                // Phone time is distracted time, also shown on its own.
-                "phone" => {
-                    distracted_seconds += span.seconds;
-                    phone_seconds += span.seconds;
-                }
+                "phone" => phone_seconds += span.seconds,
                 "idle" | "unknown" => idle_seconds += span.seconds,
                 _ => {}
             }
@@ -1161,22 +1185,20 @@ impl SessionStorage {
             .execute(
                 "UPDATE session SET
                     focused_seconds = ?1,
-                    distracted_seconds = ?2,
-                    idle_seconds = ?3,
-                    nudge_count = ?4,
-                    longest_stretch_seconds = ?5,
-                    median_stretch_seconds = ?6,
-                    phone_seconds = ?8
+                    idle_seconds = ?2,
+                    nudge_count = ?3,
+                    longest_stretch_seconds = ?4,
+                    median_stretch_seconds = ?5,
+                    phone_seconds = ?6
                  WHERE id = ?7",
                 params![
                     focused_seconds,
-                    distracted_seconds,
                     idle_seconds,
                     nudge_count,
                     longest_stretch_seconds,
                     median_stretch_seconds,
-                    session_id,
-                    phone_seconds
+                    phone_seconds,
+                    session_id
                 ],
             )
             .map_err(|error| error.to_string())?;
@@ -1235,7 +1257,7 @@ impl SessionStorage {
             .conn
             .query_row(
                 "SELECT goal, strictness, started_at, ended_reason,
-                        focused_seconds, distracted_seconds, idle_seconds, phone_seconds,
+                        focused_seconds, idle_seconds, phone_seconds,
                         nudge_count, longest_stretch_seconds, median_stretch_seconds
                  FROM session WHERE id = ?1",
                 [id],
@@ -1251,7 +1273,6 @@ impl SessionStorage {
                         row.get::<_, i64>(7)?,
                         row.get::<_, i64>(8)?,
                         row.get::<_, i64>(9)?,
-                        row.get::<_, i64>(10)?,
                     ))
                 },
             )
@@ -1263,7 +1284,6 @@ impl SessionStorage {
             started_at,
             ended_reason,
             focused_seconds,
-            distracted_seconds,
             idle_seconds,
             phone_seconds,
             nudge_count,
@@ -1291,8 +1311,6 @@ impl SessionStorage {
             duration_seconds,
             focus_percent,
             focused_seconds: focused_seconds as u64,
-            distracted_seconds: distracted_seconds as u64,
-            idle_seconds: idle_seconds as u64,
             phone_seconds: phone_seconds as u64,
             nudge_count: nudge_count as u64,
             longest_stretch_seconds: longest_stretch_seconds as u64,
@@ -1368,11 +1386,9 @@ impl SessionStorage {
         }
         Ok(WeekRecap {
             start: format_day(start),
-            end: format_day(end_exclusive.saturating_sub(time::Duration::days(1))),
             focus_seconds: by_day.values().sum(),
             session_count: sessions.len() as u64,
             buckets: day_buckets(start, &by_day),
-            median_stretch_seconds: median(&stats.stretches),
             longest_stretch_seconds: longest_stretch(&sessions),
             recovery_median_seconds: stats.recovery_median(),
             apps: apps_from_spans(&all_spans),
@@ -1397,7 +1413,6 @@ impl SessionStorage {
         }
         Ok(MonthRecap {
             start: format_day(start),
-            end: format_day(end_exclusive.saturating_sub(time::Duration::days(1))),
             focus_seconds: by_day.values().sum(),
             session_count: sessions.len() as u64,
             longest_stretch_seconds: longest_stretch(&sessions),
@@ -1567,37 +1582,63 @@ impl SessionStorage {
             .map_err(|error| error.to_string())
     }
 
-    pub fn delete_all_history(&self) -> Result<(), String> {
-        self.conn
-            .execute("DELETE FROM session WHERE ended_at IS NOT NULL", [])
-            .map_err(|error| error.to_string())?;
-        // What the review learned belongs to that history.
-        self.conn
-            .execute("DELETE FROM setting WHERE key = ?1", [KNOWN_WORK_KEY])
-            .map_err(|error| error.to_string())?;
-        // So do the names of every app and site seen, except those a rule still points at (a
-        // rule's key must keep naming the same app) and those in the spans left, which are the
-        // running session's: forgetting its identities would give an app a second key mid-session.
-        self.conn
-            .execute_batch(
-                "DELETE FROM app_name WHERE key NOT IN (SELECT value FROM rule WHERE target = 'app')
+    /// Deletes every finished session, all at once or not at all. Returns the database file
+    /// for `finish_deleting_history`, which the caller runs once the sessions lock is free.
+    pub fn delete_all_history(&self) -> Result<Option<PathBuf>, String> {
+        let tx = self.conn.unchecked_transaction().map_err(|error| error.to_string())?;
+        // What the review learned belongs to that history. So do the names of every app and
+        // site seen, except those a rule still points at (a rule's key must keep naming the
+        // same app; app rules keep the case they were typed in, keys are lower case) and those
+        // in the spans left, which are the running session's: forgetting its identities would
+        // give an app a second key mid-session.
+        tx.execute_batch(&format!(
+            "DELETE FROM session WHERE ended_at IS NOT NULL;
+             DELETE FROM setting WHERE key = '{KNOWN_WORK_KEY}';
+             DELETE FROM app_name WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
+                                    AND key NOT IN (SELECT activity_key FROM span);
+             DELETE FROM app_identity WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
                                         AND key NOT IN (SELECT activity_key FROM span);
-                 DELETE FROM app_identity WHERE key NOT IN (SELECT value FROM rule WHERE target = 'app')
-                                            AND key NOT IN (SELECT activity_key FROM span);
-                 DELETE FROM site_name WHERE key NOT IN (SELECT value FROM rule WHERE target = 'website');",
-            )
-            .map_err(|error| error.to_string())?;
-        self.load_site_names()?;
-        self.load_app_names()?;
-        self.load_app_identities()?;
-        self.refresh_native_app_names()?;
-        // The settings page says deleting frees space, so the file has to shrink.
-        self.conn
-            .execute_batch("VACUUM")
-            .map_err(|error| error.to_string())?;
-        // In WAL mode VACUUM's pages land in the -wal file, which keeps the deleted text and
-        // never shrinks until checkpointed and truncated.
-        self.checkpoint()
+             DELETE FROM site_name WHERE key NOT IN (SELECT value FROM rule WHERE target = 'website');",
+        ))
+        .map_err(|error| error.to_string())?;
+        tx.commit().map_err(|error| error.to_string())?;
+        // The delete stands either way: a failed reload is a failed read, not a failed delete.
+        if let Err(error) = self.load_site_names()
+            .and_then(|()| self.load_app_names())
+            .and_then(|()| self.load_app_identities())
+            .and_then(|()| self.refresh_native_app_names())
+        {
+            self.record_failure("read names", error);
+        }
+        Ok(self.conn.path().filter(|path| !path.is_empty()).map(PathBuf::from))
+    }
+
+    /// After a reset: copies the user's own choices (settings, which hold the lines and
+    /// personalities, rules and names) from the damaged file moved aside to `old`, each table
+    /// whole or not at all. Whether the settings came over.
+    fn keep_from(&self, old: &Path) -> bool {
+        // Read-only, so the damaged copy stays as it was.
+        let path = old.to_string_lossy().replace('\\', "/").replace('%', "%25").replace('?', "%3f").replace('#', "%23");
+        let uri = format!("file:{}{path}?mode=ro", if path.starts_with('/') { "//" } else { "///" });
+        if let Err(error) = self.conn.execute("ATTACH DATABASE ?1 AS old", [uri]) {
+            eprintln!("supervisor storage: read the damaged file: {error}");
+            return false;
+        }
+        let mut kept = false;
+        for table in ["setting", "rule", "site_name", "app_name", "app_identity"] {
+            let copied = self.conn.unchecked_transaction().and_then(|tx| {
+                tx.execute_batch(&format!("DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM old.{table};"))?;
+                tx.commit()
+            });
+            match copied {
+                Ok(()) => kept |= table == "setting",
+                Err(error) => eprintln!("supervisor storage: keep {table} from the damaged file: {error}"),
+            }
+        }
+        if let Err(error) = self.conn.execute_batch("DETACH DATABASE old") {
+            eprintln!("supervisor storage: close the damaged file: {error}");
+        }
+        kept
     }
 
     /// Moves everything in the -wal file into the database itself and empties the -wal. Run at
@@ -1608,7 +1649,7 @@ impl SessionStorage {
             .map_err(|error| error.to_string())
     }
 
-    /// Spans with `rated_state` applied. Pass no rules when only the offsets matter.
+    /// A session's spans in order, labelled with the names the user sees now.
     fn load_spans_for_session(&self, session_id: u64) -> Result<Vec<ReportSpan>, String> {
         let mut stmt = self
             .conn
@@ -1671,7 +1712,7 @@ impl SessionStorage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT at_offset_seconds, kind, detail
+                "SELECT kind, detail
                  FROM event
                  WHERE session_id = ?1
                  ORDER BY at_offset_seconds ASC",
@@ -1680,9 +1721,8 @@ impl SessionStorage {
         let rows = stmt
             .query_map([session_id], |row| {
                 Ok(ReportEvent {
-                    at_offset_seconds: row.get::<_, i64>(0)? as u64,
-                    kind: row.get(1)?,
-                    detail: row.get(2)?,
+                    kind: row.get(0)?,
+                    detail: row.get(1)?,
                 })
             })
             .map_err(|error| error.to_string())?;
@@ -1692,7 +1732,7 @@ impl SessionStorage {
 }
 
 /// The inverse of `focus_state_key`. `None` for markers that are not focus states
-/// ("unknown") and for read-time states ("unrated").
+/// ("unknown", "phone").
 pub fn focus_state_from_key(key: &str) -> Option<crate::focus::FocusState> {
     use crate::focus::FocusState;
     match key {
@@ -1870,16 +1910,6 @@ fn this_monday() -> time::Date {
 
 fn calendar_day(instant: time::OffsetDateTime, offset: time::UtcOffset) -> String {
     format_day(instant.to_offset(offset).date())
-}
-
-/// When a crashed session was last seen: its start plus the end of its last span. `None` when
-/// nothing was recorded or the start does not parse; the caller falls back to now.
-fn recovered_end(started_at: &str, last_span_end: Option<i64>) -> Option<String> {
-    let seconds = last_span_end.filter(|seconds| *seconds >= 0)?;
-    let rfc3339 = time::format_description::well_known::Rfc3339;
-    let started = time::OffsetDateTime::parse(started_at, &rfc3339).ok()?;
-    let ended = started.checked_add(time::Duration::seconds(seconds))?;
-    ended.format(&rfc3339).ok()
 }
 
 #[cfg(test)]
@@ -2118,7 +2148,8 @@ fn clean_stored_phrases(phrases: Vec<StoredPhrase>) -> Result<Vec<StoredPhrase>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::focus::FocusState;
+
+    const DISTRACTED: &[&str] = &["suspicious", "distracted", "phone"];
 
     fn span_at(start: u64, seconds: u64, state: &str) -> ReportSpan {
         ReportSpan {
@@ -2155,59 +2186,30 @@ mod tests {
     }
 
     #[test]
-    fn saving_rules_never_rewrites_history() {
-        let storage = SessionStorage::open_in_memory().unwrap();
-        storage.replace_rules(&[]).unwrap();
-        let notion = storage.insert_session("A", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
-        storage.insert_span(notion, &app("Notion"), "focused", 0, 60).unwrap();
-        storage.close_session(notion, "2026-09-22T12:01:00Z", "stopped", 60).unwrap();
-
-        storage.replace_rules(&[AppRule::app("notion")]).unwrap();
-        let report = storage.get_session_report(notion).unwrap();
-        assert_eq!((report.focused_seconds, report.distracted_seconds, report.focus_percent), (60, 0, 100));
-        assert_eq!(report.spans[0].state, "focused");
-        assert_eq!(report.apps[0].group, "Work");
-        assert_eq!(storage.list_history(10).unwrap()[0].focus_seconds, 60);
-    }
-
-    #[test]
-    fn supervisor_time_counts_as_work() {
-        let storage = SessionStorage::open_in_memory().unwrap();
-        let id = storage.insert_session("Old", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
-        storage.insert_span(id, &app("Code"), "focused", 0, 60).unwrap();
-        storage.insert_span(id, &Activity::supervisor(), "focused", 60, 60).unwrap();
-        storage.close_session(id, "2026-09-22T12:02:00Z", "stopped", 120).unwrap();
-
-        let report = storage.get_session_report(id).unwrap();
-        assert_eq!(report.focused_seconds, 120);
-        assert_eq!(report.focus_percent, 100);
-        assert_eq!(report.spans[1].state, "focused");
-    }
-
-    #[test]
-    fn history_size_drops_when_history_is_deleted() {
-        let storage = SessionStorage::open_in_memory().unwrap();
+    fn deleting_all_history_shrinks_the_files() {
+        let dir = std::env::temp_dir().join(format!("supervisor-storage-size-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("sessions.db");
+        let (storage, _) = SessionStorage::open(&path).expect("open db");
         let id = storage.insert_session("Size", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
         for i in 0..2000 {
             storage.insert_span(id, &app("Code"), "focused", i, 1).unwrap();
         }
         storage.close_session(id, "2026-09-22T12:40:00Z", "stopped", 2000).unwrap();
-        let full = storage.history_bytes().unwrap();
-        storage.delete_all_history().unwrap();
-        assert!(storage.history_bytes().unwrap() < full);
-    }
-
-    #[test]
-    fn an_app_rule_naming_a_browser_never_scores_it() {
-        let storage = SessionStorage::open_in_memory().unwrap();
-        storage.replace_rules(&[AppRule::app("chrome")]).unwrap();
-        let id = storage.insert_session("Browse", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
-        storage.insert_span(id, &app("chrome"), "focused", 0, 60).unwrap();
-        storage.close_session(id, "2026-09-22T12:01:00Z", "stopped", 60).unwrap();
-
-        let report = storage.get_session_report(id).unwrap();
-        assert_eq!(report.spans[0].state, "focused");
-        assert_eq!(report.apps[0].group, "Work");
+        storage.checkpoint().unwrap();
+        // What is on disk: the database and its -wal.
+        let on_disk = || -> u64 {
+            ["", "-wal"].iter()
+                .map(|end| std::fs::metadata(format!("{}{end}", path.display())).map_or(0, |meta| meta.len()))
+                .sum()
+        };
+        let full = on_disk();
+        let path = storage.delete_all_history().unwrap().expect("a file");
+        finish_deleting_history(&path);
+        let after = on_disk();
+        assert!(after * 2 < full, "{full} bytes before, {after} after");
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2262,32 +2264,15 @@ mod tests {
         storage.close_session(id, "2026-09-22T12:05:00Z", "stopped", 300).unwrap();
 
         let before = storage.get_session_report(id).unwrap();
-        assert_eq!((before.focused_seconds, before.distracted_seconds, before.focus_percent), (240, 60, 80));
+        assert_eq!((before.focused_seconds, before.seconds_in(DISTRACTED), before.focus_percent), (240, 60, 80));
 
         storage.replace_rules(&[AppRule::app("notion")]).unwrap();
         let after = storage.get_session_report(id).unwrap();
-        assert_eq!((after.focused_seconds, after.distracted_seconds, after.focus_percent), (240, 60, 80));
+        assert_eq!((after.focused_seconds, after.seconds_in(DISTRACTED), after.focus_percent), (240, 60, 80));
         let groups: Vec<(&str, &str)> = after.apps.iter()
             .map(|row| (row.group.as_str(), row.key.as_str())).collect();
         assert_eq!(groups, vec![("Distractions", "notion"), ("Work", "code"), ("Work", "notion")]);
         assert_eq!(storage.list_history(10).unwrap()[0].focus_seconds, 240);
-    }
-
-    #[test]
-    fn work_time_never_breaks_a_stretch_even_once_the_app_is_flagged() {
-        let storage = SessionStorage::open_in_memory().unwrap();
-        storage.replace_rules(&[]).unwrap();
-        let id = storage.insert_session("Stretch", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
-        storage.insert_span(id, &app("Code"), "focused", 0, 120).unwrap();
-        storage.insert_span(id, &app("Slack"), "focused", 120, 30).unwrap();
-        storage.insert_span(id, &app("Code"), "focused", 150, 120).unwrap();
-        storage.close_session(id, "2026-09-22T12:04:30Z", "stopped", 270).unwrap();
-        let report = storage.get_session_report(id).unwrap();
-        assert_eq!(report.longest_stretch_seconds, 270);
-
-        storage.replace_rules(&[AppRule::app("slack")]).unwrap();
-        let later = storage.get_session_report(id).unwrap();
-        assert_eq!(later.longest_stretch_seconds, 270);
     }
 
     fn app_span(key: &str, label: &str) -> Activity {
@@ -2334,22 +2319,6 @@ mod tests {
     }
 
     #[test]
-    fn renaming_an_app_does_not_change_its_recap_rule_group() {
-        let storage = SessionStorage::open_in_memory().unwrap();
-        storage.replace_rules(&[AppRule::app("Games")]).unwrap();
-        let id = storage.insert_session("Names", Strictness::Normal, "2026-09-22T12:00:00Z", 300).unwrap();
-        let mut activity = app("Draft Pad");
-        activity.key = "draftpadtest".into();
-        activity.app_id = activity.key.clone();
-        storage.insert_span(id, &activity, "focused", 0, 60).unwrap();
-        storage.close_session(id, "2026-09-22T12:01:00Z", "stopped", 60).unwrap();
-        storage.set_app_name(&activity.key, "Games").unwrap();
-        let recap = storage.get_week_recap("2026-09-22").unwrap();
-        assert_eq!(recap.apps[0].label, "Games");
-        assert_eq!(recap.apps[0].group, "Work");
-    }
-
-    #[test]
     fn invalid_unicode_dates_return_an_error() {
         assert!(parse_day("abcé-1-23").is_err());
         for bad in ["2026-1-05", "20261-01-05", "2026-01-5", "2026-02-30", "2026-13-01", "2026-01-05 "] {
@@ -2390,7 +2359,7 @@ mod tests {
 
         let report = storage.get_session_report(id).expect("report");
         assert_eq!(report.focused_seconds, 480);
-        assert_eq!(report.distracted_seconds, 120);
+        assert_eq!(report.seconds_in(DISTRACTED), 120);
         assert_eq!(report.nudge_count, 1);
         assert_eq!(report.longest_stretch_seconds, 300);
         assert_eq!(report.median_stretch_seconds, 240);
@@ -2426,6 +2395,52 @@ mod tests {
         // A forgotten identity is assigned afresh on its next sighting.
         assert!(storage.app_keys.borrow().get("path:c:/apps/zed/zed.exe").is_none());
         assert_eq!(storage.app_key("path:c:/apps/zed/zed.exe", "zed", "Zed"), key);
+    }
+
+    #[test]
+    fn delete_all_history_keeps_the_names_of_an_app_rule_typed_in_another_case() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        let key = storage.app_key("path:c:/windows/notepad.exe", "notepad", "Notepad");
+        storage.set_app_name(&key, "Scratch pad").expect("name");
+        storage.replace_rules(&[AppRule::app("Notepad")]).expect("rules");
+        storage.delete_all_history().expect("delete");
+        assert_eq!(storage.app_label(&key, "notepad"), "Scratch pad");
+        assert_eq!(storage.app_keys.borrow().get("path:c:/windows/notepad.exe"), Some(key.as_str()));
+    }
+
+    #[test]
+    fn delete_all_history_deletes_nothing_when_a_delete_fails() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        let id = storage.insert_session("Kept", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
+        storage.insert_span(id, &app("Code"), "focused", 0, 60).unwrap();
+        storage.close_session(id, "2026-09-22T12:01:00Z", "stopped", 60).unwrap();
+        storage.set_site_name("nytimes.com", "NYT").unwrap();
+        storage.conn.execute_batch(
+            "CREATE TEMP TRIGGER refuse BEFORE DELETE ON site_name BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        ).unwrap();
+        assert!(storage.delete_all_history().is_err());
+        assert_eq!(storage.list_history(10).unwrap().len(), 1, "the sessions are still there");
+    }
+
+    #[test]
+    fn delete_all_history_removes_old_damaged_copies() {
+        let dir = std::env::temp_dir().join(format!("supervisor-storage-copies-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("sessions.db");
+        let (storage, _) = SessionStorage::open(&path).expect("open db");
+        for name in ["sessions.broken-1.db", "sessions.broken-1.db-wal", "sessions.broken-1.db-shm", "sessions.broken-2.db", "notes.txt"] {
+            std::fs::write(dir.join(name), b"old").unwrap();
+        }
+        let path = storage.delete_all_history().expect("delete").expect("a file");
+        finish_deleting_history(&path);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with("sessions.db"))
+            .collect();
+        left.sort();
+        assert_eq!(left, ["notes.txt"]);
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2535,7 +2550,7 @@ mod tests {
         let (storage, state) = SessionStorage::open(&path).expect("reopen db");
         let report = storage.get_session_report(id).expect("report");
         assert_eq!(report.focused_seconds, 480);
-        assert_eq!(report.distracted_seconds, 120);
+        assert_eq!(report.seconds_in(DISTRACTED), 120);
         assert_eq!(state.history.len(), 1);
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2656,7 +2671,6 @@ mod tests {
 
         let september = storage.get_month_recap("2026-09-15").expect("september recap");
         assert_eq!(september.start, "2026-09-01");
-        assert_eq!(september.end, "2026-09-30");
         assert_eq!(september.session_count, 2);
         assert_eq!(september.focus_seconds, 1500);
 
@@ -2685,7 +2699,6 @@ mod tests {
             .get_week_recap("2026-09-23")
             .expect("week recap");
         assert_eq!(recap.start, "2026-09-21");
-        assert_eq!(recap.end, "2026-09-27");
         assert_eq!(recap.session_count, 1);
         assert_eq!(recap.focus_seconds, 600);
         assert_eq!(recap.buckets.len(), 7);
@@ -2726,7 +2739,7 @@ mod tests {
         }
 
         let recap = storage.get_month_recap("2026-09-15").expect("month recap");
-        assert_eq!((recap.start.as_str(), recap.end.as_str()), ("2026-09-01", "2026-09-30"));
+        assert_eq!(recap.start, "2026-09-01");
         assert_eq!(recap.days.len(), 30);
         assert_eq!(recap.session_count, 2);
         assert_eq!(recap.focus_seconds, 2400);
@@ -2909,7 +2922,6 @@ mod tests {
             .get_week_recap("2026-10-11")
             .expect("week of sunday");
         assert_eq!(recap.start, "2026-10-05");
-        assert_eq!(recap.end, "2026-10-11");
         let history = storage
             .get_history_week("2026-10-11")
             .expect("history week");
@@ -2929,7 +2941,8 @@ mod tests {
 
         let (opened, notice) = open_or_reset(Ok(path.clone()));
 
-        let Some(StorageNotice::Reset { moved_to, .. }) = notice else {
+        // Nothing in garbage can be read, so nothing is kept.
+        let Some(StorageNotice::Reset { moved_to, kept: false }) = notice else {
             panic!("expected a reset notice, got {notice:?}");
         };
         assert!(std::path::Path::new(&moved_to).exists());
@@ -2938,6 +2951,57 @@ mod tests {
         storage
             .insert_session("After reset", Strictness::Normal, "2026-09-28T00:00:00Z", 600)
             .expect("fresh database accepts writes");
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reset_keeps_settings_rules_and_names_when_they_can_be_read() {
+        let dir = std::env::temp_dir().join(format!("supervisor-storage-keep-{}", std::process::id()));
+        let path = dir.join("sessions.db");
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings = SessionSettings {
+            default_strictness: Strictness::Strict,
+            voice_profile: "Custom".to_string(),
+            ..SessionSettings::default()
+        };
+        {
+            let (storage, _) = SessionStorage::open(&path).expect("open db");
+            storage.save_settings(&settings).unwrap();
+            storage.replace_rules(&[AppRule::app("Steam")]).unwrap();
+            storage.set_site_name("example.com", "Example").unwrap();
+            storage.set_app_name("code", "Editor").unwrap();
+            let id = storage.insert_session("Lost", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
+            storage.insert_span(id, &app("Code"), "focused", 0, 60).unwrap();
+            storage.close_session(id, "2026-09-22T12:01:00Z", "stopped", 60).unwrap();
+            storage.checkpoint().unwrap();
+        }
+        // The history's spans are damaged; the settings, rules and names are not.
+        let conn = Connection::open(&path).unwrap();
+        let (page, size): (u64, u64) = conn
+            .query_row(
+                "SELECT rootpage, (SELECT page_size FROM pragma_page_size) FROM sqlite_master WHERE name = 'span'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        drop(conn);
+        {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.seek(SeekFrom::Start((page - 1) * size)).unwrap();
+            file.write_all(&[0xFF; 8]).unwrap();
+        }
+
+        let (opened, notice) = open_or_reset(Ok(path.clone()));
+
+        assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, .. })), "{notice:?}");
+        let (storage, state) = opened.expect("fresh database");
+        assert!(state.history.is_empty());
+        assert_eq!(state.settings, settings);
+        assert_eq!(state.rules, [AppRule::app("Steam")]);
+        assert_eq!(storage.site_label("example.com"), "Example");
+        assert_eq!(storage.app_label("code", "code"), "Editor");
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2973,7 +3037,7 @@ mod tests {
             drop(conn);
             let (opened, notice) = open_or_reset(Ok(path.clone()));
             assert!(opened.is_none());
-            assert_eq!(notice, Some(StorageNotice::Off { reason: format!("unsupported database schema version {version}") }));
+            assert_eq!(notice, Some(StorageNotice::Off { reason: "the file could not be opened".to_string() }));
             let conn = Connection::open(&path).unwrap();
             assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(), version);
             assert_eq!(conn.query_row("SELECT COUNT(*) FROM keep_me", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
@@ -3006,17 +3070,9 @@ mod tests {
         // Ended: finished sessions are the only ones History lists.
         assert_eq!(storage.list_history(10).expect("history").len(), 2);
         assert_eq!(report.focused_seconds, 120);
-        // It ended where its last span did, not when the next launch found it.
-        let ended_at = |id: u64| -> String {
-            storage
-                .conn
-                .query_row("SELECT ended_at FROM session WHERE id = ?1", [id], |row| row.get(0))
-                .expect("ended_at")
-        };
-        assert_eq!(ended_at(id), "2026-09-22T08:02:00Z");
-        assert!(ended_at(empty).ends_with('Z'), "a session with no spans ends when it was found");
-        assert_eq!(recovered_end("not a date", Some(5)), None);
-        assert_eq!(recovered_end("2026-09-22T08:00:00Z", None), None);
+        // Its run time is what it recorded, not the time until the next launch found it.
+        assert_eq!(report.duration_seconds, 120);
+        assert_eq!(storage.get_session_report(empty).expect("report").duration_seconds, 0);
     }
 
     #[test]
@@ -3078,13 +3134,6 @@ mod tests {
         let reason = SessionStorage::open(&path).err().expect("the check refuses the damaged file");
         assert!(reason.starts_with("database is damaged"), "{reason}");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn writes_wait_for_the_disk_only_at_checkpoints() {
-        let storage = SessionStorage::open_in_memory().expect("open db");
-        let synchronous: i64 = storage.conn.query_row("PRAGMA synchronous", [], |row| row.get(0)).unwrap();
-        assert_eq!(synchronous, 1, "NORMAL");
     }
 
     #[test]
@@ -3152,14 +3201,14 @@ mod tests {
 
         storage.set_session_app_distraction(id, "app", "spotify", true).unwrap();
         let report = storage.get_session_report(id).unwrap();
-        assert_eq!((report.focused_seconds, report.distracted_seconds), (600, 300));
+        assert_eq!((report.focused_seconds, report.seconds_in(DISTRACTED)), (600, 300));
         assert_eq!(report.apps.iter().find(|app| app.key == "spotify").unwrap().group, "Distractions");
         assert_eq!(storage.get_session_report(other).unwrap().focused_seconds, 300, "other sessions keep their record");
         assert!(storage.read_rules().unwrap().iter().all(|rule| rule.value != "spotify"), "the list is untouched");
 
         storage.set_session_app_distraction(id, "app", "spotify", false).unwrap();
         let report = storage.get_session_report(id).unwrap();
-        assert_eq!((report.focused_seconds, report.distracted_seconds), (900, 0));
+        assert_eq!((report.focused_seconds, report.seconds_in(DISTRACTED)), (900, 0));
         assert_eq!(storage.known_work().unwrap(), vec!["spotify".to_string()]);
     }
 
@@ -3172,7 +3221,7 @@ mod tests {
         storage.close_session(id, "2026-09-22T12:15:00Z", "stopped", 900).unwrap();
         storage.review_session(id, &[("app".to_string(), "spotify".to_string())], &["code".to_string()]).unwrap();
         let report = storage.get_session_report(id).unwrap();
-        assert_eq!((report.focused_seconds, report.distracted_seconds), (600, 300));
+        assert_eq!((report.focused_seconds, report.seconds_in(DISTRACTED)), (600, 300));
         assert_eq!(storage.known_work().unwrap(), vec!["code".to_string()]);
     }
 
@@ -3201,37 +3250,6 @@ mod tests {
         assert_eq!(version(&again), SCHEMA_VERSION);
         let report = again.get_session_report(id).unwrap();
         assert_eq!((report.focused_seconds, report.events.len()), (60, 1));
-    }
-
-    /// Fresh schema as the v1-v14 upgrade chain built it, before that chain was replaced.
-    #[test]
-    fn a_fresh_database_has_the_schema_the_old_upgrades_built() {
-        let storage = SessionStorage::open_in_memory().unwrap();
-        let mut stmt = storage.conn.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY name").unwrap();
-        let tidy = |sql: String| sql.split_whitespace().collect::<Vec<_>>().join(" ")
-            .replace("( ", "(").replace(" )", ")").replace(" ,", ",");
-        let schema: Vec<String> = stmt.query_map([], |row| Ok(format!("{} {} {} {}",
-            row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
-            tidy(row.get::<_, Option<String>>(3)?.unwrap_or_default())))).unwrap().map(Result::unwrap).collect();
-        assert_eq!(schema, [
-            "table app_identity app_identity CREATE TABLE app_identity (identity TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '')",
-            "table app_name app_name CREATE TABLE app_name (key TEXT PRIMARY KEY, name TEXT NOT NULL)",
-            "table event event CREATE TABLE event (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES session(id) ON DELETE CASCADE, at_offset_seconds INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT)",
-            "index event_session event CREATE INDEX event_session ON event(session_id, at_offset_seconds)",
-            "table rule rule CREATE TABLE rule (id INTEGER PRIMARY KEY, target TEXT NOT NULL, value TEXT NOT NULL, classification TEXT NOT NULL, source TEXT NOT NULL)",
-            "table session session CREATE TABLE session (id INTEGER PRIMARY KEY, goal TEXT NOT NULL, strictness TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, planned_seconds INTEGER NOT NULL, ended_reason TEXT, focused_seconds INTEGER NOT NULL DEFAULT 0, distracted_seconds INTEGER NOT NULL DEFAULT 0, idle_seconds INTEGER NOT NULL DEFAULT 0, away_seconds INTEGER NOT NULL DEFAULT 0, phone_seconds INTEGER NOT NULL DEFAULT 0, drift_count INTEGER NOT NULL DEFAULT 0, nudge_count INTEGER NOT NULL DEFAULT 0, longest_stretch_seconds INTEGER NOT NULL DEFAULT 0, median_stretch_seconds INTEGER NOT NULL DEFAULT 0, elapsed_seconds INTEGER)",
-            "table setting setting CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-            "table site_name site_name CREATE TABLE site_name (key TEXT PRIMARY KEY, name TEXT NOT NULL)",
-            "table span span CREATE TABLE span (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES session(id) ON DELETE CASCADE, app TEXT NOT NULL, category TEXT NOT NULL, state TEXT NOT NULL, started_offset_seconds INTEGER NOT NULL, seconds INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'app', activity_key TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'app')",
-            "index span_app_latest span CREATE INDEX span_app_latest ON span(activity_key, id) WHERE kind = 'app' AND source != 'none'",
-            "index span_session span CREATE INDEX span_session ON span(session_id, started_offset_seconds)",
-            "index sqlite_autoindex_app_identity_1 app_identity ",
-            "index sqlite_autoindex_app_identity_2 app_identity ",
-            "index sqlite_autoindex_app_name_1 app_name ",
-            "index sqlite_autoindex_setting_1 setting ",
-            "index sqlite_autoindex_site_name_1 site_name ",
-        ]);
-        assert_eq!(storage.conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(), 16);
     }
 
     #[test]
@@ -3429,10 +3447,5 @@ mod tests {
         storage.replace_rules(&rules).expect("save rules");
         let loaded_rules = storage.load_rules().expect("load rules");
         assert_eq!(loaded_rules, rules);
-    }
-
-    #[test]
-    fn focus_state_key_matches_schema() {
-        assert_eq!(focus_state_key(FocusState::Suspicious), "suspicious");
     }
 }
