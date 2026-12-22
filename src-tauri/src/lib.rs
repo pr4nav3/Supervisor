@@ -690,7 +690,7 @@ async fn generate_voice_clips(
     let worker = state.voice_worker.clone();
     tauri::async_runtime::spawn_blocking(move || voice::generate_clips(app, &worker, input))
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| crate::plain("Generating stopped unexpectedly. Try again.", error))?
 }
 
 #[tauri::command]
