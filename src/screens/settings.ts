@@ -212,8 +212,9 @@ export async function settingsAction(action: string): Promise<void> {
 
   if (action === "open-voice-settings") {
     setSettingsView("voice");
-    await refreshVoiceStatus(false);
+    // Drawn from the status already read; it repaints in place when the fresh one answers.
     render();
+    await refreshVoiceStatus();
     return;
   }
 

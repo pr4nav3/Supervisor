@@ -55,7 +55,7 @@ import {
   voiceError, voiceInfoId,
 } from "./screens/voice";
 import {
-  animateOnArrival, appEdit, appEditTitle, closeWeekPicker, fitShareStats, historyAction,
+  animateOnArrival, appEdit, appEditTitle, arriveAtWeek, closeWeekPicker, fitShareStats, historyAction,
   historyConfirm, historySearch, historyView, historyWeek, historyWeekStart, noteNewHistory,
   openHistoryReport, paintModalLayer, paintWeekPicker, refreshHistoryWeek, renderHistory,
   renderModalLayer, saveAppEdit, scheduleHistorySearch, sessionReport, setAppEdit,
@@ -94,8 +94,6 @@ document.addEventListener("visibilitychange", () => {
 });
 let historyHydrated = false;
 let paintedViewKey = "";
-/** History's data is loading after a tab switch; the poll leaves the page to that one draw. */
-let historyArriving = false;
 
 /** The main window's own startup reads: history, rules and lines, and the practice or first run
  *  left over from last time. Settings come with the first snapshot. */
@@ -362,7 +360,7 @@ export async function refreshSnapshotNow(): Promise<void> {
     const current = snapshot?.current ?? null;
     // While something is being edited or typed into, only paint in place. The rebuild
     // waits for the next tick after the editor closes or the field loses focus.
-    if (editorIsOpen() || typingInField() || historyArriving || viewKey() === paintedViewKey) {
+    if (editorIsOpen() || typingInField() || viewKey() === paintedViewKey) {
       paintLive(current);
     } else {
       render();
@@ -480,8 +478,7 @@ function closeTopLayer(): void {
     setHistoryView("list");
     setSessionReport(null);
     setHistoryConfirm(null);
-    animateOnArrival("history");
-    void refreshHistoryWeek();
+    void arriveAtWeek().catch(showFailure);
     return;
   }
   if (weekPickerOpen) {
@@ -819,15 +816,9 @@ document.addEventListener("click", (event) => {
       setRuleEditor(null);
     }
     closeWeekPicker();
-    if (next === "history") {
-      // Fresh data first, then one draw: a second draw mid-rise would snap the bars to full height.
-      historyArriving = true;
-      void Promise.all([refreshTrends(false), refreshHistoryWeek(false)]).catch(showFailure).then(() => {
-        historyArriving = false;
-        if (activeTab === "history") {
-          render();
-        }
-      });
+    // A report or Trends left open draws from what it showed; the week is read again.
+    if (next === "history" && historyView === "list") {
+      void arriveAtWeek().catch(showFailure);
     } else {
       render();
     }
