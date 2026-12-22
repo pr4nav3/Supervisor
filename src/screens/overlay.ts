@@ -450,15 +450,21 @@ export async function overlayAction(action: string): Promise<void> {
   if (action === "allow-session") {
     const live = snapshot?.current;
     // The card's own distraction, which may no longer be the one in front.
-    const name = distractionLatchLabel || live?.focus?.activity.label || "This window";
+    const label = distractionLatchLabel || live?.focus?.activity.label || "";
     const rule = distractionLatchRule;
+    const latch = [distractionDismissedFor, distractionLatchKey, distractionLatchLabel, distractionLatchRule] as const;
     distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
     distractionLatchKey = "";
     distractionLatchLabel = "";
     distractionLatchRule = null;
     overlayMoreOpen = false;
     if (await invokeSnapshot("allow_current_for_session", { rule })) {
-      showFeedback(`${name} is allowed for this session`);
+      showFeedback(`${label || "This window"} is allowed for this session`);
+    } else {
+      // Nothing was allowed: the card comes back, and the sentence replaces the raw error.
+      [distractionDismissedFor, distractionLatchKey, distractionLatchLabel, distractionLatchRule] = latch;
+      setLastError(`Couldn't allow ${label || "it"}. Reminders will continue.`);
+      render();
     }
     return;
   }
