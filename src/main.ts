@@ -24,8 +24,8 @@ import {
 } from "./screens/webcam";
 import {
   distractionDismissedFor, distractionIsActive, distractionLatchKey, momentCardActive,
-  momentShownAt, overlayAction, overlayMoreOpen, overlayPlacement, renderInterruptVoice,
-  renderOverlay, setOverlayMoreOpen, setOverlayVoice, syncOverlayPlacement,
+  momentShownAt, overlayAction, overlayMayDraw, overlayMoreOpen, overlayPlacement,
+  renderInterruptVoice, renderOverlay, setOverlayMoreOpen, setOverlayVoice, syncOverlayPlacement,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -676,7 +676,11 @@ export function render(): void {
   const current = snapshot?.current ?? null;
   const ui = captureUiState();
   if (appView === "overlay") {
-    app.innerHTML = renderOverlay(current);
+    const page = renderOverlay(current);
+    if (!overlayMayDraw()) {
+      return;
+    }
+    app.innerHTML = page;
     bindEvents();
     syncOverlayPlacement(current);
     restoreUiState(ui);

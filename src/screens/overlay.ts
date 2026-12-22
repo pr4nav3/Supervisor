@@ -20,8 +20,11 @@ export let distractionLatchKey = "";
 let distractionLatchLabel = "";
 /** The rule the card is for, so Allow once allows it even after a switch to another window. */
 let distractionLatchRule: AppRule | null = null;
-/** Where the page last drew: the corner timer, or a card ("interrupt") in the middle. */
+/** Where the page is to draw: the corner timer, or a card ("interrupt") in the middle. */
 export let overlayPlacement = "corner";
+/** Where the page last drew, and whether the window is out of view for a move from there. */
+let drawnPlacement = "corner";
+let movingOut: "" | "pending" | "done" = "";
 /** What the window was last asked for, so a redraw that changes nothing asks for nothing. */
 let lastOverlayFit = "";
 /** The card's copy of it (overlay window), stamped when it arrived. */
@@ -337,6 +340,32 @@ function updateDistractionLatch(current: CurrentSession | null): void {
   }
 }
 
+/** Whether render may draw what renderOverlay just made. Moving between the corner and a card,
+ *  a window in view goes out of view first, then render runs again and draws: drawn first, one
+ *  screen frame showed the card cut off in the corner window, or the timer in the card's. */
+export function overlayMayDraw(): boolean {
+  if (movingOut === "pending") {
+    return false;
+  }
+  if (overlayPlacement !== drawnPlacement && movingOut === "") {
+    movingOut = "pending";
+    void invoke("cloak_status_window")
+      .catch(() => undefined)
+      .then(() => {
+        movingOut = "done";
+        render();
+      });
+    return false;
+  }
+  if (movingOut === "done") {
+    // Out of view: the next fit must ask for its place, or the window waits on the fallback.
+    movingOut = "";
+    lastOverlayFit = "";
+  }
+  drawnPlacement = overlayPlacement;
+  return true;
+}
+
 /** After every redraw of the timer window's page (main.ts's render). */
 export function syncOverlayPlacement(_current: CurrentSession | null): void {
   if (appView === "overlay") {
@@ -353,7 +382,7 @@ function fitOverlayWindow(): void {
     return;
   }
   const { width, height } = shell.getBoundingClientRect();
-  const center = overlayPlacement === "interrupt";
+  const center = drawnPlacement === "interrupt";
   const size = { width: Math.round(width), height: Math.ceil(height) };
   const key = [size.width, size.height, center, settings.status_window_enabled, Boolean(snapshot?.current)].join();
   if (key === lastOverlayFit) {

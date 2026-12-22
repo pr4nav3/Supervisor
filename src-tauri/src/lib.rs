@@ -1031,6 +1031,7 @@ pub fn run() {
             update_settings,
             set_status_window_size,
             reveal_status_window,
+            cloak_status_window,
             set_status_window_enabled,
             set_status_window_on_top,
             get_voice_backend_status,
@@ -1535,10 +1536,11 @@ const STATUS_WINDOW_REVEAL_FALLBACK: Duration = Duration::from_millis(400);
 
 /// The page drew new content and measured it: the window takes that size and place in one step,
 /// shown or hidden for what it holds. Whatever the page has not drawn yet stays out of view:
-/// coming out, or jumping between the corner and a card in the middle, the window is cloaked
-/// until the page has drawn itself at the new size (shown at once, it showed a stale frame of
-/// the old content or size); growing in place, the page is drawn at the new height inside the
-/// old window first (grown at once, the new strip showed black until the page caught up).
+/// coming out, or jumping between the corner and a card in the middle (`cloak_status_window`
+/// took it out of view before the page drew), the window is cloaked until the page has drawn
+/// itself at the new size (shown at once, it showed a stale frame of the old content or size);
+/// growing in place, the page is drawn at the new height inside the old window first (grown at
+/// once, the new strip showed black until the page caught up).
 /// Returns the request the page passes to `reveal_status_window` once it has drawn, or 0.
 #[tauri::command]
 fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle) -> Result<u64, String> {
@@ -1570,8 +1572,6 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     }
     let in_view = window.is_visible().unwrap_or(false) && !cloaked;
     let moved = STATUS_WINDOW_CENTRED.swap(center, Ordering::SeqCst) != center;
-    static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let next_request = || REQUESTS.fetch_add(1, Ordering::SeqCst) + 1;
     if in_view && !moved {
         #[cfg(windows)]
         {
@@ -1582,7 +1582,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
                     .as_ref()
                     .set_size(tauri::LogicalSize::new(size.0, size.1))
                     .map_err(|error| error.to_string())?;
-                let request = next_request();
+                let request = next_status_request();
                 *pending = Some((request, Some(size)));
                 drop(pending);
                 finish_status_window_later(request, window);
@@ -1599,7 +1599,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     let _ = window.set_always_on_top(center || pin);
     #[cfg(windows)]
     {
-        let request = next_request();
+        let request = next_status_request();
         *pending = Some((request, None));
         drop(pending);
         cloak(&window, true);
@@ -1614,11 +1614,38 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     }
     #[cfg(not(windows))]
     {
-        let _ = (pending, next_request);
+        drop(pending);
         place_status_window(&app, size, center)?;
         let _ = window.show();
         Ok(0)
     }
+}
+
+/// The page is about to draw the other placement (the corner timer or a card): a window in view
+/// goes out of view first, or a frame could show the new layout in the old window. The page's
+/// next `set_status_window_size` finds it cloaked, places it and brings it back once drawn.
+/// Off the main thread: it waits up to a screen frame for the cloak to be composed (without
+/// that wait the page's next frame could still reach the screen first).
+#[tauri::command]
+async fn cloak_status_window(window: tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if window.is_visible().unwrap_or(false) {
+        let request = next_status_request();
+        *STATUS_WINDOW_PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((request, None));
+        cloak(&window, true);
+        unsafe {
+            let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+        }
+        finish_status_window_later(request, window);
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
+#[cfg(windows)]
+fn next_status_request() -> u64 {
+    static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    REQUESTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
 }
 
 /// The page drew itself for `request`: the window grows to show it, or comes into view.
