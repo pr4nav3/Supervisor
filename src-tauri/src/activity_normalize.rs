@@ -1,5 +1,7 @@
 //! Pure normalization and surface classification for activity samples (all platforms).
 
+use crate::app_identity::file_stem;
+
 /// Zero-width spaces and bidi marks: macOS app names carry a leading U+200E ("‎WhatsApp").
 /// The zero-width joiner stays: it holds emoji sequences together.
 const ZERO_WIDTH_CHARS: [char; 5] = ['\u{200b}', '\u{200c}', '\u{200e}', '\u{200f}', '\u{feff}'];
@@ -60,7 +62,7 @@ pub struct RawForegroundIdentity {
 }
 
 pub fn classify_foreground_surface(identity: &RawForegroundIdentity) -> ForegroundDisposition {
-    let exe = exe_stem_lower(&identity.exe_name);
+    let exe = file_stem(&identity.exe_name).to_ascii_lowercase();
     let class = identity.window_class.as_str();
     let title = normalize_title_text(&identity.window_title);
 
@@ -155,7 +157,7 @@ pub fn normalize_title_for_browser(exe_name: &str, raw_title: &str) -> Option<St
 }
 
 fn strip_browser_suffix_for_exe(exe_name: &str, title: &str) -> String {
-    let exe_key = exe_stem_lower(exe_name);
+    let exe_key = file_stem(exe_name).to_ascii_lowercase();
     let normalized_title = strip_zero_width(title);
 
     for (browser_key, suffixes) in BROWSER_EXE_SUFFIXES {
@@ -222,15 +224,9 @@ fn strip_profile_browser_suffix(title: &str, browser_key: &str) -> Option<String
 }
 
 pub fn app_name_from_process_path(path: &str, fallback_class: &str) -> String {
-    let trimmed = path.trim();
-    if !trimmed.is_empty() {
-        if let Some(name) = std::path::Path::new(trimmed)
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .filter(|stem| !stem.is_empty())
-        {
-            return name.to_owned();
-        }
+    let stem = file_stem(path.trim());
+    if !stem.is_empty() {
+        return stem.to_owned();
     }
 
     if !fallback_class.is_empty() {
@@ -254,7 +250,7 @@ pub fn app_label(app_name: &str, description: Option<&str>) -> String {
     const TERMINALS: &[&str] = &[
         "cmd", "powershell", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "terminal",
     ];
-    let stem = exe_stem_lower(app_name);
+    let stem = file_stem(app_name).to_ascii_lowercase();
     if TERMINALS.contains(&stem.as_str()) {
         return "Terminal".to_string();
     }
@@ -267,14 +263,6 @@ pub fn app_label(app_name: &str, description: Option<&str>) -> String {
         .filter(|description| !description.is_empty())
         .unwrap_or(app_name)
         .to_string()
-}
-
-fn exe_stem_lower(exe_name: &str) -> String {
-    let stem = std::path::Path::new(exe_name)
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or(exe_name);
-    stem.to_ascii_lowercase()
 }
 
 pub fn strip_zero_width(value: &str) -> String {

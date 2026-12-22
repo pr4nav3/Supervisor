@@ -1,5 +1,5 @@
 use crate::activity::{ActivitySample, Bounds, BrowserRead, CapturePermissions};
-use crate::app_identity::{host_script, host_script_label, is_shared_host, windows_identity, VersionNames};
+use crate::app_identity::{file_stem, host_script, host_script_label, is_shared_host, windows_identity, VersionNames};
 use crate::website::is_browser;
 use super::activity_normalize::{
     app_label, app_name_from_process_path, classify_foreground_surface, is_inside_dir,
@@ -65,11 +65,7 @@ pub(super) fn running_app_labels(keys: &[String]) -> HashMap<String, String> {
         loop {
             let end = entry.szExeFile.iter().position(|&unit| unit == 0).unwrap_or(entry.szExeFile.len());
             let exe = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            let key = std::path::Path::new(&exe)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or(&exe)
-                .to_lowercase();
+            let key = file_stem(&exe).to_lowercase();
             if wanted.contains(key.as_str()) && !labels.contains_key(&key) {
                 if let Some(path) = query_process_path(entry.th32ProcessID) {
                     let label = cached_program(&path, &key, entry.th32ProcessID).label;
