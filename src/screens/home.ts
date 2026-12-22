@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ReportSpan, SessionReport } from "../core/types";
 import {
-  dayKey, formatHours, formatMinutes, medianOf, mondayOf, monthLabel, parseDayKey,
+  dayKey, daysBetween, formatHours, formatMinutes, medianOf, mondayOf, monthLabel, parseDayKey,
   STREAK_DAY_SECONDS, streakLabel,
 } from "../core/format";
 import { attr, escapeHtml, showFeedback } from "../core/dom";
@@ -253,7 +253,7 @@ export function renderCalendar(): string {
   const first = new Date(today.getFullYear(), today.getMonth(), 1);
   const start = mondayOf(first);
   const last = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-  const cells = Math.ceil(((last.getTime() - start.getTime()) / 86400000 + 1) / 7) * 7;
+  const cells = Math.ceil((daysBetween(start, last) + 1) / 7) * 7;
   const letters = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const days: string[] = [];
   for (let index = 0; index < cells; index += 1) {
@@ -322,7 +322,10 @@ export async function ensureDayCard(): Promise<void> {
       }
     }
   } catch {
-    // The card stays off until the next snapshot.
+    // The card stays off until the next render tries again.
+    if (dayCardKey === key) {
+      dayCardKey = "";
+    }
   }
 }
 
