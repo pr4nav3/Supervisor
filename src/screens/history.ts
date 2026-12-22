@@ -227,7 +227,7 @@ function renderShareDoor(weekStart: string, recap: WeekRecap | null): string {
     <button type="button" class="panel share-door" data-action="open-share" ${ready ? "" : 'aria-disabled="true"'}>
       <span class="share-door-text">
         <span class="eyebrow">Share</span>
-        <strong>${ready ? "Week and month cards" : "Nothing to share yet"}</strong>
+        <strong>${ready ? "Week and month cards" : weekArriving ? "&nbsp;" : "Nothing to share yet"}</strong>
       </span>
       ${ready ? '<span class="trend-door-go" aria-hidden="true">Open ›</span>' : ""}
     </button>
