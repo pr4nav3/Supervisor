@@ -104,6 +104,7 @@ let downloadPollId: number | undefined;
 export let nudgeAudio: HTMLAudioElement | null = null;
 /** The voice and line of the nudge playing or last played (main window). */
 export let lastNudgeVoice: Omit<NudgeVoice, "speaking"> | null = null;
+let lineTurn = 0;
 
 function voiceLayoutKey(status: VoiceBackendStatus | null): string {
   if (!status) {
@@ -1071,18 +1072,26 @@ function paintRecordingClock(): void {
 /** The bars of the speaking orb, for a play button while its clip plays. */
 export const MINI_ORB = `<span class="mini-orb" aria-hidden="true"><i></i><i></i><i></i><i></i></span>`;
 
-export async function playLine(clip: VoiceClipSummary | null): Promise<boolean> {
+/** Plays the line chosen for a moment. The cards hear which line it is, or that there is none,
+ *  before its audio loads, so a card is drawn once with its voice row sized for that line. */
+export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMoment): Promise<boolean> {
   // Never into a recording: the microphone would take the line into the new voice.
-  if (!clip || recordingState === "recording") {
-    return false;
-  }
-  const phrase = effectivePhrases().find((item) => clipBelongsToPhrase(clip, item.id));
-  lastNudgeVoice = { voice: selectedVoice().name, line: phrase?.text ?? "" };
-  try {
+  const playing = recordingState === "recording" ? null : clip;
+  const phrase = playing && effectivePhrases().find((item) => clipBelongsToPhrase(playing, item.id));
+  const chosen = { voice: selectedVoice().name, line: phrase?.text ?? "", moment, turn: ++lineTurn };
+  if (playing) {
+    // Stopped before this line is named: its pause still reports the line it was.
     nudgeAudio?.pause();
     // One voice at a time: a recording being listened back to stops for the line.
     voicePreviewAudio?.pause();
-    const url = clipAssetUrl(clip.path);
+    lastNudgeVoice = chosen;
+  }
+  void emit("nudge-voice", { speaking: false, pending: true, ...chosen } satisfies NudgeVoice);
+  if (!playing) {
+    return false;
+  }
+  try {
+    const url = clipAssetUrl(playing.path);
     const audio = new Audio(url);
     nudgeAudio = audio;
     audio.preload = "auto";
@@ -1107,13 +1116,13 @@ export async function playLine(clip: VoiceClipSummary | null): Promise<boolean> 
     voiceError = "Could not play the line.";
     console.error(error);
     // Settings shows the error; during a session the card is where the user looks.
-    void emit("nudge-voice", { speaking: false, failed: true, ...lastNudgeVoice } satisfies NudgeVoice);
+    void emit("nudge-voice", { speaking: false, failed: true, ...chosen } satisfies NudgeVoice);
     render();
     return false;
   }
 }
 
-/** Tells the distraction card (another window) whether the voice is speaking, and what. */
+/** Tells the cards (another window) whether the voice is speaking, and what. */
 export function announceNudge(speaking: boolean): void {
   if (sessionOver && sessionOver.voice.speaking !== speaking) {
     sessionOver.voice.speaking = speaking;

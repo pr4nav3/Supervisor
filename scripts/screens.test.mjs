@@ -23,6 +23,18 @@ test("a muted Pomodoro round ends without its line, though the round's end pause
   assert.equal(f.roundOverMuted(null), false);
 });
 
+test("a card waits to hear its line only when one plays with it", () => {
+  const card = (extra) => ({ status: "active", snoozed_until_seconds: null, focus: { should_nudge: true }, camera: { phone: false }, pomodoro: null, ...extra });
+  assert.equal(f.cardLineComing(card(), true, "starter-female"), true);
+  assert.equal(f.cardLineComing(card(), true, "none"), false);
+  // Back on a distraction inside the reminder cooldown: the card comes, its reminder doesn't.
+  assert.equal(f.cardLineComing(card({ focus: { should_nudge: false } }), true, "starter-female"), false);
+  assert.equal(f.cardLineComing(card({ focus: null, camera: { phone: true } }), true, "starter-female"), true);
+  assert.equal(f.cardLineComing(card({ status: "paused", pomodoro: { phase: "break" } }), false, "starter-female"), true);
+  assert.equal(f.cardLineComing(card({ status: "paused", snoozed_until_seconds: 900, pomodoro: { phase: "break" } }), false, "starter-female"), false);
+  assert.equal(f.cardLineComing(card({ status: "paused", pomodoro: { phase: "break_over" } }), false, "starter-female"), false);
+});
+
 test("Home's daily note turns over at midnight, the night the clocks spring forward too", () => {
   assert.equal(f.dayOfYear(new Date(2026, 0, 1, 12)), 1);
   assert.equal(f.dayOfYear(new Date(2026, 2, 8, 23, 59)), 67); // the 8th lost an hour at 2 am

@@ -179,6 +179,30 @@ export function roundOverMuted(current: { status: string; snoozed_until_seconds:
   return current?.snoozed_until_seconds != null;
 }
 
+/** Whether the main window plays a line with a card, so the card waits to hear which: a
+ *  distraction card's first reminder plays with it (a phone's may come a second later), but a
+ *  window come back to inside the reminder cooldown gets its card without one. A round's end
+ *  plays a line unless reminders are muted; a break running out plays nothing. */
+export function cardLineComing(
+  current: {
+    status: string;
+    snoozed_until_seconds: number | null;
+    focus?: { should_nudge: boolean } | null;
+    camera: { phone: boolean };
+    pomodoro?: { phase: string } | null;
+  },
+  distraction: boolean,
+  voiceProfile: string,
+): boolean {
+  if (voiceProfile === "none") {
+    return false;
+  }
+  if (distraction) {
+    return Boolean(current.focus?.should_nudge || current.camera.phone);
+  }
+  return current.pomodoro?.phase !== "break_over" && !roundOverMuted(current);
+}
+
 /**
  * How long a toast stays unless the caller says: 1.4 s for a glance-length line, then 60 ms a
  * character (about reading speed) past 16 characters, at most 7 s. Worked: "Line saved" (10)

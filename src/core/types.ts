@@ -75,11 +75,16 @@ export interface PomodoroStatus {
   moments: number;
 }
 
-/** What the main window, which plays every nudge, tells the distraction card. */
+/** What the main window, which plays every line, tells the cards: first which line it chose for
+ *  a moment (`pending`, before the audio loads; `line` empty when there is none), then whether
+ *  it is speaking. `turn` tells one chosen line from the next. */
 export interface NudgeVoice {
   speaking: boolean;
+  pending?: boolean;
   voice: string;
   line: string;
+  moment: PhraseMoment;
+  turn: number;
   /** The line's audio would not play; the card says so instead of staying silent. */
   failed?: boolean;
 }

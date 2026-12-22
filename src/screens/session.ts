@@ -584,7 +584,7 @@ export async function playNudge(current: CurrentSession | null): Promise<void> {
   if (!current || current.status !== "active" || draft.voiceId === "none") {
     return;
   }
-  await playLine(selectedNudgeClip(current.metrics.nudges, current.camera.phone));
+  await playLine(selectedNudgeClip(current.metrics.nudges, current.camera.phone), "nudge");
 }
 
 /** A Pomodoro round ended: a round-over line. A break ending plays nothing: the green card and
@@ -620,7 +620,7 @@ async function playMomentLine(moment: PhraseMoment, turn: number): Promise<boole
     return false;
   }
   const ready = readyClips(selectedVoice(), moment);
-  return playLine(ready.length ? ready[turn % ready.length] : null);
+  return playLine(ready.length ? ready[turn % ready.length] : null, moment);
 }
 
 export async function sessionAction(action: string, source?: HTMLElement): Promise<void> {

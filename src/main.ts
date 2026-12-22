@@ -23,9 +23,9 @@ import {
   stopWebcamPreview, webcamAction,
 } from "./screens/webcam";
 import {
-  distractionDismissedFor, distractionIsActive, distractionLatchKey, momentCardActive,
-  momentShownAt, overlayAction, overlayMayDraw, overlayMoreOpen, overlayPlacement,
-  renderInterruptVoice, renderOverlay, setOverlayMoreOpen, setOverlayVoice, syncOverlayPlacement,
+  distractionDismissedFor, distractionIsActive, distractionLatchKey,
+  overlayAction, overlayMayDraw, overlayMoreOpen, overlayPlacement, overlayVoiceArrived,
+  renderOverlay, setOverlayMoreOpen, syncOverlayPlacement,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -231,28 +231,7 @@ async function init(): Promise<void> {
     for (const name of ["session-start", "session-nudge", "session-moment"]) {
       await listen(name, () => refreshSnapshotNow());
     }
-    await listen<NudgeVoice>("nudge-voice", (event) => {
-      setOverlayVoice({ ...event.payload, at: Date.now() });
-      const moment = momentCardActive(snapshot?.current ?? null);
-      if (!moment && !distractionIsActive()) {
-        return;
-      }
-      // Swap the voice row alone, so the card's own entrance (a new tomato dropping in) doesn't
-      // replay. The row is there, empty, from the card's first frame, at the size it keeps.
-      const row = document.querySelector(".interrupt-voice");
-      const current = snapshot?.current;
-      if (!row || !current) {
-        return;
-      }
-      const html = moment ? renderInterruptVoice(current, momentShownAt) : renderInterruptVoice(current);
-      const holder = document.createElement("div");
-      holder.innerHTML = html;
-      const next = holder.firstElementChild;
-      if (next) {
-        row.replaceWith(next);
-        bindEvents(next);
-      }
-    });
+    await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
   }
   await refreshSnapshot();
   historyHydrated = true;

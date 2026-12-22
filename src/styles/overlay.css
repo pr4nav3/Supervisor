@@ -240,14 +240,17 @@ button.overlay-more.is-open::before {
   box-shadow: var(--shadow-control);
 }
 
-/* Its height holds the speaker's name and two lines of the line, whether the line has come yet
-   or not: the row is drawn before the line comes and keeps its size when it does. */
+/* Sized for its line, known before the card shows. A later line on the same card keeps the
+   height the first one took (`--lines` lines of text), cut with "…" past it. */
 .interrupt-voice-text {
   display: flex;
   flex-direction: column;
   justify-content: center;
   min-width: 0;
-  height: calc(0.72rem * 1.45 + 3px + 2.6rem);
+}
+
+.interrupt-voice.is-held .interrupt-voice-text {
+  height: calc(0.72rem * 1.45 + 3px + var(--lines) * 1.3rem);
 }
 
 /* `p.` so the slab's later ink rule (`.state-slab :is(...)`, same weight without it) doesn't win. */
@@ -262,14 +265,22 @@ button.overlay-more.is-open::before {
 }
 
 .interrupt-alert .interrupt-voice-line {
-  display: -webkit-box;
   margin: 3px 0 0;
-  overflow: hidden;
   font-size: 1rem;
   font-weight: 500;
   line-height: 1.3;
+}
+
+.interrupt-voice.is-held .interrupt-voice-line {
+  display: -webkit-box;
+  overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: var(--lines);
+}
+
+/* Chosen, not yet spoken: the line keeps its place unseen until the voice says it. */
+.interrupt-voice.is-pending .interrupt-voice-line {
+  visibility: hidden;
 }
 
 /* The orb is the play button: a play triangle at rest; while the voice speaks it turns green
