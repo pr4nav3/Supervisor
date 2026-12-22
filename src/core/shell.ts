@@ -102,15 +102,17 @@ export function paintSlot(id: string, html: string): HTMLElement | null {
   return slot;
 }
 
-/** The dialogs on the page at the last paint, by their classes. */
+/** The dialogs on the page at the last paint, by their titles' ids (classes for a busy panel,
+ *  which has no title): one popup replaced by another of the same class is a new dialog. */
 let openDialogs = new Set<string>();
+const dialogKey = (panel: HTMLElement) => panel.getAttribute("aria-labelledby") ?? panel.className;
 
 /** A dialog that just opened takes focus, so keys go to it: its `autofocus` field, else its first
  *  field or button. A dialog already up (a repaint after a click) keeps the focus where it was. */
 export function focusNewDialog(): void {
   const panels = [...document.querySelectorAll<HTMLElement>(".modal-panel")];
-  const fresh = panels.filter((panel) => !openDialogs.has(panel.className));
-  openDialogs = new Set(panels.map((panel) => panel.className));
+  const fresh = panels.filter((panel) => !openDialogs.has(dialogKey(panel)));
+  openDialogs = new Set(panels.map(dialogKey));
   const panel = fresh[fresh.length - 1];
   if (panel && !panel.contains(document.activeElement)) {
     (panel.querySelector<HTMLElement>("[autofocus]") ?? panel.querySelector<HTMLElement>("input, textarea, select, button, [data-action]"))?.focus();
