@@ -184,7 +184,7 @@ export async function updateDefaultStrictness(default_strictness: Strictness): P
 
 export async function updateStatusWindowEnabled(enabled: boolean): Promise<void> {
   if (await invokeSnapshot("set_status_window_enabled", { enabled }, false)) {
-    showFeedback(enabled ? "Session timer shown" : "Session timer hidden");
+    showFeedback(enabled ? "Session timer on" : "Session timer off");
   }
 }
 
