@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
-import { formatDuration, formatHours } from "../core/format";
+import { formatHours } from "../core/format";
 import { appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { displayName, setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
@@ -186,7 +186,7 @@ function renderDistractionOverlay(current: CurrentSession): string {
         ${renderInterruptVoice()}
         <div class="interrupt-task">
           <strong>${escapeHtml(current.goal)}</strong>
-          <span><span class="interrupt-time">${formatDuration(current.remaining_seconds)}</span> left</span>
+          <span><span class="interrupt-time">${liveTimer(current).label}</span> left</span>
         </div>
       </section>
       <div class="interrupt-actions ${phone ? "" : "is-pair"}">
@@ -275,6 +275,11 @@ export function distractionIsActive(): boolean {
 }
 
 function updateDistractionLatch(current: CurrentSession | null): void {
+  if (!current) {
+    // Nothing carries into the next session: not the open More menu, not a Back to my task.
+    overlayMoreOpen = false;
+    distractionDismissedFor = "";
+  }
   if (!current || current.status !== "active") {
     distractionLatchKey = "";
     distractionLatchLabel = "";
