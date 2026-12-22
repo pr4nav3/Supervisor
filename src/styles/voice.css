@@ -919,7 +919,7 @@ audio {
   height: 46px;
   border: var(--border);
   border-radius: 18px 18px 12px 12px;
-  background: var(--sv-ink);
+  background: var(--sv-colored-ink);
 }
 
 .mic-button.recording {
