@@ -1622,11 +1622,12 @@ fn size_page_exactly(window: &tauri::WebviewWindow) {
 }
 
 /// AppKit's screen list is main-thread only. A sync command is already there; an async one
-/// (`start_session`) and the ticker are not, so the read is sent over and waited for.
+/// (`start_session`) and the ticker are not, so the read is sent over and waited for. On the
+/// main thread that wait would be on itself.
 #[cfg(target_os = "macos")]
 fn mac_work_area_under_pointer(app: &AppHandle) -> Option<crate::macos::ScreenArea> {
-    if let Some(area) = crate::macos::work_area_under_pointer() {
-        return Some(area);
+    if objc2::MainThreadMarker::new().is_some() {
+        return crate::macos::work_area_under_pointer();
     }
     let (sender, receiver) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
