@@ -82,7 +82,6 @@ pub struct VoiceDownloadState {
     downloaded_bytes: u64,
     started_downloaded_bytes: u64,
     total_bytes: u64,
-    current_file: Option<String>,
     step: DownloadStep,
     started_at: Option<Instant>,
     error: Option<String>,
@@ -97,7 +96,6 @@ impl Default for VoiceDownloadState {
             downloaded_bytes: 0,
             started_downloaded_bytes: 0,
             total_bytes: required_model_bytes(),
-            current_file: None,
             step: DownloadStep::Downloading,
             started_at: None,
             error: None,
@@ -772,7 +770,6 @@ pub fn start_model_download(
         download.downloaded_bytes = 0;
         download.started_downloaded_bytes = 0;
         download.total_bytes = required_bytes.max(required_model_bytes());
-        download.current_file = None;
         download.step = DownloadStep::Checking;
         download.started_at = None;
         download.error = None;
@@ -786,7 +783,7 @@ pub fn start_model_download(
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             download_pack_to_with_progress(&root_for_worker, Arc::clone(&cancel), |progress| {
                 if let Ok(mut download) = download_state.lock() {
-                    if download.phase == VoiceDownloadPhase::Checking && progress.current_file.is_some() {
+                    if download.phase == VoiceDownloadPhase::Checking && progress.step == DownloadStep::Downloading {
                         download.phase = VoiceDownloadPhase::Downloading;
                         download.started_at = Some(Instant::now());
                         download.started_downloaded_bytes = progress.downloaded_bytes;
@@ -797,7 +794,6 @@ pub fn start_model_download(
                     ) {
                         download.downloaded_bytes = progress.downloaded_bytes;
                         download.total_bytes = progress.total_bytes;
-                        download.current_file = progress.current_file;
                         download.step = progress.step;
                     }
                 }
@@ -806,7 +802,6 @@ pub fn start_model_download(
         .unwrap_or_else(|_| Err("The download stopped. Try again.".to_string()));
 
         if let Ok(mut download) = download_state.lock() {
-            download.current_file = None;
             download.cancel = None;
             match result {
                 Ok(fetched) => {
@@ -930,7 +925,6 @@ pub fn cancel_model_download(
         .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
     if matches!(download.phase, VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading) {
         download.phase = VoiceDownloadPhase::Cancelling;
-        download.current_file = None;
         if let Some(cancel) = &download.cancel {
             cancel.store(true, Ordering::SeqCst);
         }
@@ -1274,7 +1268,6 @@ fn model_file_valid(dir: &Path, file: &ModelFile) -> bool {
 struct VoiceDownloadProgress {
     downloaded_bytes: u64,
     total_bytes: u64,
-    current_file: Option<String>,
     step: DownloadStep,
 }
 
@@ -1305,24 +1298,8 @@ fn download_snapshot(state: &VoiceDownloadState, root: &Path) -> VoiceDownloadSn
         total_bytes: state.total_bytes,
         eta_seconds,
         step: state.step,
-        message: match state.phase {
-            VoiceDownloadPhase::Idle => "No download is running.".to_string(),
-            VoiceDownloadPhase::Checking => "Checking the installed voice engine.".to_string(),
-            VoiceDownloadPhase::Downloading => state
-                .current_file
-                .as_ref()
-                .map(|file| format!("Downloading {file}"))
-                .unwrap_or_else(|| "Downloading the voice engine".to_string()),
-            VoiceDownloadPhase::Cancelling => {
-                "Cancelling download. Deleting partially installed files.".to_string()
-            }
-            VoiceDownloadPhase::Complete if state.up_to_date => "Everything is already up to date.".to_string(),
-            VoiceDownloadPhase::Complete => "Voice engine ready.".to_string(),
-            VoiceDownloadPhase::Error => state
-                .error
-                .clone()
-                .unwrap_or_else(|| "The voice engine download failed.".to_string()),
-        },
+        // Only an error is shown; every other phase speaks through `phase` and `step`.
+        message: state.error.clone().unwrap_or_default(),
         up_to_date: state.phase == VoiceDownloadPhase::Complete && state.up_to_date,
         check_failed: state.phase == VoiceDownloadPhase::Error
             && state.error.as_deref() == Some(UPDATE_CHECK_FAILED),
@@ -1345,11 +1322,10 @@ fn download_pack_to_with_progress(
     let was_installed = engine_installed_at(root);
     let mut fetched = false;
     let runtime = voice_runtime::install_runtime(root, Arc::clone(&cancel), |runtime_progress| {
-        fetched |= runtime_progress.current_file.is_some();
+        fetched |= runtime_progress.step == DownloadStep::Downloading;
         progress(VoiceDownloadProgress {
             downloaded_bytes: runtime_progress.downloaded_bytes,
             total_bytes: required_model_bytes() + runtime_progress.total_bytes,
-            current_file: runtime_progress.current_file,
             step: runtime_progress.step,
         });
     })
@@ -1360,7 +1336,6 @@ fn download_pack_to_with_progress(
         progress(VoiceDownloadProgress {
             downloaded_bytes: runtime_bytes + model_progress.downloaded_bytes,
             total_bytes: runtime_bytes + required_model_bytes(),
-            current_file: model_progress.current_file,
             step: model_progress.step,
         })
     })?;
@@ -1409,7 +1384,7 @@ fn download_model_files(
     // Every file the right size: each was hashed before it was moved into place, so the daily
     // check does not read 1.9 GB again.
     if missing == 0 {
-        progress(VoiceDownloadProgress { downloaded_bytes: total, total_bytes: total, current_file: None, step: DownloadStep::Checking });
+        progress(VoiceDownloadProgress { downloaded_bytes: total, total_bytes: total, step: DownloadStep::Checking });
         return Ok(false);
     }
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
@@ -1429,7 +1404,6 @@ fn download_model_files(
             progress(VoiceDownloadProgress {
                 downloaded_bytes: completed_bytes,
                 total_bytes: total,
-                current_file: None,
                 step: DownloadStep::Checking,
             });
         }
@@ -1438,7 +1412,6 @@ fn download_model_files(
             progress(VoiceDownloadProgress {
                 downloaded_bytes: completed_bytes,
                 total_bytes: total,
-                current_file: None,
                 step: DownloadStep::Checking,
             });
             continue;
@@ -1454,14 +1427,12 @@ fn download_model_files(
             progress(VoiceDownloadProgress {
                 downloaded_bytes: completed_bytes + bytes,
                 total_bytes: total,
-                current_file: Some(file.path.to_string()),
                 step: DownloadStep::Downloading,
             });
         })?;
         progress(VoiceDownloadProgress {
             downloaded_bytes: completed_bytes + file.bytes,
             total_bytes: total,
-            current_file: None,
             step: DownloadStep::Checking,
         });
         let hash = sha256_file(&tmp, &cancel)?;
@@ -1481,7 +1452,6 @@ fn download_model_files(
         progress(VoiceDownloadProgress {
             downloaded_bytes: completed_bytes,
             total_bytes: total,
-            current_file: None,
             step: DownloadStep::Checking,
         });
     }
@@ -2782,7 +2752,7 @@ mod tests {
 
         assert!(!fetched);
         assert_eq!(fs::read(&path).unwrap(), b"installed and intact");
-        assert!(reports.iter().all(|report| report.current_file.is_none()));
+        assert!(reports.iter().all(|report| report.step != DownloadStep::Downloading));
         assert_eq!(reports.last().map(|report| report.downloaded_bytes), Some(table[0].bytes));
         let _ = fs::remove_dir_all(dir);
     }

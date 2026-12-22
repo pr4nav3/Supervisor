@@ -33,18 +33,9 @@ pub(crate) const DOWNLOAD_UNAVAILABLE: &str =
 const MANIFEST_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(20);
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum VoiceRuntimeSource {
-    Release,
-    DevOverride,
-    Missing,
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct VoiceRuntimeStatus {
     pub installed: bool,
-    pub source: VoiceRuntimeSource,
     pub required_bytes: Option<u64>,
 }
 
@@ -52,7 +43,6 @@ pub struct VoiceRuntimeStatus {
 pub struct VoiceRuntimeDownloadProgress {
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
-    pub current_file: Option<String>,
     pub step: DownloadStep,
 }
 
@@ -98,7 +88,6 @@ pub fn status(root: &Path) -> VoiceRuntimeStatus {
     if dev_worker_command().is_some() {
         return VoiceRuntimeStatus {
             installed: true,
-            source: VoiceRuntimeSource::DevOverride,
             required_bytes: Some(0),
         };
     }
@@ -106,12 +95,10 @@ pub fn status(root: &Path) -> VoiceRuntimeStatus {
     match installed_runtime(root) {
         Ok(Some((install, _))) => VoiceRuntimeStatus {
             installed: true,
-            source: VoiceRuntimeSource::Release,
             required_bytes: Some(install.archive_bytes),
         },
         _ => VoiceRuntimeStatus {
             installed: false,
-            source: VoiceRuntimeSource::Missing,
             required_bytes: None,
         },
     }
@@ -133,7 +120,7 @@ pub fn install_runtime(
     mut progress: impl FnMut(VoiceRuntimeDownloadProgress),
 ) -> Result<VoiceRuntimeStatus, String> {
     let current = status(root);
-    if current.source == VoiceRuntimeSource::DevOverride {
+    if dev_worker_command().is_some() {
         return Ok(report_installed(current, &mut progress));
     }
     // An installed runtime still checks the manifest, so a fixed zip for the same version
@@ -163,20 +150,17 @@ pub fn install_runtime(
     // The zip, then its unpacked copy (about twice the zip) beside it until the zip is removed.
     crate::voice::ensure_free_space(root, asset.bytes.saturating_mul(3))?;
     let client = download_client()?;
-    let file_label = format!("the voice engine for {}", target_os_name(&target));
     // A failed attempt leaves the partial zip for the next one to resume; a cancel removes it.
     fetch_file(&client, &asset.url, &archive_path, asset.bytes, &cancel, |downloaded| {
         progress(VoiceRuntimeDownloadProgress {
             downloaded_bytes: downloaded,
             total_bytes: asset.bytes,
-            current_file: Some(file_label.clone()),
             step: DownloadStep::Downloading,
         });
     })?;
     progress(VoiceRuntimeDownloadProgress {
         downloaded_bytes: asset.bytes,
         total_bytes: asset.bytes,
-        current_file: None,
         step: DownloadStep::Unpacking,
     });
 
@@ -215,7 +199,6 @@ fn report_installed(
     progress(VoiceRuntimeDownloadProgress {
         downloaded_bytes: current.required_bytes.unwrap_or(0),
         total_bytes: current.required_bytes.unwrap_or(0),
-        current_file: None,
         step: DownloadStep::Checking,
     });
     current
@@ -365,14 +348,6 @@ pub(crate) fn fetch_file(
         return Err(SERVER_UNREACHABLE.to_string());
     }
     Ok(())
-}
-
-fn target_os_name(target: &str) -> &'static str {
-    if target.starts_with("windows-") {
-        "Windows"
-    } else {
-        "Mac"
-    }
 }
 
 fn select_runtime_asset(
