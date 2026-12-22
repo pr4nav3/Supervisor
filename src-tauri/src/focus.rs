@@ -63,7 +63,7 @@ impl FocusEngine {
         if self
             .place
             .as_ref()
-            .is_none_or(|place| place.kind != activity.kind || place.key != activity.key)
+            .is_none_or(|place| !place.same_place(activity))
         {
             // Leaving a place keeps its clock for a while; coming back inside the cooldown
             // carries on where it left off, the time away not counted, like a hold. Otherwise
@@ -76,8 +76,7 @@ impl FocusEngine {
             });
             let back = match self.left.take() {
                 Some(left)
-                    if left.place.kind == activity.kind
-                        && left.place.key == activity.key
+                    if left.place.same_place(activity)
                         && elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds =>
                 {
                     Some(left)
