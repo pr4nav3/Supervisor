@@ -10,7 +10,7 @@ import {
 } from "../core/format";
 import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
 import {
-  activeTab, clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
+  activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
   setLastError, setSettingsView, setSiteNames, settingsView,
 } from "../core/state";
 import { paintSlot, reconcilePolling, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
@@ -51,8 +51,8 @@ let historySearchTimer: number | undefined;
 let historySearchRequest = 0;
 /** The week (and data state) whose charts already played their entrance. */
 let historyChartsFor = "";
-/** Set while the week is read on arriving: the list draws as an empty frame until then. Counted,
- *  so only the latest arrival draws its data. */
+/** Set while a week not yet read is read on arriving: the list draws as an empty frame until
+ *  then. Counted, so only the latest arrival draws its data. */
 let weekArriving = false;
 let weekArrival = 0;
 /** The week picker under the toolbar: open, the month it shows (its first day), and that
@@ -1113,22 +1113,34 @@ export function animateOnArrival(tab: Tab): void {
   }
 }
 
-/** Arriving on the week from another tab, a report or Trends: its frame draws on the next frame
- *  and fills in once the week and Trends are read. */
+/** Arriving on the week from another tab, a report or Trends: it draws on the next frame from
+ *  what was last read (launch and a session ending read it ahead), so the page has its height
+ *  from the first frame and doesn't shift sideways when the scrollbar comes. Read again, it is
+ *  drawn again only if it changed: a second draw would snap the rising bars. With nothing read
+ *  yet, an empty frame first. */
 export async function arriveAtWeek(): Promise<void> {
   animateOnArrival("history");
   const arrival = ++weekArrival;
-  weekArriving = true;
+  const week = historyWeekShown();
+  weekArriving = historyWeek?.week_start !== week || weekRecap?.start !== week;
+  const before = drawnFrom();
   render();
   await Promise.all([refreshTrends(false), refreshHistoryWeek(false)]);
   if (arrival !== weekArrival) {
     return;
   }
+  const changed = weekArriving || drawnFrom() !== before;
   weekArriving = false;
   // Not over a report or Trends opened meanwhile: a second draw would snap their bars.
-  if (activeTab === "history" && historyView === "list") {
+  if (changed && activeTab === "history" && historyView === "list") {
     render();
   }
+}
+
+/** What the week is drawn from, to tell whether a fresh read changed it. The names come in no
+ *  set order. */
+function drawnFrom(): string {
+  return JSON.stringify([historyWeek, weekRecap, trends, Object.entries(appNames).sort()]);
 }
 
 export function takeAnimation(name: "calendar" | "history" | "trends"): boolean {

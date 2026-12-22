@@ -267,6 +267,8 @@ async function init(): Promise<void> {
       render();
       showOnceOnScreen();
     });
+    // Not waited for: History's week, read ahead so arriving there draws it at once.
+    void refreshHistoryWeek(false);
     void refreshVoiceDownload();
   }
 }
@@ -305,6 +307,8 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   // A session ending adds to History: read it before taking in the snapshot that shows the end.
   if (appView === "main" && snapshot?.current && snapshot.current.id !== next.current?.id) {
     await refreshHistory();
+    // And History's week, so the next arrival there draws it with the session at once.
+    void refreshHistoryWeek(false);
   }
   // The first snapshot brings the saved settings: the start screen begins from them.
   if (appView === "main" && !snapshot) {

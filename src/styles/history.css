@@ -1053,9 +1053,3 @@ button.recap-bar-col:active .recap-bar {
   font-weight: 500;
 }
 
-
-/* The week draws before its data: the short first frame would drop the scrollbar and shift the page
-   sideways for a frame, so History keeps the scrollbar's strip. */
-html:has(.history-page) {
-  scrollbar-gutter: stable;
-}
