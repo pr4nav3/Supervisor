@@ -392,18 +392,6 @@ impl SessionManager {
         self.snapshot(now)
     }
 
-    pub fn toggle_pause(&mut self, now: Duration) {
-        let storage = self.storage.as_ref();
-        let Some(session) = self.current.as_mut() else {
-            return;
-        };
-        match session.status {
-            SessionStatus::Paused => session.start_next_round(now, storage),
-            SessionStatus::Active | SessionStatus::Snoozed => session.pause(now, storage),
-            _ => {}
-        }
-    }
-
     pub fn snooze(&mut self, now: Duration, seconds: u64) -> SessionSnapshot {
         if let Some(session) = self.current.as_mut() {
             session.snooze(now, seconds, self.storage.as_ref());

@@ -78,35 +78,6 @@ struct AppState {
     webcam: webcam::WebcamPreview,
     started_at: SessionClock,
     identity: SupervisorIdentity,
-    /// The tray's pause item, renamed by the ticker to what it would do now.
-    tray_pause: Mutex<Option<MenuItem<tauri::Wry>>>,
-}
-
-/// What the tray's pause item would do for this session.
-fn tray_pause_label(beat: Option<&Beat>) -> String {
-    let Some(current) = beat else {
-        return "Pause".to_string();
-    };
-    match current.status {
-        session::SessionStatus::Paused => match current.pomodoro.as_ref() {
-            Some(pomodoro) if pomodoro.phase != "work" => format!("Start round {}", pomodoro.round + 1),
-            _ => "Resume".to_string(),
-        },
-        _ => "Pause".to_string(),
-    }
-}
-
-fn set_tray_pause_label(app: &AppHandle, last: &mut String, label: String) {
-    if *last == label {
-        return;
-    }
-    let state = app.state::<AppState>();
-    if let Ok(item) = state.tray_pause.lock() {
-        if let Some(item) = item.as_ref() {
-            let _ = item.set_text(&label);
-        }
-    }
-    *last = label;
 }
 
 #[tauri::command]
@@ -955,7 +926,6 @@ pub fn run() {
                 webcam: webcam::WebcamPreview::default(),
                 started_at: SessionClock::now(),
                 identity: supervisor_identity(),
-                tray_pause: Mutex::new(None),
             });
 
             // A focus tracker works while it is out of sight. Without this, App Nap slows the
@@ -1128,9 +1098,8 @@ pub fn run() {
 }
 
 /// The session timer's window, built once the main window is up rather than before it, so
-/// launch does not wait on it; whatever first needs it (a session starting, the tray's Show
-/// session timer) builds it if that has not happened yet. Never from a sync command: building a
-/// webview there deadlocks on Windows.
+/// launch does not wait on it; a session starting builds it if that has not happened yet.
+/// Never from a sync command: building a webview there deadlocks on Windows.
 fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         return Ok(window);
@@ -1223,29 +1192,8 @@ fn take_over_quit_menu(app: &mut tauri::App) -> tauri::Result<()> {
 }
 
 fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show Supervisor", true, None::<&str>)?;
-    let show_status =
-        MenuItem::with_id(app, "show_status", "Show session timer", true, None::<&str>)?;
-    let pin_status = MenuItem::with_id(app, "pin_status", "Pin session timer", true, None::<&str>)?;
-    let pause = MenuItem::with_id(app, "pause_resume", "Pause", true, None::<&str>)?;
-    let snooze = MenuItem::with_id(app, "snooze", "Mute for 5 min", true, None::<&str>)?;
-    let stop = MenuItem::with_id(app, "stop", "End session", true, None::<&str>)?;
-    if let Ok(mut slot) = app.state::<AppState>().tray_pause.lock() {
-        *slot = Some(pause.clone());
-    }
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &show,
-            &show_status,
-            &pin_status,
-            &pause,
-            &snooze,
-            &stop,
-            &quit,
-        ],
-    )?;
+    let menu = Menu::with_items(app, &[&quit])?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
@@ -1272,49 +1220,14 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// What each tray menu item does. One function so the debug hook can run the same code.
+/// What a tray menu item does. One function so the debug hook can run the same code.
 fn tray_action(app: &AppHandle, id: &str) {
-    match id {
-        "show" => show_main_window(app),
-        "show_status" => {
-            with_sessions(app, |sessions, now| {
-                sessions.set_status_window_enabled(true, now);
-            });
-            let _ = status_window(app);
-            let _ = show_status_window_internal(app);
-        }
-        "pin_status" => {
-            with_sessions(app, |sessions, now| {
-                sessions.set_status_window_enabled(true, now);
-                sessions.set_status_window_on_top(true, now);
-            });
-            let _ = status_window(app);
-            let _ = set_status_window_on_top_internal(app, true);
-            let _ = show_status_window_internal(app);
-        }
-        "pause_resume" => with_sessions(app, |sessions, now| sessions.toggle_pause(now)),
-        "snooze" => with_sessions(app, |sessions, now| {
-            sessions.snooze(now, 5 * 60);
-        }),
-        "stop" => {
-            let mut ended = false;
-            with_sessions(app, |sessions, now| {
-                ended = sessions.has_current();
-                sessions.stop(now);
-            });
-            if ended {
-                session_ended(app);
-            } else {
-                hide_status_window(app);
-            }
-        }
-        "quit" => quit(app),
-        _ => {}
+    if id == "quit" {
+        quit(app);
     }
 }
 
-/// Debug builds only, for the automation hook: runs a tray menu item by id. Async, since Show
-/// session timer may build the timer window.
+/// Debug builds only, for the automation hook: runs a tray menu item by id.
 #[tauri::command]
 async fn automation_tray(id: String, app: AppHandle) -> Result<(), String> {
     if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
@@ -2037,7 +1950,6 @@ fn start_session_ticker(app: AppHandle) {
     let mut nudges_seen = (0, 0);
     let mut moments_seen = (0, 0);
     let mut was_running = false;
-    let mut tray_label = String::new();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
         if TERM_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
@@ -2047,7 +1959,7 @@ fn start_session_ticker(app: AppHandle) {
         }
         // One tick; a panic in it is logged and the next second's tick runs anyway.
         guarded("session ticker", || {
-            let (ended_after_tick, should_poll, pause_label) = {
+            let (ended_after_tick, should_poll) = {
                 let state = app.state::<AppState>();
                 // The lock first, then the clock: a command holding the lock for long (a VACUUM)
                 // must not read as the machine having slept.
@@ -2068,13 +1980,8 @@ fn start_session_ticker(app: AppHandle) {
                 let beat = sessions.tick(now);
                 // A phone nudge can come from a webcam frame or this tick; both show up here.
                 announce(&app, beat.as_ref(), &mut nudges_seen, &mut moments_seen);
-                (
-                    had_current && beat.is_none(),
-                    sessions.should_poll_activity(),
-                    tray_pause_label(beat.as_ref()),
-                )
+                (had_current && beat.is_none(), sessions.should_poll_activity())
             };
-            set_tray_pause_label(&app, &mut tray_label, pause_label);
             if ended_after_tick {
                 session_ended(&app);
             }
@@ -2180,8 +2087,7 @@ mod tests {
         let source = include_str!("lib.rs");
         let setup = &source[source.find(".setup(|app| {").unwrap()..source.find(".invoke_handler(").unwrap()];
         assert!(!setup.contains("status_window"), "the timer window is built at launch");
-        // A session starting builds it (cards need its page even with the timer off), and so
-        // does the tray's Show session timer.
+        // A session starting builds it (cards need its page even with the timer off).
         let start = &source[source.find("async fn start_session(").unwrap()..source.find("fn get_session_snapshot(").unwrap()];
         assert!(start.contains(" status_window(&app)"), "a session start must build it");
     }
@@ -2206,6 +2112,13 @@ mod tests {
         assert!(main.contains("quit(app);"), "the X must run the tray's Quit");
         assert!(main.contains("api.prevent_close();"), "the quit prompt decides, not the close");
         assert!(!main.contains("hide()"), "the X no longer hides the main window");
+    }
+
+    #[test]
+    fn the_tray_menu_holds_only_quit() {
+        let tray = item(include_str!("lib.rs"), "fn setup_tray(");
+        assert_eq!(tray.matches("MenuItem::with_id(").count(), 1, "one tray item");
+        assert!(tray.contains("MenuItem::with_id(app, \"quit\", \"Quit\""));
     }
 
     #[test]
