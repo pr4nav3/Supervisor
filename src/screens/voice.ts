@@ -1004,7 +1004,7 @@ async function deleteVoiceFilesOnly(): Promise<void> {
       draft.voiceId = "starter-female";
       await updateSelectedVoice(draft.voiceId);
     }
-    showFeedback("Voice files deleted");
+    showFeedback("Lines deleted");
   });
 }
 
