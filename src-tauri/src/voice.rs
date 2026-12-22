@@ -2354,7 +2354,7 @@ pub fn adopt_roaming_voice_folder(app: &AppHandle) {
 fn supervisor_storage_file(root: &Path, value: &str, purpose: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(value)
         .canonicalize()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| crate::plain(&format!("The {purpose} was not found."), error))?;
     let resolved_root = root.canonicalize().map_err(|error| error.to_string())?;
     if !path.starts_with(&resolved_root) {
         return Err(format!("The {purpose} must come from Supervisor's voice folder."));
@@ -2821,6 +2821,18 @@ mod tests {
 
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn a_missing_recording_reads_as_not_found() {
+        let root = test_dir("missing-recording");
+        fs::create_dir_all(&root).unwrap();
+        let gone = root.join("recordings").join("recording-1.wav");
+        assert_eq!(
+            supervisor_storage_file(&root, gone.to_str().unwrap(), "recording").unwrap_err(),
+            "The recording was not found."
+        );
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
