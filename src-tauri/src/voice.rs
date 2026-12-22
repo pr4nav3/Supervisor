@@ -1329,29 +1329,18 @@ fn pack_required_bytes(root: &Path) -> u64 {
     required_model_bytes() + runtime.required_bytes.unwrap_or(0)
 }
 
-/// Installed model bytes by size only: a progress baseline, not proof the files are good.
-fn present_model_bytes(root: &Path) -> u64 {
-    let dir = model_dir(root);
-    MODEL_FILES
-        .iter()
-        .filter(|file| model_file_valid(&dir, file))
-        .map(|file| file.bytes)
-        .sum()
-}
-
 /// Ok(true) when anything was fetched; Ok(false) means everything was already in place.
 fn download_pack_to_with_progress(
     root: &Path,
     cancel: Arc<AtomicBool>,
     mut progress: impl FnMut(VoiceDownloadProgress),
 ) -> Result<bool, String> {
-    let model_start_bytes = present_model_bytes(root);
     let was_installed = engine_installed_at(root);
     let mut fetched = false;
     let runtime = voice_runtime::install_runtime(root, Arc::clone(&cancel), |runtime_progress| {
         fetched |= runtime_progress.current_file.is_some();
         progress(VoiceDownloadProgress {
-            downloaded_bytes: model_start_bytes + runtime_progress.downloaded_bytes,
+            downloaded_bytes: runtime_progress.downloaded_bytes,
             total_bytes: required_model_bytes() + runtime_progress.total_bytes,
             current_file: runtime_progress.current_file,
             step: runtime_progress.step,
