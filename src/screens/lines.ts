@@ -60,6 +60,8 @@ export let clipQueue: ClipQueue | null = null;
 let clipQueueTicker: number | undefined;
 /** A one-line job started from the line popup reopens that line when its clip lands. */
 let reopenLineAfterQueue: string | null = null;
+/** A Line popup save is on its way: Enter pressed again adds nothing. */
+let savingLine = false;
 
 /** The first clip waits for the worker to load the model and the voice (about 90 s on a typical
  *  laptop); the worker stays loaded, so each later clip takes seconds (3-6 s measured on a Mac
@@ -344,7 +346,7 @@ function renderLineRow(voice: VoiceOption, phrase: PhraseDefinition): string {
 function clipElapsedText(): string {
   const seconds = clipQueue ? Math.max(0, Math.round((performance.now() - clipQueue.startedAt) / 1000)) : 0;
   const expected = clipQueue && clipQueue.index > 0 ? NEXT_CLIP_SECONDS : FIRST_CLIP_SECONDS;
-  return `Making · ${seconds} s of ~${expected} s`;
+  return `Generating · ${seconds} s of ~${expected} s`;
 }
 
 function paintClipQueue(): void {
@@ -523,7 +525,7 @@ async function editLibrary(mutate: () => void): Promise<boolean> {
  * Saving never waits on the model: a changed line keeps its old clip until a new one exists. */
 async function saveLine(regenerate: boolean): Promise<void> {
   const editor = phraseEditor;
-  if (!editor || !canEditPhrases()) {
+  if (!editor || !canEditPhrases() || savingLine) {
     return;
   }
   const text = editor.text.replace(/\s+/g, " ").trim();
@@ -535,6 +537,7 @@ async function saveLine(regenerate: boolean): Promise<void> {
   }
   const existing = editor.phraseId ? effectivePhrases().find((item) => item.id === editor.phraseId) : null;
   let id = "";
+  savingLine = true;
   const saved = await editLibrary(() => {
     if (!phraseToneOrder().some((item) => sameTone(item, tone))) {
       customPhraseSets.push(tone);
@@ -552,13 +555,15 @@ async function saveLine(regenerate: boolean): Promise<void> {
       customPhrases.push({ id, tone, moment, text });
     }
   });
+  savingLine = false;
   if (!saved) {
     return;
   }
+  // Closed before anything else waits, so the popup can't be saved twice.
+  phraseEditor = null;
   if (existing && existing.text !== text) {
     await dropLineAudio(id);
   }
-  phraseEditor = null;
   paintLines();
   if (regenerate) {
     reopenLineAfterQueue = id;

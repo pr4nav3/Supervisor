@@ -4,7 +4,7 @@ import type {
   SessionReport, SessionSummary, Tab, TrendPeriod, WeekRecap,
 } from "../core/types";
 import {
-  addDaysKey, addMonthsKey, dayKey, formatBytes, formatHours, formatRecovery, formatSpan,
+  addDaysKey, addMonthsKey, dayKey, formatBytes, formatHours, formatSpan,
   formatWeekRange, formatWeekStart, mondayKey, monthKey, parseDayKey,
   smartBarHeight, thisMondayKey,
 } from "../core/format";
@@ -430,7 +430,7 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
   const longest = recap?.longest_stretch_seconds ? formatHours(recap.longest_stretch_seconds) : "—";
   const recovery =
     recap?.recovery_median_seconds != null
-      ? formatRecovery(recap.recovery_median_seconds)
+      ? formatSpan(recap.recovery_median_seconds)
       : recap && recap.session_count > 0
         ? "None"
         : "—";
@@ -997,6 +997,10 @@ export function noteNewHistory(items: SessionSummary[]): number | null {
 
 /** `review`: the session just ended, so ask about what it counted as work first. */
 export async function openHistoryReport(id: number, review = false): Promise<void> {
+  // Seen from the start: the stop reply and the session-end push both find a new session, and
+  // the second must not open the report (and its review) again.
+  const known = knownHistoryIds.has(id);
+  knownHistoryIds.add(id);
   if (sessionReport?.id !== id) {
     flippedStats.clear();
   }
@@ -1019,11 +1023,13 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
     historyView = "report";
     setActiveTab("history");
     setLastError("");
-    knownHistoryIds.add(id);
     if (review) {
       localStorage.setItem("review.lastOffered", String(id));
     }
   } catch (error) {
+    if (!known) {
+      knownHistoryIds.delete(id);
+    }
     setLastError(errorText(error));
     historyView = "list";
     sessionReport = null;
@@ -1045,11 +1051,8 @@ async function confirmHistoryAction(): Promise<void> {
     await runHistoryCommand("delete_session", { id }, "Session deleted", () => {
       knownHistoryIds.delete(id);
       practiceIds.delete(id);
+      animateOnArrival("history");
     });
-    historyView = "list";
-    sessionReport = null;
-    animateOnArrival("history");
-    await refreshHistoryWeek();
     return;
   }
   if (confirm.kind === "delete-all") {
@@ -1058,9 +1061,6 @@ async function confirmHistoryAction(): Promise<void> {
       practiceIds.clear();
       localStorage.setItem("review.lastOffered", "0");
     });
-    historyView = "list";
-    sessionReport = null;
-    await refreshHistoryWeek();
   }
 }
 
@@ -1073,13 +1073,16 @@ async function runHistoryCommand(
   try {
     await invoke(command, args ?? {});
     forget();
+    historyView = "list";
+    sessionReport = null;
     await refreshHistory();
     history.forEach((item) => knownHistoryIds.add(item.id));
     setLastError("");
     await refreshTrends(false);
-    await refreshHistoryWeek(false);
+    await refreshHistoryWeek();
     showFeedback(message);
   } catch (error) {
+    // The reason shows; a delete that failed leaves the report open.
     setLastError(errorText(error));
     render();
   }

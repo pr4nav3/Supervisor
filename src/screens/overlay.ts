@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
-import { formatDuration, formatHours } from "../core/format";
+import { formatHours } from "../core/format";
 import { appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { displayName, setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
@@ -186,7 +186,7 @@ function renderDistractionOverlay(current: CurrentSession): string {
         ${renderInterruptVoice()}
         <div class="interrupt-task">
           <strong>${escapeHtml(current.goal)}</strong>
-          <span><span class="interrupt-time">${formatDuration(current.remaining_seconds)}</span> left</span>
+          <span><span class="interrupt-time">${liveTimer(current).label}</span> left</span>
         </div>
       </section>
       <div class="interrupt-actions ${phone ? "" : "is-pair"}">
@@ -275,6 +275,11 @@ export function distractionIsActive(): boolean {
 }
 
 function updateDistractionLatch(current: CurrentSession | null): void {
+  if (!current) {
+    // Nothing carries into the next session: not the open More menu, not a Back to my task.
+    overlayMoreOpen = false;
+    distractionDismissedFor = "";
+  }
   if (!current || current.status !== "active") {
     distractionLatchKey = "";
     distractionLatchLabel = "";
@@ -445,15 +450,21 @@ export async function overlayAction(action: string): Promise<void> {
   if (action === "allow-session") {
     const live = snapshot?.current;
     // The card's own distraction, which may no longer be the one in front.
-    const name = distractionLatchLabel || live?.focus?.activity.label || "This window";
+    const label = distractionLatchLabel || live?.focus?.activity.label || "";
     const rule = distractionLatchRule;
+    const latch = [distractionDismissedFor, distractionLatchKey, distractionLatchLabel, distractionLatchRule] as const;
     distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
     distractionLatchKey = "";
     distractionLatchLabel = "";
     distractionLatchRule = null;
     overlayMoreOpen = false;
     if (await invokeSnapshot("allow_current_for_session", { rule })) {
-      showFeedback(`${name} is allowed for this session`);
+      showFeedback(`${label || "This window"} is allowed for this session`);
+    } else {
+      // Nothing was allowed: the card comes back, and the sentence replaces the raw error.
+      [distractionDismissedFor, distractionLatchKey, distractionLatchLabel, distractionLatchRule] = latch;
+      setLastError(`Couldn't allow ${label || "it"}. Reminders will continue.`);
+      render();
     }
     return;
   }

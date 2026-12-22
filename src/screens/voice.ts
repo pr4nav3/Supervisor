@@ -546,7 +546,7 @@ function renderVoiceBusyModal(): string {
       <section class="modal-panel busy-panel" role="dialog" aria-modal="true" aria-live="polite">
         <p class="eyebrow">Voice engine</p>
         <h2>${escapeHtml(voiceBusyTitle())}</h2>
-        <p>${escapeHtml(voiceBusyCopy())}</p>
+        <p>Local voice files are being updated.</p>
         <div class="loading-bar"><span></span></div>
       </section>
     </div>
@@ -656,14 +656,20 @@ async function startModelDownload(): Promise<void> {
   render();
 }
 
+/** Cancel is in the download popup, so the page is already busy with the download. */
 async function cancelModelDownload(): Promise<void> {
   try {
-    voiceBusy = "download-model";
     const download = await invoke<VoiceDownloadSnapshot>("cancel_voice_model_download");
     applyDownloadSnapshot(download);
     startDownloadPolling();
   } catch (error) {
-    voiceError = errorText(error);
+    // The download state can't be read (it is what failed), so the popup closes and the page
+    // is free; reopening the Voice page reads it again.
+    console.error(error);
+    stopDownloadPolling();
+    voiceBusy = null;
+    voiceDownload = null;
+    voiceError = "Couldn't cancel the download. Restart Supervisor to stop it.";
   }
   render();
 }
@@ -726,9 +732,9 @@ async function pollDownload(): Promise<void> {
 export function dismissDownloadModal(): void {
   stopDownloadPolling();
   voiceBusy = null;
-  if (voiceDownload?.phase === "complete" || voiceDownload?.phase === "idle") {
-    voiceDownload = null;
-  }
+  // Only a finished, failed or cancelling download has a Close button. A cancel still under way
+  // is not followed after this: Download again shows it in its popup until it ends.
+  voiceDownload = null;
   render();
 }
 
@@ -1004,7 +1010,7 @@ async function deleteVoiceFilesOnly(): Promise<void> {
       draft.voiceId = "starter-female";
       await updateSelectedVoice(draft.voiceId);
     }
-    showFeedback("Voice files deleted");
+    showFeedback("Lines deleted");
   });
 }
 
@@ -1818,8 +1824,6 @@ function clipAssetUrl(path: string): string {
 
 function voiceBusyTitle(): string {
   switch (voiceBusy) {
-    case "download-model":
-      return "Downloading the voice engine";
     case "delete-model":
       return "Deleting the voice engine";
     case "delete-voice":
@@ -1827,13 +1831,6 @@ function voiceBusyTitle(): string {
     default:
       return "Working";
   }
-}
-
-function voiceBusyCopy(): string {
-  if (voiceBusy === "download-model") {
-    return "The voice engine is large. Supervisor goes back to using little memory once the line is generated.";
-  }
-  return "Local voice files are being updated.";
 }
 
 export async function voiceAction(action: string, source?: HTMLElement): Promise<void> {

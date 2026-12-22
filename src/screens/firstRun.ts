@@ -306,7 +306,7 @@ function renderReminderPreview(target: string, voice: string | null): string {
       </div>
       <dl class="reminder-preview-keys">
         <div><dt>Back to my task</dt><dd>Closes the reminder. Open any distraction again and a reminder will reappear.</dd></div>
-        <div><dt>Allow once</dt><dd>Removes this website or app from your distractions list for this session, allowing you to use it freely.</dd></div>
+        <div><dt>Allow once</dt><dd>Lets you use this website or app freely until the session ends. It stays on your distractions list.</dd></div>
       </dl>
     </div>
   `;

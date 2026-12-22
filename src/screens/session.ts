@@ -3,7 +3,7 @@ import type {
   AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp, RulesSaved,
   SessionReport, SessionSummary,
 } from "../core/types";
-import { formatDuration, formatHours, monthLabel } from "../core/format";
+import { formatDuration, formatHours, monthLabel, roundOverMuted } from "../core/format";
 import { attr, composing, confirmModal, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
 import {
   clearLastError, draft, history, knownHistoryIds, lastSessionId, setAppNames, setSiteNames,
@@ -271,7 +271,7 @@ export function groupAllowed(group: Distraction, exceptions: AppRule[]): boolean
 function renderSessionDistractions(exceptions: AppRule[]): string {
   const groups = distractions();
   if (groups.length === 0) {
-    return `<p class="session-rules-empty">Nothing on the list yet.</p>`;
+    return `<div class="chips session-rule-chips"><span class="no-session-rules">Nothing on the list yet.</span></div>`;
   }
   // Six fit the card, whatever the list holds; the rest are behind Edit distractions. Nothing here
   // moves when a chip is allowed or counted again; an allowed chip past the six is named in the
@@ -592,7 +592,7 @@ export async function playNudge(current: CurrentSession | null): Promise<void> {
  *  line plays whatever the session's status. */
 export async function playMoment(phase: string): Promise<void> {
   // Mute means silence: the card still shows the moment.
-  if (phase === "break_over" || snapshot?.current?.status === "snoozed") {
+  if (phase === "break_over" || roundOverMuted(snapshot?.current)) {
     return;
   }
   // The round just finished takes the next line; moments also count break ends.
@@ -701,7 +701,6 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   const commands: Record<string, string> = {
     pause: "pause_session",
     resume: "resume_session",
-    snooze: "snooze_session",
     stop: "stop_session",
     "mark-distracting": "flag_current_distracting",
   };
@@ -721,7 +720,7 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   }
   const ok = await invokeSnapshot(command, undefined, !action.startsWith("mark-"));
   if (ok && action.startsWith("mark-")) {
-    const name = snapshot?.current?.focus?.activity.label || "last window";
-    showFeedback(`Distraction: ${name}`);
+    const name = snapshot?.current?.focus?.activity.label;
+    showFeedback(name ? `${name} added to distractions` : "Added to distractions");
   }
 }
