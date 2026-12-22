@@ -127,8 +127,10 @@ pub fn is_browser(app_id: &str) -> bool {
     BROWSERS.contains(&crate::app_identity::stem(app_id))
 }
 
+/// Edge puts the profile's name after the page's ("New tab - Work"), so the first part decides.
 pub fn is_new_tab_title(title: &str) -> bool {
-    NEW_TAB_TITLES.iter().any(|known| title.trim().eq_ignore_ascii_case(known))
+    let page = title.split(" - ").next().unwrap_or(title);
+    NEW_TAB_TITLES.iter().any(|known| page.trim().eq_ignore_ascii_case(known))
 }
 
 pub fn classify_address(text: &str) -> Address {

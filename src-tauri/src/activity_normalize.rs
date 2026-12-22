@@ -314,6 +314,19 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_new_tab_is_one_whatever_its_profile_is_called() {
+        for raw in [
+            "New tab - Microsoft\u{200B} Edge",
+            "New tab - Profile 1 - Microsoft\u{200B} Edge",
+            "New tab - Profile - Microsoft\u{200B} Edge",
+            "New tab - Work - Microsoft\u{200B} Edge",
+        ] {
+            let title = normalize_title_for_browser("msedge.exe", raw).expect("a title");
+            assert!(crate::website::is_new_tab_title(&title), "{raw} -> {title}");
+        }
+    }
+
+    #[test]
     fn strips_macos_browser_names_and_profiles() {
         // Titles as the macOS Accessibility API reports them, with the app names macOS uses.
         assert_eq!(
