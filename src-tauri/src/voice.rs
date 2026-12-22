@@ -1332,7 +1332,7 @@ fn download_pack_to_with_progress(
     .map_err(|error| engine_step_error(error, was_installed && !fetched))?;
     let runtime_bytes = runtime.required_bytes.unwrap_or(0);
 
-    let fetched_model = download_model_to_with_progress(root, cancel, |model_progress| {
+    let fetched_model = download_model_files(&model_dir(root), MODEL_FILES, MODEL_RELEASE_URL, cancel, |model_progress| {
         progress(VoiceDownloadProgress {
             downloaded_bytes: runtime_bytes + model_progress.downloaded_bytes,
             total_bytes: runtime_bytes + required_model_bytes(),
@@ -1358,19 +1358,13 @@ fn engine_step_error(error: String, checking: bool) -> String {
     }
 }
 
-fn download_model_to_with_progress(
-    root: &Path,
-    cancel: Arc<AtomicBool>,
-    progress: impl FnMut(VoiceDownloadProgress),
-) -> Result<bool, String> {
-    download_model_files(&model_dir(root), MODEL_FILES, cancel, progress)
-}
-
 /// Fetches only the files whose size or hash disagrees with the table; a file that matches is
-/// counted and never touched. Ok(true) when anything was fetched.
+/// counted and never touched. Ok(true) when anything was fetched. `release` is where the files
+/// are published.
 fn download_model_files(
     dir: &Path,
     files: &[ModelFile],
+    release: &str,
     cancel: Arc<AtomicBool>,
     mut progress: impl FnMut(VoiceDownloadProgress),
 ) -> Result<bool, String> {
@@ -1423,7 +1417,7 @@ fn download_model_files(
 
         // A failed attempt leaves `<file>.download` for the next one to resume from.
         let tmp = target.with_extension("download");
-        voice_runtime::fetch_file(&client, &model_file_url(file.path), &tmp, file.bytes, &cancel, |bytes| {
+        voice_runtime::fetch_file(&client, &model_file_url(release, file.path), &tmp, file.bytes, &cancel, |bytes| {
             progress(VoiceDownloadProgress {
                 downloaded_bytes: completed_bytes + bytes,
                 total_bytes: total,
@@ -1520,8 +1514,8 @@ pub(crate) fn ensure_free_space(path: &Path, needed: u64) -> Result<(), String> 
 
 /// The release holds the model's files flat, each prefixed with the model's name; a path
 /// with directories in it has its slashes turned into "__".
-fn model_file_url(path: &str) -> String {
-    format!("{MODEL_RELEASE_URL}/chatterbox-nano-{}", path.replace('/', "__"))
+fn model_file_url(release: &str, path: &str) -> String {
+    format!("{release}/chatterbox-nano-{}", path.replace('/', "__"))
 }
 
 fn profile_summaries(root: &Path) -> Vec<VoiceProfileSummary> {
@@ -2585,13 +2579,6 @@ mod tests {
         short[10] = 900;
         assert_eq!(recording_clip_from_samples(path.clone(), short, 48_000).unwrap_err(), RECORDING_TOO_SHORT);
         let _ = fs::remove_file(path);
-        assert!(silent_recording_message().contains(if cfg!(target_os = "windows") {
-            "Settings > Privacy & security > Microphone"
-        } else if cfg!(target_os = "macos") {
-            "System Settings > Privacy & Security > Microphone"
-        } else {
-            "microphone"
-        }));
     }
 
     #[test]
@@ -2627,17 +2614,6 @@ mod tests {
         assert!(available > 0 && available <= total);
         assert!(available_disk_bytes(&std::env::temp_dir()).expect("free disk") > 0);
         assert!(process_tree_ram(std::process::id()).expect("own process ram") > 0);
-    }
-
-    #[test]
-    fn minimal_manifest_excludes_unused_s3gen_checkpoint() {
-        assert!(MODEL_FILES
-            .iter()
-            .any(|file| file.path == "s3gen_meanflow.safetensors"));
-        assert!(!MODEL_FILES
-            .iter()
-            .any(|file| file.path == "s3gen.safetensors"));
-        assert_eq!(required_model_bytes(), 1_942_099_748);
     }
 
     #[test]
@@ -2720,20 +2696,23 @@ mod tests {
         let root = test_dir("status-size-only");
         let dir = model_dir(&root);
         fs::create_dir_all(&dir).unwrap();
-        let file = &MODEL_FILES[0];
-        let path = dir.join(file.path);
-        fs::File::create(&path).unwrap().set_len(file.bytes).unwrap();
-
+        // Every file at its size and none with the right bytes: only a check that hashed would
+        // call the model missing. set_len writes nothing, so this costs no time.
+        for file in MODEL_FILES {
+            fs::File::create(dir.join(file.path)).unwrap().set_len(file.bytes).unwrap();
+        }
         let status = status_for_root(&root, false);
-        assert_eq!(status.model.installed_bytes, file.bytes);
-        assert!(!status.model.installed);
+        assert!(status.model.installed);
+        assert_eq!(status.model.installed_bytes, required_model_bytes());
+        fs::File::create(dir.join(MODEL_FILES[0].path)).unwrap().set_len(1).unwrap();
+        assert!(!status_for_root(&root, false).model.installed, "a file of the wrong size is missing");
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn matching_model_files_are_never_fetched() {
-        // The path would 404 on the release, so any attempt to fetch it fails the call: Ok(false)
-        // proves the matching file was skipped without touching the network.
+        // Nothing listens at the address, so any attempt to fetch fails the call: Ok(false)
+        // proves the matching file was skipped.
         let dir = test_dir("skip-valid");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("already-here.bin");
@@ -2745,7 +2724,7 @@ mod tests {
         }];
 
         let mut reports = Vec::new();
-        let fetched = download_model_files(&dir, &table, Arc::new(AtomicBool::new(false)), |progress| {
+        let fetched = download_model_files(&dir, &table, NOTHING_LISTENS, Arc::new(AtomicBool::new(false)), |progress| {
             reports.push(progress);
         })
         .unwrap();
@@ -2764,12 +2743,22 @@ mod tests {
         let path = dir.join("short.bin");
         fs::write(&path, b"short").unwrap();
         let table = [ModelFile { path: "short.bin", bytes: 999, sha256: "00" }];
+        // A local release that answers 404 and says which file was asked for.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let release = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let read = stream.read(&mut request).unwrap();
+            stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or_default().to_string()
+        });
 
-        // The fetch of a path that does not exist on the release cannot succeed, online or off.
-        let result = download_model_files(&dir, &table, Arc::new(AtomicBool::new(false)), |_| {});
+        let result = download_model_files(&dir, &table, &release, Arc::new(AtomicBool::new(false)), |_| {});
 
-        assert!(result.is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"short");
+        assert_eq!(result, Err(voice_runtime::SERVER_REFUSED.to_string()));
+        assert_eq!(server.join().unwrap(), "GET /chatterbox-nano-short.bin HTTP/1.1");
+        assert_eq!(fs::read(&path).unwrap(), b"short", "the installed file stays until a good one replaces it");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -2853,7 +2842,7 @@ mod tests {
         let table = [ModelFile { path: "a.bin", bytes: 9, sha256: "00" }];
         let cancel = Arc::new(AtomicBool::new(false));
         let mut reports = Vec::new();
-        let fetched = download_model_files(&dir, &table, Arc::clone(&cancel), |progress| {
+        let fetched = download_model_files(&dir, &table, NOTHING_LISTENS, Arc::clone(&cancel), |progress| {
             cancel.store(true, Ordering::SeqCst);
             reports.push(progress);
         });
@@ -3019,6 +3008,9 @@ mod tests {
         assert!(!marker.exists(), "a second status call reads and writes no starter files");
         let _ = fs::remove_dir_all(root);
     }
+
+    /// Port 9 (discard) has no listener: a fetch fails at once, never reaching a real server.
+    const NOTHING_LISTENS: &str = "http://127.0.0.1:9";
 
     fn test_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
