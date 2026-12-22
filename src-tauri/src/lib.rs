@@ -145,7 +145,7 @@ async fn snooze_session(state: State<'_, AppState>) -> Result<SessionSnapshot, S
     Ok(sessions.snooze(now, 5 * 60))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
@@ -164,7 +164,7 @@ fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSna
 
 /// The practice's reminder was answered: the practice is over, and Supervisor comes to the
 /// front so the person sees Getting started finish.
-#[tauri::command]
+#[tauri::command(async)]
 fn finish_practice(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let snapshot = stop_session(app.clone(), state)?;
     show_main_window(&app);
@@ -552,7 +552,7 @@ async fn update_settings(
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_status_window_enabled(
     enabled: bool,
     app: AppHandle,
@@ -764,8 +764,9 @@ fn list_cameras() -> Vec<String> {
     webcam::camera_names()
 }
 
-/// A session that still wants the camera gets a worker without pictures back.
-#[tauri::command]
+/// A session that still wants the camera gets a worker without pictures back. Off the main
+/// thread: stopping waits for the worker to exit.
+#[tauri::command(async)]
 fn stop_webcam_preview(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     webcam::stop_preview(&state.webcam);
     sync_session_webcam(&app);
