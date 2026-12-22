@@ -313,6 +313,7 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
     setPracticeQuietUntil(Date.now() + 5000);
     if (run.caught) {
       setFirstRunStep("done");
+      localStorage.setItem(FIRST_RUN_KEY, "1");
     }
     void discardPractice(run.id);
   }
