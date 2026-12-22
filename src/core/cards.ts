@@ -1,9 +1,9 @@
 import type { MonthRecap, WeekRecap } from "./types";
 import {
-  addDaysKey, dayKey, formatHours, formatMinutes, formatWeekRange, parseDayKey, smartBarHeight,
+  addDaysKey, dayKey, formatHours, formatMinutes, formatWeekRange, monthLabel, parseDayKey, smartBarHeight,
   STREAK_DAY_SECONDS, streakLabel,
 } from "./format";
-import { errorText, showFeedback } from "./dom";
+import { showFeedback } from "./dom";
 import { theme } from "./state";
 
 /** The app's eye, as on its icon and the site: each ring's radius as a share of the eye's
@@ -34,6 +34,8 @@ function fitCanvasText(ctx: CanvasRenderingContext2D, text: string, weight: numb
   return size;
 }
 
+/** The app's green: the day strip's focused runs; the week card's bars for any focused time; on
+ *  the month card a day that counts (25 focused minutes), as on the Session calendar. */
 export const STRIP_GREEN = "#a8eb37";
 export const STRIP_RED = "#ff684f";
 
@@ -133,13 +135,11 @@ export async function copyCanvas(canvas: HTMLCanvasElement): Promise<void> {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
     showFeedback("Card copied");
   } catch (error) {
-    showFeedback(`Could not copy: ${errorText(error)}`);
+    console.error(error);
+    showFeedback("Could not copy the card. Try again.");
   }
 }
 
-/** The week's bars are green for any focused time. On the month's calendar a day is green once
- *  it counts (25 focused minutes), as on the Session calendar; less is white. */
-const CARD_GREEN = "#a8eb37";
 /** Dark text on the greens, whichever theme the card is drawn in. */
 const CARD_GREEN_INK = "#101010";
 const CARD_INSET = 18;
@@ -213,18 +213,26 @@ function drawCardPanel(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
   ctx.stroke();
 }
 
-/** The three tiles under a card's panel; returns the card's full height. */
-function drawCardTiles(ctx: CanvasRenderingContext2D, y: number, sessions: number, longestSeconds: number, bestStreak: number): number {
+/** Where a share card's body starts: drawCardHeader's return. */
+const CARD_BODY_TOP = CARD_PAD + 42 + 40 + 18;
+const CARD_TILE_H = 84;
+
+/** A share card's full height around a body panel `panelH` tall: the header, the panel, the tiles. */
+function shareCardHeight(panelH: number): number {
+  return CARD_BODY_TOP + panelH + 18 + CARD_TILE_H + 4 + CARD_PAD;
+}
+
+/** The three tiles under a card's panel. */
+function drawCardTiles(ctx: CanvasRenderingContext2D, y: number, sessions: number, longestSeconds: number, bestStreak: number): void {
   const gap = 12;
   const tileW = (CARD_WIDTH - CARD_PAD * 2 - gap * 2) / 3;
-  const tileH = 84;
+  const tileH = CARD_TILE_H;
   const tiles: [string, string][] = [
     ["SESSIONS", String(sessions)],
     ["LONGEST", formatMinutes(longestSeconds)],
     ["BEST STREAK", streakLabel(bestStreak)],
   ];
   tiles.forEach(([label, value], index) => drawCardTile(ctx, CARD_PAD + index * (tileW + gap), y, tileW, tileH, label, value));
-  return y + tileH + 4 + CARD_PAD;
 }
 
 /** The longest run of days in a row with 25 focused minutes, within the card's own days. */
@@ -243,9 +251,7 @@ function bestStreakIn(daySeconds: number[]): number {
 export function drawWeekCard(recap: WeekRecap, framed = false): HTMLCanvasElement | null {
   const barsH = 200;
   const panelH = CARD_INSET + barsH + 10 + 14 + CARD_INSET;
-  const bodyTop = CARD_PAD + 42 + 40 + 18;
-  const height = bodyTop + panelH + 18 + 84 + 4 + CARD_PAD;
-  const drawn = cardCanvas(height, framed);
+  const drawn = cardCanvas(shareCardHeight(panelH), framed);
   if (!drawn) {
     return null;
   }
@@ -273,7 +279,7 @@ export function drawWeekCard(recap: WeekRecap, framed = false): HTMLCanvasElemen
       ctx.roundRect(x + 3, y + 3, colW, h, 6);
       ctx.fill();
     }
-    ctx.fillStyle = on ? CARD_GREEN : future ? "transparent" : palette.track;
+    ctx.fillStyle = on ? STRIP_GREEN : future ? "transparent" : palette.track;
     ctx.beginPath();
     ctx.roundRect(x, y, colW, h, 6);
     ctx.fill();
@@ -302,16 +308,14 @@ export function drawMonthCard(recap: MonthRecap, framed = false): HTMLCanvasElem
   const rows = Math.ceil((offset + recap.days.length) / 7);
   const lettersH = 22;
   const panelH = CARD_INSET + lettersH + rows * (cell + gap) - gap + CARD_INSET;
-  const bodyTop = CARD_PAD + 42 + 40 + 18;
-  const height = bodyTop + panelH + 18 + 84 + 4 + CARD_PAD;
-  const drawn = cardCanvas(height, framed);
+  const drawn = cardCanvas(shareCardHeight(panelH), framed);
   if (!drawn) {
     return null;
   }
   const { canvas, ctx } = drawn;
   const palette = cardPalette();
   const today = dayKey(new Date());
-  const top = drawCardHeader(ctx, "Your month", first.toLocaleDateString(undefined, { month: "long", year: "numeric" }), recap.focus_seconds);
+  const top = drawCardHeader(ctx, "Your month", monthLabel(first), recap.focus_seconds);
 
   drawCardPanel(ctx, CARD_PAD, top, panelW, panelH);
   const gridX = CARD_PAD + CARD_INSET;
@@ -327,7 +331,7 @@ export function drawMonthCard(recap: MonthRecap, framed = false): HTMLCanvasElem
     const y = gridY + lettersH + Math.floor(slot / 7) * (cell + gap);
     const future = day.label > today;
     const counts = day.focus_seconds >= STREAK_DAY_SECONDS;
-    ctx.fillStyle = counts ? CARD_GREEN : future ? "transparent" : palette.track;
+    ctx.fillStyle = counts ? STRIP_GREEN : future ? "transparent" : palette.track;
     ctx.beginPath();
     ctx.roundRect(x, y, cell, cell, 6);
     ctx.fill();
