@@ -97,10 +97,13 @@ impl SessionManager {
         Ok(())
     }
 
-    pub fn delete_all_history(&mut self) -> Result<(), String> {
-        self.storage()?.delete_all_history()?;
+    /// Deletes every finished session. Returns the database file for
+    /// `storage::finish_deleting_history`, to run once the sessions lock is released.
+    pub fn delete_all_history(&mut self) -> Result<Option<PathBuf>, String> {
+        let path = self.storage()?.delete_all_history()
+            .map_err(|error| crate::plain("Supervisor couldn't delete the history. Nothing was deleted.", error))?;
         self.refresh_history();
-        Ok(())
+        Ok(path)
     }
 
     /// Folds the -wal file into sessions.db; run at exit.
@@ -3177,7 +3180,7 @@ mod tests {
 
     #[test]
     fn history_off_still_runs_sessions() {
-        let notice = StorageNotice::Off { reason: "disk full".to_string() };
+        let notice = StorageNotice::Off { reason: "the disk is full".to_string() };
         let mut manager = SessionManager::without_storage(Some(notice.clone()));
         manager.start(input("Focus", Strictness::Normal), seconds(0));
         record(&mut manager, sample("Code", "main.rs", 0.0), seconds(10));
@@ -3194,8 +3197,8 @@ mod tests {
     #[test]
     fn reset_notice_is_dismissible() {
         let notice = StorageNotice::Reset {
-            reason: "damaged".to_string(),
             moved_to: "sessions.broken-1.db".to_string(),
+            kept: true,
         };
         let mut manager = SessionManager {
             startup_notice: Some(notice),

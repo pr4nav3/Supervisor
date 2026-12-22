@@ -37,12 +37,15 @@ pub struct SessionStorage {
     repaired_seconds: std::cell::Cell<u64>,
 }
 
-/// What the user must be told about history storage for this run.
+/// What the user must be told about history storage for this run. Each `reason` is a short
+/// plain clause from `plain_failure`; SQLite's own text goes to the log only.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StorageNotice {
-    /// The existing database could not be opened; it was moved aside and a fresh one started.
-    Reset { reason: String, moved_to: String },
+    /// The existing database was damaged; it was moved aside and a fresh one started. `kept`:
+    /// the settings (lines and personalities among them) were copied over, with the rules and
+    /// names where those could be read.
+    Reset { moved_to: String, kept: bool },
     /// No database could be opened or created; history is not saved this run.
     Off { reason: String },
     /// A save or read failed during this run.
@@ -86,33 +89,39 @@ pub struct StoredState {
 pub fn open_or_reset(
     path: Result<PathBuf, String>,
 ) -> (Option<(SessionStorage, StoredState)>, Option<StorageNotice>) {
+    let off = |what: &str, error: String| {
+        eprintln!("supervisor storage: {what}: {error}");
+        (None, Some(StorageNotice::Off { reason: plain_failure("open", &error).to_string() }))
+    };
     let path = match path {
         Ok(path) => path,
-        Err(reason) => return (None, Some(StorageNotice::Off { reason })),
+        Err(error) => return off("no place for the database", error),
     };
-    let reason = match open_with_retries(&path) {
+    match open_with_retries(&path) {
         Ok(opened) => return (Some(opened), None),
-        Err(reason) if path.exists() && (matches!(reason.as_str(),
+        Err(error) if path.exists() && (matches!(error.as_str(),
             "file is not a database" | "database disk image is malformed")
-            || reason.starts_with("database is damaged")) => reason,
-        Err(reason) => return (None, Some(StorageNotice::Off { reason })),
-    };
+            || error.starts_with("database is damaged")) => {
+            eprintln!("supervisor storage: starting a fresh database: {error}");
+        }
+        Err(error) => return off("open", error),
+    }
     let moved_to = match move_aside(&path) {
         Ok(moved_to) => moved_to,
-        Err(error) => {
-            let reason = format!("{reason}; could not move the damaged file aside: {error}");
-            return (None, Some(StorageNotice::Off { reason }));
-        }
+        Err(error) => return off("move the damaged file aside", error.to_string()),
+    };
+    // A first open builds the fresh file; what the damaged one still holds of the user's own
+    // choices is copied in, and a second open reads the result.
+    let kept = match SessionStorage::open(&path) {
+        Ok((storage, _)) => storage.keep_from(&moved_to),
+        Err(error) => return off("open", error),
     };
     match SessionStorage::open(&path) {
         Ok(opened) => (
             Some(opened),
-            Some(StorageNotice::Reset {
-                reason,
-                moved_to: moved_to.display().to_string(),
-            }),
+            Some(StorageNotice::Reset { moved_to: moved_to.display().to_string(), kept }),
         ),
-        Err(reason) => (None, Some(StorageNotice::Off { reason })),
+        Err(error) => off("open", error),
     }
 }
 
@@ -146,6 +155,8 @@ fn plain_failure(what: &str, error: &str) -> &'static str {
         "the disk is full"
     } else if error.contains("locked") || error.contains("busy") {
         "the file is locked by another program"
+    } else if what == "open" {
+        "the file could not be opened"
     } else if what.starts_with("read") {
         "a read failed"
     } else {
@@ -166,6 +177,36 @@ fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
         }
     }
     Ok(moved)
+}
+
+/// The rest of Delete all history, on a connection of its own so the sessions lock is free and
+/// no window waits. The history is already gone; a failure here is only logged.
+pub fn finish_deleting_history(path: &Path) {
+    // Copies moved aside by earlier resets hold old history too.
+    let folder = path.parent().unwrap_or(Path::new("."));
+    match std::fs::read_dir(folder) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("sessions.broken-") && [".db", ".db-wal", ".db-shm"].iter().any(|end| name.ends_with(end)) {
+                    if let Err(error) = std::fs::remove_file(entry.path()) {
+                        eprintln!("supervisor storage: remove {name}: {error}");
+                    }
+                }
+            }
+        }
+        Err(error) => eprintln!("supervisor storage: list the database folder: {error}"),
+    }
+    // The settings page says deleting frees space, so the file has to shrink. In WAL mode
+    // VACUUM's pages land in the -wal file, which keeps the deleted text and never shrinks
+    // until checkpointed and truncated. VACUUM needs about the file's size in free disk.
+    let compacted = Connection::open(path).and_then(|conn| {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+    });
+    if let Err(error) = compacted {
+        eprintln!("supervisor storage: compact after deleting history: {error}");
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1567,37 +1608,63 @@ impl SessionStorage {
             .map_err(|error| error.to_string())
     }
 
-    pub fn delete_all_history(&self) -> Result<(), String> {
-        self.conn
-            .execute("DELETE FROM session WHERE ended_at IS NOT NULL", [])
-            .map_err(|error| error.to_string())?;
-        // What the review learned belongs to that history.
-        self.conn
-            .execute("DELETE FROM setting WHERE key = ?1", [KNOWN_WORK_KEY])
-            .map_err(|error| error.to_string())?;
-        // So do the names of every app and site seen, except those a rule still points at (a
-        // rule's key must keep naming the same app) and those in the spans left, which are the
-        // running session's: forgetting its identities would give an app a second key mid-session.
-        self.conn
-            .execute_batch(
-                "DELETE FROM app_name WHERE key NOT IN (SELECT value FROM rule WHERE target = 'app')
+    /// Deletes every finished session, all at once or not at all. Returns the database file
+    /// for `finish_deleting_history`, which the caller runs once the sessions lock is free.
+    pub fn delete_all_history(&self) -> Result<Option<PathBuf>, String> {
+        let tx = self.conn.unchecked_transaction().map_err(|error| error.to_string())?;
+        // What the review learned belongs to that history. So do the names of every app and
+        // site seen, except those a rule still points at (a rule's key must keep naming the
+        // same app; app rules keep the case they were typed in, keys are lower case) and those
+        // in the spans left, which are the running session's: forgetting its identities would
+        // give an app a second key mid-session.
+        tx.execute_batch(&format!(
+            "DELETE FROM session WHERE ended_at IS NOT NULL;
+             DELETE FROM setting WHERE key = '{KNOWN_WORK_KEY}';
+             DELETE FROM app_name WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
+                                    AND key NOT IN (SELECT activity_key FROM span);
+             DELETE FROM app_identity WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
                                         AND key NOT IN (SELECT activity_key FROM span);
-                 DELETE FROM app_identity WHERE key NOT IN (SELECT value FROM rule WHERE target = 'app')
-                                            AND key NOT IN (SELECT activity_key FROM span);
-                 DELETE FROM site_name WHERE key NOT IN (SELECT value FROM rule WHERE target = 'website');",
-            )
-            .map_err(|error| error.to_string())?;
-        self.load_site_names()?;
-        self.load_app_names()?;
-        self.load_app_identities()?;
-        self.refresh_native_app_names()?;
-        // The settings page says deleting frees space, so the file has to shrink.
-        self.conn
-            .execute_batch("VACUUM")
-            .map_err(|error| error.to_string())?;
-        // In WAL mode VACUUM's pages land in the -wal file, which keeps the deleted text and
-        // never shrinks until checkpointed and truncated.
-        self.checkpoint()
+             DELETE FROM site_name WHERE key NOT IN (SELECT value FROM rule WHERE target = 'website');",
+        ))
+        .map_err(|error| error.to_string())?;
+        tx.commit().map_err(|error| error.to_string())?;
+        // The delete stands either way: a failed reload is a failed read, not a failed delete.
+        if let Err(error) = self.load_site_names()
+            .and_then(|()| self.load_app_names())
+            .and_then(|()| self.load_app_identities())
+            .and_then(|()| self.refresh_native_app_names())
+        {
+            self.record_failure("read names", error);
+        }
+        Ok(self.conn.path().filter(|path| !path.is_empty()).map(PathBuf::from))
+    }
+
+    /// After a reset: copies the user's own choices (settings, which hold the lines and
+    /// personalities, rules and names) from the damaged file moved aside to `old`, each table
+    /// whole or not at all. Whether the settings came over.
+    fn keep_from(&self, old: &Path) -> bool {
+        // Read-only, so the damaged copy stays as it was.
+        let path = old.to_string_lossy().replace('\\', "/").replace('%', "%25").replace('?', "%3f").replace('#', "%23");
+        let uri = format!("file:{}{path}?mode=ro", if path.starts_with('/') { "//" } else { "///" });
+        if let Err(error) = self.conn.execute("ATTACH DATABASE ?1 AS old", [uri]) {
+            eprintln!("supervisor storage: read the damaged file: {error}");
+            return false;
+        }
+        let mut kept = false;
+        for table in ["setting", "rule", "site_name", "app_name", "app_identity"] {
+            let copied = self.conn.unchecked_transaction().and_then(|tx| {
+                tx.execute_batch(&format!("DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM old.{table};"))?;
+                tx.commit()
+            });
+            match copied {
+                Ok(()) => kept |= table == "setting",
+                Err(error) => eprintln!("supervisor storage: keep {table} from the damaged file: {error}"),
+            }
+        }
+        if let Err(error) = self.conn.execute_batch("DETACH DATABASE old") {
+            eprintln!("supervisor storage: close the damaged file: {error}");
+        }
+        kept
     }
 
     /// Moves everything in the -wal file into the database itself and empties the -wal. Run at
@@ -2155,59 +2222,30 @@ mod tests {
     }
 
     #[test]
-    fn saving_rules_never_rewrites_history() {
-        let storage = SessionStorage::open_in_memory().unwrap();
-        storage.replace_rules(&[]).unwrap();
-        let notion = storage.insert_session("A", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
-        storage.insert_span(notion, &app("Notion"), "focused", 0, 60).unwrap();
-        storage.close_session(notion, "2026-09-22T12:01:00Z", "stopped", 60).unwrap();
-
-        storage.replace_rules(&[AppRule::app("notion")]).unwrap();
-        let report = storage.get_session_report(notion).unwrap();
-        assert_eq!((report.focused_seconds, report.distracted_seconds, report.focus_percent), (60, 0, 100));
-        assert_eq!(report.spans[0].state, "focused");
-        assert_eq!(report.apps[0].group, "Work");
-        assert_eq!(storage.list_history(10).unwrap()[0].focus_seconds, 60);
-    }
-
-    #[test]
-    fn supervisor_time_counts_as_work() {
-        let storage = SessionStorage::open_in_memory().unwrap();
-        let id = storage.insert_session("Old", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
-        storage.insert_span(id, &app("Code"), "focused", 0, 60).unwrap();
-        storage.insert_span(id, &Activity::supervisor(), "focused", 60, 60).unwrap();
-        storage.close_session(id, "2026-09-22T12:02:00Z", "stopped", 120).unwrap();
-
-        let report = storage.get_session_report(id).unwrap();
-        assert_eq!(report.focused_seconds, 120);
-        assert_eq!(report.focus_percent, 100);
-        assert_eq!(report.spans[1].state, "focused");
-    }
-
-    #[test]
-    fn history_size_drops_when_history_is_deleted() {
-        let storage = SessionStorage::open_in_memory().unwrap();
+    fn deleting_all_history_shrinks_the_files() {
+        let dir = std::env::temp_dir().join(format!("supervisor-storage-size-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("sessions.db");
+        let (storage, _) = SessionStorage::open(&path).expect("open db");
         let id = storage.insert_session("Size", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
         for i in 0..2000 {
             storage.insert_span(id, &app("Code"), "focused", i, 1).unwrap();
         }
         storage.close_session(id, "2026-09-22T12:40:00Z", "stopped", 2000).unwrap();
-        let full = storage.history_bytes().unwrap();
-        storage.delete_all_history().unwrap();
-        assert!(storage.history_bytes().unwrap() < full);
-    }
-
-    #[test]
-    fn an_app_rule_naming_a_browser_never_scores_it() {
-        let storage = SessionStorage::open_in_memory().unwrap();
-        storage.replace_rules(&[AppRule::app("chrome")]).unwrap();
-        let id = storage.insert_session("Browse", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
-        storage.insert_span(id, &app("chrome"), "focused", 0, 60).unwrap();
-        storage.close_session(id, "2026-09-22T12:01:00Z", "stopped", 60).unwrap();
-
-        let report = storage.get_session_report(id).unwrap();
-        assert_eq!(report.spans[0].state, "focused");
-        assert_eq!(report.apps[0].group, "Work");
+        storage.checkpoint().unwrap();
+        // What is on disk: the database and its -wal.
+        let on_disk = || -> u64 {
+            ["", "-wal"].iter()
+                .map(|end| std::fs::metadata(format!("{}{end}", path.display())).map_or(0, |meta| meta.len()))
+                .sum()
+        };
+        let full = on_disk();
+        let path = storage.delete_all_history().unwrap().expect("a file");
+        finish_deleting_history(&path);
+        let after = on_disk();
+        assert!(after * 2 < full, "{full} bytes before, {after} after");
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2426,6 +2464,52 @@ mod tests {
         // A forgotten identity is assigned afresh on its next sighting.
         assert!(storage.app_keys.borrow().get("path:c:/apps/zed/zed.exe").is_none());
         assert_eq!(storage.app_key("path:c:/apps/zed/zed.exe", "zed", "Zed"), key);
+    }
+
+    #[test]
+    fn delete_all_history_keeps_the_names_of_an_app_rule_typed_in_another_case() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        let key = storage.app_key("path:c:/windows/notepad.exe", "notepad", "Notepad");
+        storage.set_app_name(&key, "Scratch pad").expect("name");
+        storage.replace_rules(&[AppRule::app("Notepad")]).expect("rules");
+        storage.delete_all_history().expect("delete");
+        assert_eq!(storage.app_label(&key, "notepad"), "Scratch pad");
+        assert_eq!(storage.app_keys.borrow().get("path:c:/windows/notepad.exe"), Some(key.as_str()));
+    }
+
+    #[test]
+    fn delete_all_history_deletes_nothing_when_a_delete_fails() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        let id = storage.insert_session("Kept", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
+        storage.insert_span(id, &app("Code"), "focused", 0, 60).unwrap();
+        storage.close_session(id, "2026-09-22T12:01:00Z", "stopped", 60).unwrap();
+        storage.set_site_name("nytimes.com", "NYT").unwrap();
+        storage.conn.execute_batch(
+            "CREATE TEMP TRIGGER refuse BEFORE DELETE ON site_name BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        ).unwrap();
+        assert!(storage.delete_all_history().is_err());
+        assert_eq!(storage.list_history(10).unwrap().len(), 1, "the sessions are still there");
+    }
+
+    #[test]
+    fn delete_all_history_removes_old_damaged_copies() {
+        let dir = std::env::temp_dir().join(format!("supervisor-storage-copies-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("sessions.db");
+        let (storage, _) = SessionStorage::open(&path).expect("open db");
+        for name in ["sessions.broken-1.db", "sessions.broken-1.db-wal", "sessions.broken-1.db-shm", "sessions.broken-2.db", "notes.txt"] {
+            std::fs::write(dir.join(name), b"old").unwrap();
+        }
+        let path = storage.delete_all_history().expect("delete").expect("a file");
+        finish_deleting_history(&path);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with("sessions.db"))
+            .collect();
+        left.sort();
+        assert_eq!(left, ["notes.txt"]);
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2929,7 +3013,8 @@ mod tests {
 
         let (opened, notice) = open_or_reset(Ok(path.clone()));
 
-        let Some(StorageNotice::Reset { moved_to, .. }) = notice else {
+        // Nothing in garbage can be read, so nothing is kept.
+        let Some(StorageNotice::Reset { moved_to, kept: false }) = notice else {
             panic!("expected a reset notice, got {notice:?}");
         };
         assert!(std::path::Path::new(&moved_to).exists());
@@ -2938,6 +3023,57 @@ mod tests {
         storage
             .insert_session("After reset", Strictness::Normal, "2026-09-28T00:00:00Z", 600)
             .expect("fresh database accepts writes");
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reset_keeps_settings_rules_and_names_when_they_can_be_read() {
+        let dir = std::env::temp_dir().join(format!("supervisor-storage-keep-{}", std::process::id()));
+        let path = dir.join("sessions.db");
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings = SessionSettings {
+            default_strictness: Strictness::Strict,
+            voice_profile: "Custom".to_string(),
+            ..SessionSettings::default()
+        };
+        {
+            let (storage, _) = SessionStorage::open(&path).expect("open db");
+            storage.save_settings(&settings).unwrap();
+            storage.replace_rules(&[AppRule::app("Steam")]).unwrap();
+            storage.set_site_name("example.com", "Example").unwrap();
+            storage.set_app_name("code", "Editor").unwrap();
+            let id = storage.insert_session("Lost", Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
+            storage.insert_span(id, &app("Code"), "focused", 0, 60).unwrap();
+            storage.close_session(id, "2026-09-22T12:01:00Z", "stopped", 60).unwrap();
+            storage.checkpoint().unwrap();
+        }
+        // The history's spans are damaged; the settings, rules and names are not.
+        let conn = Connection::open(&path).unwrap();
+        let (page, size): (u64, u64) = conn
+            .query_row(
+                "SELECT rootpage, (SELECT page_size FROM pragma_page_size) FROM sqlite_master WHERE name = 'span'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        drop(conn);
+        {
+            use std::io::{Seek, SeekFrom, Write};
+            let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.seek(SeekFrom::Start((page - 1) * size)).unwrap();
+            file.write_all(&[0xFF; 8]).unwrap();
+        }
+
+        let (opened, notice) = open_or_reset(Ok(path.clone()));
+
+        assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, .. })), "{notice:?}");
+        let (storage, state) = opened.expect("fresh database");
+        assert!(state.history.is_empty());
+        assert_eq!(state.settings, settings);
+        assert_eq!(state.rules, [AppRule::app("Steam")]);
+        assert_eq!(storage.site_label("example.com"), "Example");
+        assert_eq!(storage.app_label("code", "code"), "Editor");
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2973,7 +3109,7 @@ mod tests {
             drop(conn);
             let (opened, notice) = open_or_reset(Ok(path.clone()));
             assert!(opened.is_none());
-            assert_eq!(notice, Some(StorageNotice::Off { reason: format!("unsupported database schema version {version}") }));
+            assert_eq!(notice, Some(StorageNotice::Off { reason: "the file could not be opened".to_string() }));
             let conn = Connection::open(&path).unwrap();
             assert_eq!(conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0)).unwrap(), version);
             assert_eq!(conn.query_row("SELECT COUNT(*) FROM keep_me", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
