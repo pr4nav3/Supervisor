@@ -103,7 +103,9 @@ export function renderPreflightModal(): string {
 function renderPomodoroField(): string {
   const rhythm = POMODORO_RHYTHMS[draft.rhythm];
   const minutes = draft.rounds * rhythm.work + (draft.rounds - 1) * rhythm.rest;
-  const done = new Date(Date.now() + minutes * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const end = new Date(Date.now() + minutes * 60_000);
+  // Eight long rounds run past midnight: "6:19 AM" alone reads as this morning.
+  const done = end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (end.getDate() === new Date().getDate() ? "" : " tomorrow");
   return `
     <section class="duration-field pomodoro-field">
       <div class="duration-head"><span>Work / break</span><span>Rounds</span></div>
