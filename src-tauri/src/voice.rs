@@ -726,11 +726,18 @@ pub fn get_status(app: &AppHandle, worker: &VoiceWorker) -> Result<VoiceBackendS
 
 fn status_at(root: &Path, app: Option<&AppHandle>, loaded: bool) -> Result<VoiceBackendStatus, String> {
     fs::create_dir_all(root).map_err(|error| error.to_string())?;
-    // Once a run: nothing in a run takes a starter voice away, and the check reads every
-    // starter's files. Generating a line still seeds first.
-    static SEEDED: std::sync::Once = std::sync::Once::new();
-    SEEDED.call_once(|| seed_starter_profiles(root, app));
+    prepare_voice_folder(root, app);
     Ok(status_for_root(root, loaded))
+}
+
+/// Once a run, before the first status or line: nothing in a run takes a starter voice away,
+/// and no generation has started yet, so every staging folder found is a crash's leftover.
+fn prepare_voice_folder(root: &Path, app: Option<&AppHandle>) {
+    static PREPARED: std::sync::Once = std::sync::Once::new();
+    PREPARED.call_once(|| {
+        remove_generation_leftovers(root);
+        seed_starter_profiles(root, app);
+    });
 }
 
 pub fn start_model_download(
@@ -1206,7 +1213,7 @@ pub fn generate_clips(
 ) -> Result<VoiceProfileSummary, String> {
     let root = voice_root(&app)?;
     fs::create_dir_all(&root).map_err(|error| error.to_string())?;
-    seed_starter_profiles(&root, Some(&app));
+    prepare_voice_folder(&root, Some(&app));
     let profile_id = clean_id(&input.profile_id)?;
     let reference = supervisor_storage_file(&root, &input.reference_audio_path, "recording")?;
     if !engine_installed_at(&root) {
@@ -2520,6 +2527,18 @@ fn profile_dir(root: &Path, profile_id: &str) -> PathBuf {
     profiles_dir(root).join(profile_id)
 }
 
+/// Staging folders a crash or a kill left behind in the middle of generating.
+fn remove_generation_leftovers(root: &Path) {
+    let Ok(profiles) = fs::read_dir(profiles_dir(root)) else {
+        return;
+    };
+    for entry in profiles.flatten().filter_map(|profile| fs::read_dir(profile.path()).ok()).flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(".generation-") {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn generation_staging_dir(profile_dir: &Path) -> PathBuf {
     profile_dir.join(format!(".generation-{}", unix_millis()))
 }
@@ -2832,6 +2851,21 @@ mod tests {
             supervisor_storage_file(&root, gone.to_str().unwrap(), "recording").unwrap_err(),
             "The recording was not found."
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn leftover_generation_folders_are_swept_and_lines_kept() {
+        let root = test_dir("generation-leftovers");
+        let profile = profile_dir(&root, "mine");
+        fs::create_dir_all(profile.join(".generation-123").join("clips")).unwrap();
+        fs::create_dir_all(profile.join("clips")).unwrap();
+        fs::write(profile.join("clips").join("01_hello.wav"), b"line").unwrap();
+
+        remove_generation_leftovers(&root);
+
+        assert!(!profile.join(".generation-123").exists());
+        assert_eq!(fs::read(profile.join("clips").join("01_hello.wav")).unwrap(), b"line");
         let _ = fs::remove_dir_all(root);
     }
 
