@@ -27,7 +27,6 @@ type VoiceDownloadPhase = "idle" | "checking" | "downloading" | "cancelling" | "
 export type RecordingState = "idle" | "recording" | "recorded" | "error";
 
 export interface CapturePermissions {
-  screen_recording: PermissionState;
   accessibility: PermissionState;
 }
 
@@ -58,7 +57,6 @@ interface FocusSnapshot {
   /** A distraction rule matched, and no exception for this session lifted it. */
   distracting: boolean;
   matched_rule: AppRule | null;
-  seconds_on_current_window: number;
   /** The distraction card is up: past the strictness's nudge time. Its first nudge plays with it. */
   interrupt?: boolean;
   should_nudge: boolean;
@@ -98,9 +96,7 @@ export interface SessionSettings {
 
 interface SessionMetrics {
   focused_seconds: number;
-  distracted_seconds: number;
-  idle_seconds: number;
-  /** Part of distracted_seconds. */
+  /** Time a phone or watch was seen out, counted as distracted. */
   phone_seconds: number;
   nudges: number;
 }
@@ -161,7 +157,6 @@ export interface ReportSpan {
   started_offset_seconds: number;
   seconds: number;
   kind: ActivityKind;
-  activity_key: string;
   label: string;
   state: string;
   /** The session was paused, or on a break, just before this span. */
@@ -169,7 +164,6 @@ export interface ReportSpan {
 }
 
 interface ReportEvent {
-  at_offset_seconds: number;
   kind: string;
   detail: string | null;
 }
@@ -183,8 +177,6 @@ export interface SessionReport {
   duration_seconds: number;
   focus_percent: number;
   focused_seconds: number;
-  distracted_seconds: number;
-  idle_seconds: number;
   phone_seconds: number;
   nudge_count: number;
   longest_stretch_seconds: number;
@@ -213,7 +205,6 @@ export type TrendUnit = "week" | "month";
 /** A calendar month for the share card; `days[i].label` is the day ("2026-10-01"). */
 export interface MonthRecap {
   start: string;
-  end: string;
   focus_seconds: number;
   session_count: number;
   longest_stretch_seconds: number;
@@ -251,11 +242,9 @@ export interface RecapApp {
 
 export interface WeekRecap {
   start: string;
-  end: string;
   focus_seconds: number;
   session_count: number;
   buckets: RecapBucket[];
-  median_stretch_seconds: number;
   longest_stretch_seconds: number;
   recovery_median_seconds: number | null;
   apps: RecapApp[];
@@ -275,7 +264,6 @@ export type StorageNotice =
   | { kind: "failed"; reason: string };
 
 export interface SessionSnapshot {
-  status: SessionStatus;
   settings: SessionSettings;
   current: CurrentSession | null;
   storage_notice: StorageNotice | null;
@@ -408,7 +396,6 @@ export interface RecordedVoice {
 
 export interface WebcamFrame {
   face_in_frame: boolean;
-  present?: boolean;
   phone_in_frame: boolean;
   jpeg?: string;
   error?: string | null;
