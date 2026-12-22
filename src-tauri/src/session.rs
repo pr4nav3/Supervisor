@@ -993,7 +993,6 @@ impl Session {
             self.last_accounted_at = now;
             self.engine.set_muted(still_muted);
             self.engine.set_camera_away(false);
-            self.supervisor_state = None;
             self.persist_event(now, "resume", None, storage);
         } else if self.status == SessionStatus::Snoozed {
             self.unmute();
@@ -2564,6 +2563,18 @@ mod tests {
             .collect();
         assert_eq!(supervisor, vec![(30, 30, "focused"), (60, 340, "idle")]);
         assert_eq!(report.seconds_in(AWAY), 340);
+    }
+
+    #[test]
+    fn resuming_reads_as_what_was_last_in_front() {
+        let mut manager = test_manager();
+        manager.start(input("Focus", Strictness::Normal), seconds(0));
+        record(&mut manager, sample_with_pid("Supervisor", "Supervisor", 7, 0.0), seconds(1));
+        manager.pause(seconds(5));
+        // Supervisor was in front: the timer goes from Paused to On task, not to a blank state
+        // until the next sample.
+        let current = manager.resume(seconds(9)).current.unwrap();
+        assert!(current.supervisor_in_front);
     }
 
     #[test]
