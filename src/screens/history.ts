@@ -4,7 +4,7 @@ import type {
   SessionReport, SessionSummary, Tab, TrendPeriod, WeekRecap,
 } from "../core/types";
 import {
-  addDaysKey, addMonthsKey, dayKey, formatBytes, formatHours, formatRecovery, formatSpan,
+  addDaysKey, addMonthsKey, dayKey, formatBytes, formatHours, formatSpan,
   formatWeekRange, formatWeekStart, mondayKey, monthKey, parseDayKey,
   smartBarHeight, thisMondayKey,
 } from "../core/format";
@@ -430,7 +430,7 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
   const longest = recap?.longest_stretch_seconds ? formatHours(recap.longest_stretch_seconds) : "—";
   const recovery =
     recap?.recovery_median_seconds != null
-      ? formatRecovery(recap.recovery_median_seconds)
+      ? formatSpan(recap.recovery_median_seconds)
       : recap && recap.session_count > 0
         ? "None"
         : "—";

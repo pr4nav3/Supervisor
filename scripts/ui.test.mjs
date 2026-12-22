@@ -53,9 +53,8 @@ test("durations read the way the screens print them", () => {
   assert.equal(f.formatSpan(785), "13m 05s");
   assert.equal(f.formatSpan(6000), "1h 40m");
   assert.equal(f.formatHours(3900), "1h 05m");
-  assert.equal(f.formatRecovery(40), "40s");
-  assert.equal(f.formatRecovery(90), "1m 30s");
-  assert.equal(f.formatRecovery(120), "2m");
+  assert.equal(f.formatSpan(90.5), "1m 31s"); // a median recovery
+  assert.equal(f.formatSpan(120), "2m 00s");
   assert.equal(f.formatMinutes(30), "<1 min");
   assert.equal(f.formatQueueTime(45), "45 s");
   assert.equal(f.formatQueueTime(60), "1 min");

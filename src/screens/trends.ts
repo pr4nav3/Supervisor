@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TrendPeriod, TrendsData, TrendUnit } from "../core/types";
 import {
-  addDaysKey, averageOf, dayKey, formatHours, formatMinutes, formatRecovery, formatWeekStart,
+  addDaysKey, averageOf, dayKey, formatHours, formatMinutes, formatSpan, formatWeekStart,
   medianOf, parseDayKey, smartBarHeight,
 } from "../core/format";
 import { appView, attr, errorText, escapeHtml } from "../core/dom";
@@ -228,14 +228,14 @@ function renderTrendsBody(): string {
         tone: "recovery",
         title: "Recovery",
         hint: "back to work after a distraction · lower is better",
-        value: recoveryNow != null ? formatRecovery(recoveryNow) : recoverySoFar != null ? formatRecovery(recoverySoFar) : "—",
+        value: recoveryNow != null ? formatSpan(recoveryNow) : recoverySoFar != null ? formatSpan(recoverySoFar) : "—",
         suffix: recoveryNow != null ? "typical" : recoverySoFar != null ? "so far" : "",
-        pill: trendPill(recoveryNow, recoveryBefore, before.length, 5, formatRecovery, true),
+        pill: trendPill(recoveryNow, recoveryBefore, before.length, 5, formatSpan, true),
         plot: renderTrendLine(
           shown.map((period) => ({
             start: period.start,
             value: period.recovery_median_seconds,
-            label: period.recovery_median_seconds == null ? "" : formatRecovery(period.recovery_median_seconds),
+            label: period.recovery_median_seconds == null ? "" : formatSpan(period.recovery_median_seconds),
           })),
           running,
           recoveryNow,

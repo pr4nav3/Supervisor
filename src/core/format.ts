@@ -18,18 +18,6 @@ export function addMonthsKey(monthStart: string, months: number): string {
   return monthKey(dayKey(date));
 }
 
-export function formatRecovery(totalSeconds: number): string {
-  const seconds = Math.max(0, Math.round(totalSeconds));
-  if (seconds < 60) {
-    return `${seconds}s`;
-  }
-  if (seconds >= 3600) {
-    return formatHours(seconds);
-  }
-  const rest = seconds % 60;
-  return rest ? `${Math.floor(seconds / 60)}m ${rest}s` : `${seconds / 60}m`;
-}
-
 export function averageOf(values: number[]): number | null {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }
@@ -159,9 +147,9 @@ export function formatDuration(totalSeconds: number): string {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-/** "1h 40m", "13m 05s", "13s": a report's duration and phone time, down to the second. */
+/** "1h 40m", "13m 05s", "13s": a report's duration and phone time, and a recovery, down to the second. */
 export function formatSpan(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(totalSeconds));
+  const safe = Math.max(0, Math.round(totalSeconds));
   const hours = Math.floor(safe / 3600);
   const minutes = Math.floor((safe % 3600) / 60);
   const seconds = safe % 60;
