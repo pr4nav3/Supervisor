@@ -106,12 +106,16 @@ function looksLikeAddress(text: string): boolean {
  *  in it; each part is turned on or off until the user clicks its button. A known site's name or an
  *  address turns Website on; App is on for a name that isn't a known site, or for an app already
  *  seen on this computer. */
+/** Whether an app by this lowercased name has been seen on this computer. */
+function seenApp(lower: string): boolean {
+  return Object.hasOwn(appNames, lower) || Object.values(appNames).some((app) => app.toLowerCase() === lower);
+}
+
 function fillFromName(editor: RuleEditor): void {
   const name = editor.name.trim();
   const lower = name.toLowerCase();
   const address = looksLikeAddress(name);
   const knownSite = Object.keys(siteNames).find((key) => siteNames[key].toLowerCase() === lower);
-  const seenApp = Object.hasOwn(appNames, lower) || Object.values(appNames).some((app) => app.toLowerCase() === lower);
   const site = address ? name : knownSite ?? "";
   if (!editor.siteTouched) {
     editor.site = site;
@@ -123,16 +127,15 @@ function fillFromName(editor: RuleEditor): void {
     editor.app = address ? "" : name;
   }
   if (!editor.appOnTouched) {
-    editor.appOn = Boolean(name) && !address && (!knownSite || seenApp);
+    editor.appOn = Boolean(name) && !address && (!knownSite || seenApp(lower));
   }
 }
 
 function appHint(editor: RuleEditor): string {
   const text = editor.app.trim();
   const lower = text.toLowerCase();
-  const seen = Object.hasOwn(appNames, lower) || Object.values(appNames).some((app) => app.toLowerCase() === lower);
   // An app Supervisor hasn't seen is caught only by its exact name, and "Teams" isn't "Microsoft Teams".
-  const like = !seen && text.length >= 3 ? Object.values(appNames).find((app) => app.toLowerCase().includes(lower)) : undefined;
+  const like = !seenApp(lower) && text.length >= 3 ? Object.values(appNames).find((app) => app.toLowerCase().includes(lower)) : undefined;
   return like ? `Did you mean ${like}? Type its full name.` : "Type it as the app spells it on this computer.";
 }
 
@@ -434,7 +437,6 @@ async function persistPermanentRuleChanges(previous: AppRule[]): Promise<boolean
     const saved = await invoke<RulesSaved>("update_rules", { rules });
     permanentRules = saved.rules;
     setLastError("");
-    render();
     return true;
   } catch (error) {
     permanentRules = previous;
