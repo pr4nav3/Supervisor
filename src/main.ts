@@ -177,7 +177,7 @@ async function init(): Promise<void> {
     await listen<WebcamFrame>("webcam-frame", (event) => {
       applyWebcamFrame(event.payload);
     });
-    // A rule saved elsewhere (the timer window's Always allow or block) must reach this copy.
+    // A rule added elsewhere (the timer window's Add to distractions) must reach this copy.
     // Only this window writes chip names, so they are not re-read here: a read that landed before
     // this window's own save finished would show a renamed chip under its old name.
     await listen("rules-changed", async () => {
@@ -231,10 +231,7 @@ async function init(): Promise<void> {
     // A card due while this window is hidden: its own 1 s timer is throttled, the push is not.
     // Idle, this window doesn't poll: a session starting is a push too.
     for (const name of ["session-start", "session-nudge", "session-moment"]) {
-      await listen(name, async () => {
-        await refreshSnapshotNow();
-        render();
-      });
+      await listen(name, () => refreshSnapshotNow());
     }
     await listen<NudgeVoice>("nudge-voice", (event) => {
       setOverlayVoice({ ...event.payload, at: Date.now() });
