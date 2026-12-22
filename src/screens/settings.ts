@@ -114,8 +114,8 @@ export function renderSettings(): string {
             </select>
           </label>
           <label class="default-control">
-            <strong>Show session timer</strong>
-            ${toggle("status-window-enabled", settings.status_window_enabled, "Show session timer")}
+            <strong>Session timer</strong>
+            ${toggle("status-window-enabled", settings.status_window_enabled, "Session timer")}
           </label>
           <small class="field-help">Strictness is ${STRICTNESS_HELP.charAt(0).toLowerCase()}${STRICTNESS_HELP.slice(1)}</small>
           <small class="field-help">The session timer is the small window in the top right corner while a session runs.</small>
