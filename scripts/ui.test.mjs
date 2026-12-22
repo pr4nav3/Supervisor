@@ -6,6 +6,14 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import * as f from "../src/core/format.ts";
 
+// Dates are read in a zone with daylight saving, whatever the machine's (CI runs in UTC, where a
+// day is always 24 hours and the DST cases below could not fail). Imports run first, but nothing
+// reads the zone until a test does, and Node applies a TZ set at run time from then on.
+process.env.TZ = "America/New_York";
+if (Intl.DateTimeFormat().resolvedOptions().timeZone !== "America/New_York") {
+  throw new Error("TZ was not applied, so the daylight-saving cases would prove nothing");
+}
+
 test("day keys survive month and year ends and daylight-saving days", () => {
   for (const key of ["2026-03-08", "2026-03-29", "2026-11-01", "2026-10-25", "2024-02-29"]) {
     assert.equal(f.dayKey(f.parseDayKey(key)), key);
@@ -36,11 +44,10 @@ test("months step across years", () => {
   assert.equal(f.addMonthsKey("2026-01-01", 13), "2027-02-01");
 });
 
-test("a week across New Year names both years", () => {
-  const range = f.formatWeekRange("2026-12-28");
-  assert.match(range, /2026/);
-  assert.match(range, /2027/);
-  assert.doesNotMatch(f.formatWeekRange("2026-11-09"), /2026.*2026/);
+test("a week names its months, and both years across New Year", () => {
+  assert.equal(f.formatWeekRange("2026-12-28"), "Dec 28, 2026–Jan 3, 2027");
+  assert.equal(f.formatWeekRange("2026-11-30"), "Nov 30–Dec 6, 2026");
+  assert.equal(f.formatWeekRange("2026-11-09"), "Nov 9–15, 2026");
 });
 
 test("durations read the way the screens print them", () => {
@@ -84,14 +91,16 @@ test("the core never imports a screen, and nothing but main.ts imports main at r
     readdirSync(new URL(dir, import.meta.url))
       .filter((name) => name.endsWith(".ts"))
       .flatMap((name) =>
-        [...readFileSync(new URL(dir + name, import.meta.url), "utf8").matchAll(/^import (?!type )[^;]*? from "([^"]+)"/gms)].map(
+        // `import x from`, a bare `import "x"` and `export … from`; `import type` and `export type` vanish at build.
+        [...readFileSync(new URL(dir + name, import.meta.url), "utf8").matchAll(/^(?:import|export)\s+(?!type\b)(?:[^;"]*?\bfrom\s*)?"([^"]+)"/gm)].map(
           (m) => [dir + name, m[1]],
         ),
       );
   const core = runtimeImports("../src/core/");
-  assert.deepEqual(core.filter(([, from]) => from.includes("screens/") || from.endsWith("/main")), []);
+  const isMain = (from) => /\/main(\.[jt]s)?$/.test(from);
+  assert.deepEqual(core.filter(([, from]) => from.includes("screens/") || isMain(from)), []);
   const screens = runtimeImports("../src/screens/");
-  assert.deepEqual(screens.filter(([, from]) => from.endsWith("/main")), []);
+  assert.deepEqual(screens.filter(([, from]) => isMain(from)), []);
 });
 
 test("a window asks for the session every second only while one runs", () => {
@@ -106,7 +115,13 @@ test("the timer window reads only the names it shows at launch", () => {
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   const init = main.slice(main.indexOf("async function init()"));
   // Everything before init's first main-window-only branch runs in the timer window too.
-  const both = init.slice(0, init.indexOf('appView === "main"'));
-  const reads = [...both.matchAll(/invoke<[^(]*>\("(\w+)"/g)].map((m) => m[1]).sort();
+  const both = init.slice(0, init.indexOf('appView === "main"')).replace(/\/\/.*$/gm, "");
+  // Any other call there could read something on the timer window's behalf: a helper that
+  // invokes, or invokeSnapshot. A new one must be looked at, and added here if it reads nothing.
+  const calls = [...both.matchAll(/([\w.]+)\s*(?:<[^(]*?>)?\(/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(calls)].sort(), ["Promise.all", "init", "invoke", "render"]);
+  // Every invoke names its command, typed or not.
+  const reads = [...both.matchAll(/\binvoke\s*(?:<[^(]*?>)?\(\s*"(\w+)"/g)].map((m) => m[1]).sort();
+  assert.equal(reads.length, calls.filter((name) => name === "invoke").length);
   assert.deepEqual(reads, ["get_app_names", "get_site_names"]);
 });
