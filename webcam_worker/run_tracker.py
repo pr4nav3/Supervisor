@@ -24,11 +24,11 @@ from download_models import DETECTOR, FACE_MODEL, MODELS_DIR, verify_models
 from labels import TrackerState, compose_frame
 
 YUNET_MAX_SIDE = 960
-# Full frame only. The fine-tuned detector scores everything higher than the stock one did;
-# 0.36 is where it raises as many false alarms on desk-webcam frames as the stock model did at
-# 0.15 (train/README.md). Static look-alikes like remotes stay under it; hysteresis cannot
-# filter an object that scores the same on every frame.
-PHONE_SCORE = 0.36
+# Full frame only. 0.24 is the lowest threshold at which the fine-tuned detector raises no more
+# false alarms than the model before it did at 0.36, on the desk test and on desk-webcam
+# validation frames (train/README.md). Hysteresis cannot filter an object that scores the same
+# on every frame, so a pen or a remote held up has to stay under it in the model itself.
+PHONE_SCORE = 0.24
 PERSON_SCORE = 0.35
 FACE_SCORE = 0.55
 # Rate from the first frame that looks like a phone until it clears.

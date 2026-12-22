@@ -25,8 +25,8 @@ REQUIRED = {
         "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
     },
     DETECTOR: {
-        # train/runs/distil2-neck round 8, exported 2026-11-22 (train/README.md).
-        "sha256": "d62da80acbdc3b67339a69d93e4b8b2a633b38f352a34f128beb228b5d70b57e",
+        # train/runs/heldB round 1, exported 2026-12-22 (train/README.md).
+        "sha256": "c43ce2bdc94bc8ed8c4feccf4d3dee953838aff98ef877894963d624e22fb5ed",
     },
 }
 
