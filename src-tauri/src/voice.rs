@@ -2389,7 +2389,8 @@ fn starter_resource(relative: &str, app: Option<&AppHandle>) -> Option<PathBuf> 
     let crate_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("voices")
         .join(relative);
-    if crate_path.exists() {
+    // Dev only: an installed copy on the build machine must find its own bundle, as users do.
+    if cfg!(debug_assertions) && crate_path.exists() {
         return Some(crate_path);
     }
     let bundled = app?.path().resource_dir().ok()?.join("voices").join(relative);
