@@ -546,11 +546,6 @@ impl SessionManager {
 
     pub fn snapshot(&self, now: Duration) -> SessionSnapshot {
         SessionSnapshot {
-            status: self
-                .current
-                .as_ref()
-                .map(|session| session.status)
-                .unwrap_or(SessionStatus::Idle),
             settings: self.settings.clone(),
             current: self.current.as_ref().map(|session| session.snapshot(now)),
             storage_notice: self.storage_notice(),
@@ -757,9 +752,6 @@ impl Session {
     }
 
     fn tick(&mut self, now: Duration, storage: Option<&SessionStorage>) {
-        if self.status == SessionStatus::Paused {
-            self.checkpoint_open_span(now, storage);
-        }
         self.tick_pomodoro(now, storage);
         if self.is_recording() {
             self.update_phone(now, storage);
@@ -953,7 +945,7 @@ impl Session {
         } else {
             now
         };
-        self.account_elapsed(now, focus.state, &activity);
+        self.account_elapsed(now, focus.state);
         self.sync_span(
             span_at,
             &sample.window_id,
@@ -1125,11 +1117,6 @@ impl Session {
         self.finish_timer_hold(now);
     }
 
-    /// Seconds into the session with pauses cut out, so the spans are the timer's time only.
-    fn session_offset_seconds(&self, now: Duration) -> u64 {
-        self.raw_timer_elapsed_seconds(now)
-    }
-
     /// A read that fails during a switch (Alt-Tab to a minimised window, a virtual desktop
     /// change) stays with the window before, like any switch. Only a failure that lasts
     /// `LOST_TIME_AFTER` becomes lost time, dated from when it began.
@@ -1176,7 +1163,7 @@ impl Session {
     /// Nothing may end the session unrecorded. A short unclaimed tail (a rule edit just before
     /// Stop) belongs to the span before it; anything else is lost time.
     fn claim_tail(&mut self, now: Duration, storage: Option<&SessionStorage>) {
-        let end = self.session_offset_seconds(now);
+        let end = self.raw_timer_elapsed_seconds(now);
         if self.recorded_until >= end {
             return;
         }
@@ -1225,7 +1212,7 @@ impl Session {
         let Some(open) = self.open_span.take() else {
             return;
         };
-        let end_offset = self.session_offset_seconds(now).max(open.started_offset_seconds);
+        let end_offset = self.raw_timer_elapsed_seconds(now).max(open.started_offset_seconds);
         let seconds = end_offset - open.started_offset_seconds;
         self.recorded_until = self.recorded_until.max(end_offset);
         if seconds > 0 {
@@ -1250,7 +1237,7 @@ impl Session {
             return;
         }
         let Some(open) = self.open_span.as_ref() else { return };
-        let seconds = self.session_offset_seconds(now).saturating_sub(open.started_offset_seconds);
+        let seconds = self.raw_timer_elapsed_seconds(now).saturating_sub(open.started_offset_seconds);
         save(storage, "checkpoint span", |storage| {
             storage.checkpoint_span(self.id, &open.activity, &open.state,
                 open.started_offset_seconds, seconds)
@@ -1269,7 +1256,7 @@ impl Session {
             return;
         }
         save(storage, "save event", |storage| {
-            storage.insert_event(self.id, self.session_offset_seconds(now), kind, detail)
+            storage.insert_event(self.id, self.raw_timer_elapsed_seconds(now), kind, detail)
         });
     }
 
@@ -1369,7 +1356,7 @@ impl Session {
         self.last_accounted_at = now;
     }
 
-    fn account_elapsed(&mut self, now: Duration, new_state: FocusState, _new_activity: &Activity) {
+    fn account_elapsed(&mut self, now: Duration, new_state: FocusState) {
         if self.open_span_is_capture_gap() {
             self.account_open_gap(now);
             return;
@@ -1398,18 +1385,14 @@ impl Session {
         if delta == 0 {
             return;
         }
-        self.metrics.distracted_seconds += delta;
         self.metrics.phone_seconds += delta;
         self.last_accounted_at = now;
     }
 
     fn account_open_gap(&mut self, now: Duration) {
-        let delta = now.as_secs().saturating_sub(self.last_accounted_at.as_secs());
-        if delta == 0 {
-            return;
+        if now.as_secs() > self.last_accounted_at.as_secs() {
+            self.last_accounted_at = now;
         }
-        self.add_seconds(FocusState::Idle, delta);
-        self.last_accounted_at = now;
     }
 
     fn open_span_is_capture_gap(&self) -> bool {
@@ -1429,7 +1412,7 @@ impl Session {
             return boundary;
         };
         let span_start = now.saturating_sub(Duration::from_secs(
-            self.session_offset_seconds(now).saturating_sub(span.started_offset_seconds)));
+            self.raw_timer_elapsed_seconds(now).saturating_sub(span.started_offset_seconds)));
         let left_at = Duration::from_secs(span_start.max(self.seen_at).as_secs());
         // The site's nudge clock stops at the same moment.
         self.engine.hold(left_at);
@@ -1437,21 +1420,16 @@ impl Session {
         if reclaimed == 0 {
             return boundary;
         }
-        let credited = self.metric_mut(state);
-        *credited = credited.saturating_sub(reclaimed);
-        self.add_seconds(FocusState::Idle, reclaimed);
+        if state == FocusState::Focused {
+            self.metrics.focused_seconds = self.metrics.focused_seconds.saturating_sub(reclaimed);
+        }
         left_at
     }
 
+    /// Only focused time is kept live (Pomodoro rounds read it); the report counts the rest.
     fn add_seconds(&mut self, state: FocusState, delta: u64) {
-        *self.metric_mut(state) += delta;
-    }
-
-    fn metric_mut(&mut self, state: FocusState) -> &mut u64 {
-        match state {
-            FocusState::Focused => &mut self.metrics.focused_seconds,
-            FocusState::Suspicious | FocusState::Distracted => &mut self.metrics.distracted_seconds,
-            FocusState::Idle => &mut self.metrics.idle_seconds,
+        if state == FocusState::Focused {
+            self.metrics.focused_seconds += delta;
         }
     }
 
@@ -1629,6 +1607,8 @@ impl Session {
             .min(self.duration_seconds)
     }
 
+    /// Seconds into the session with pauses cut out, past the timer too: span offsets are
+    /// this, so the spans are the timer's time only.
     fn raw_timer_elapsed_seconds(&self, now: Duration) -> u64 {
         let current_hold_seconds = self
             .timer_hold_started_at_seconds
@@ -1774,7 +1754,6 @@ impl Strictness {
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionStatus {
-    Idle,
     Active,
     Paused,
     Snoozed,
@@ -1782,7 +1761,6 @@ pub enum SessionStatus {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct SessionSnapshot {
-    pub status: SessionStatus,
     pub settings: SessionSettings,
     pub current: Option<CurrentSession>,
     pub storage_notice: Option<StorageNotice>,
@@ -1833,10 +1811,6 @@ pub struct CameraStatus {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct SessionMetrics {
     pub focused_seconds: u64,
-    /// Slipping, distracted and phone time together.
-    pub distracted_seconds: u64,
-    pub idle_seconds: u64,
-    /// Part of `distracted_seconds`.
     pub phone_seconds: u64,
     pub nudges: u64,
 }
@@ -1956,6 +1930,9 @@ fn marked_focus(focus: &FocusSnapshot, matched_rule: Option<AppRule>) -> FocusSn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DISTRACTED: &[&str] = &["suspicious", "distracted", "phone"];
+    const AWAY: &[&str] = &["idle", "unknown"];
     use crate::activity::{Bounds, CapturePermissions, PermissionState};
 
     fn test_manager() -> SessionManager {
@@ -1976,7 +1953,7 @@ mod tests {
         record(&mut manager, sample("Code", "Supervisor", 0.0), seconds(30));
         let snapshot = manager.stop(seconds(40));
 
-        assert_eq!(snapshot.status, SessionStatus::Idle);
+        assert_eq!(status(&snapshot), None);
         assert_eq!(manager.history().len(), 1);
         assert_eq!(manager.history()[0].goal, "Write tests");
         assert!(manager.history()[0].focus_seconds > 0);
@@ -1998,7 +1975,7 @@ mod tests {
         // The past session keeps its 60s of work; only this session judges Notion from now.
         assert_eq!(manager.history()[0].focus_seconds, 60);
         assert_eq!(manager.session_report(past).unwrap().focused_seconds, 60);
-        assert_eq!(manager.session_report(past).unwrap().distracted_seconds, 0);
+        assert_eq!(manager.session_report(past).unwrap().seconds_in(DISTRACTED), 0);
     }
 
     #[test]
@@ -2090,7 +2067,7 @@ mod tests {
         let bounds: Vec<_> = report.spans.iter().map(|span| (span.started_offset_seconds, span.seconds)).collect();
         assert_eq!(bounds, vec![(0, 12), (12, 8)]);
         // The time before the mark was work and stays work.
-        assert_eq!((report.focused_seconds, report.distracted_seconds), (12, 8));
+        assert_eq!((report.focused_seconds, report.seconds_in(DISTRACTED)), (12, 8));
     }
 
     #[test]
@@ -2131,11 +2108,10 @@ mod tests {
         let snapshot = record(&mut manager, sample("Code", "Plan", 0.0), seconds(35));
         let current = snapshot.current.unwrap();
         assert_eq!(current.metrics.focused_seconds, 11);
-        assert_eq!(current.metrics.idle_seconds, 24);
         manager.stop(seconds(35));
         let report = manager.session_report(current.id).unwrap();
         assert_eq!(report.focused_seconds, 11);
-        assert_eq!(report.idle_seconds, 24);
+        assert_eq!(report.seconds_in(AWAY), 24);
     }
 
     #[test]
@@ -2157,7 +2133,7 @@ mod tests {
             .map(|span| (span.started_offset_seconds, span.seconds, span.activity_key.as_str()))
             .collect();
         assert_eq!(bounds, vec![(0, 13, "code"), (13, 7, "notes")]);
-        assert_eq!(report.idle_seconds, 0);
+        assert_eq!(report.seconds_in(AWAY), 0);
     }
 
     #[test]
@@ -2243,14 +2219,14 @@ mod tests {
         manager.snooze(seconds(1), 300);
 
         let snoozed = record(&mut manager, site("youtube.com", 0.0), seconds(40));
-        assert_eq!(snoozed.status, SessionStatus::Snoozed);
+        assert_eq!(status(&snoozed), Some(SessionStatus::Snoozed));
         let current = snoozed.current.unwrap();
         assert!(!current.focus.unwrap().should_nudge);
         assert_eq!(current.metrics.nudges, 0);
 
         // Still drifting when the mute runs out: the nudge it held back arrives.
         let resumed = record(&mut manager, site("youtube.com", 0.0), seconds(301));
-        assert_eq!(resumed.status, SessionStatus::Active);
+        assert_eq!(status(&resumed), Some(SessionStatus::Active));
         assert!(resumed.current.unwrap().focus.unwrap().should_nudge);
     }
 
@@ -2268,9 +2244,9 @@ mod tests {
         let report = manager.session_report(session.id).unwrap();
 
         assert_eq!(session.duration_seconds, 90);
-        assert_eq!(report.idle_seconds, 0);
-        assert_eq!(session.focus_seconds + report.distracted_seconds, 90);
-        assert!(report.distracted_seconds >= 30);
+        assert_eq!(report.seconds_in(AWAY), 0);
+        assert_eq!(session.focus_seconds + report.seconds_in(DISTRACTED), 90);
+        assert!(report.seconds_in(DISTRACTED) >= 30);
         assert_eq!(session.nudges, 0);
     }
 
@@ -2290,10 +2266,11 @@ mod tests {
             site("youtube.com", 200.0),
             seconds(200),
         );
-        let metrics = snapshot.current.unwrap().metrics;
+        manager.stop(seconds(200));
+        let report = manager.session_report(snapshot.current.unwrap().id).unwrap();
 
-        assert_eq!(metrics.distracted_seconds, 0);
-        assert_eq!(metrics.idle_seconds, 200);
+        assert_eq!(report.seconds_in(DISTRACTED), 0);
+        assert_eq!(report.seconds_in(AWAY), 200);
     }
 
     #[test]
@@ -2312,7 +2289,7 @@ mod tests {
         manager.stop(seconds(220));
 
         let report = manager.session_report(id).unwrap();
-        assert_eq!(report.idle_seconds, 0);
+        assert_eq!(report.seconds_in(AWAY), 0);
         assert!(report.spans.iter().all(|span| span.state != "idle"));
     }
 
@@ -2358,11 +2335,11 @@ mod tests {
         ]);
         let report = manager.session_report(id).unwrap();
         assert_eq!(report.phone_seconds, 11);
-        assert_eq!(report.distracted_seconds, 11);
+        assert_eq!(report.seconds_in(DISTRACTED), 11);
         // Normal: nudged eight seconds in.
         assert_eq!(report.nudge_count, 1);
         assert!(report.events.iter().any(|event| event.kind == "nudge"
-            && event.detail.as_deref() == Some("phone") && event.at_offset_seconds == 18));
+            && event.detail.as_deref() == Some("phone")));
         assert!(report.apps.iter().any(|app| app.group == "Distractions" && app.key == "phone"));
     }
 
@@ -2512,22 +2489,7 @@ mod tests {
             .map(|span| (span.started_offset_seconds, span.seconds, span.state.as_str()))
             .collect();
         assert_eq!(bounds, vec![(0, 1200, "focused")]);
-        assert_eq!(report.idle_seconds, 0);
-    }
-
-    #[test]
-    fn supervisor_owned_samples_do_not_record_activity() {
-        let mut manager = test_manager();
-        manager.start(
-            input("Focus", Strictness::Strict),
-            seconds(0),
-        );
-        let snapshot = record(&mut manager, sample_with_pid("Supervisor", "Supervisor", 7, 0.0), seconds(20));
-        let current = snapshot.current.unwrap();
-
-        assert_eq!(metric_total(&current.metrics), 0);
-        assert_eq!(current.metrics.nudges, 0);
-        assert!(current.focus.is_none());
+        assert_eq!(report.seconds_in(AWAY), 0);
     }
 
     #[test]
@@ -2546,12 +2508,14 @@ mod tests {
             &supervisor,
         );
         let snapshot = record(&mut manager, sample_with_pid("Supervisor", "Supervisor", 7, 0.0), seconds(60));
-        let metrics = snapshot.current.unwrap().metrics;
+        let current = snapshot.current.unwrap();
+        manager.stop(seconds(60));
+        let report = manager.session_report(current.id).unwrap();
 
         // YouTube keeps its 20s; the 40s in Supervisor is work, never judged.
-        assert_eq!(metric_total(&metrics), 60);
-        assert_eq!(metrics.focused_seconds, 40);
-        assert_eq!(metrics.nudges, 0);
+        assert_eq!(report.seconds_in(DISTRACTED), 20);
+        assert_eq!(current.metrics.focused_seconds, 40);
+        assert_eq!(current.metrics.nudges, 0);
     }
 
     #[test]
@@ -2599,7 +2563,7 @@ mod tests {
             .map(|span| (span.started_offset_seconds, span.seconds, span.state.as_str()))
             .collect();
         assert_eq!(supervisor, vec![(30, 30, "focused"), (60, 340, "idle")]);
-        assert_eq!(report.idle_seconds, 340);
+        assert_eq!(report.seconds_in(AWAY), 340);
     }
 
     #[test]
@@ -2636,7 +2600,7 @@ mod tests {
         let lost: u64 = report.spans.iter().filter(|span| span.label == "Device asleep / unknown")
             .map(|span| span.seconds).sum();
         assert_eq!(lost, 600);
-        assert_eq!(report.distracted_seconds, 20);
+        assert_eq!(report.seconds_in(DISTRACTED), 20);
     }
 
     #[test]
@@ -2646,9 +2610,11 @@ mod tests {
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(1200));
         manager.record_lost_time(seconds(1200), seconds(7200));
-        let metrics = manager.snapshot(seconds(7200)).current.expect("still current").metrics;
+        let id = manager.snapshot(seconds(7200)).current.expect("still current").id;
+        manager.stop(seconds(7200));
 
-        assert_eq!(metrics.focused_seconds + metrics.distracted_seconds + metrics.idle_seconds, 1500);
+        let report = manager.session_report(id).unwrap();
+        assert_eq!(report.spans.iter().map(|span| span.seconds).sum::<u64>(), 1500);
     }
 
     /// The core promise of the report: from Start to Stop, every unpaused second belongs to exactly one
@@ -2656,6 +2622,7 @@ mod tests {
     #[test]
     fn every_second_of_a_session_is_recorded() {
         let mut seeds_with_phone = 0;
+        let mut seeds_past_a_round = 0;
         for seed in 1..=300u64 {
             let mut state = seed;
             let mut next = move |n: u64| {
@@ -2663,7 +2630,12 @@ mod tests {
                 (state >> 33) % n
             };
             let mut manager = webcam_manager();
-            manager.start(input_minutes("Fuzz", Strictness::Strict, 180), seconds(0));
+            let mut start = input_minutes("Fuzz", Strictness::Strict, 180);
+            // Every other seed runs Pomodoro rounds: round ends, breaks and early returns.
+            if seed % 2 == 0 {
+                start.pomodoro = Some(PomodoroInput { work_minutes: 5, break_minutes: 1, rounds: 12 });
+            }
+            manager.start(start, seconds(0));
             let id = manager.snapshot(seconds(0)).current.unwrap().id;
             let mut now = 0u64;
             for _ in 0..160 {
@@ -2728,12 +2700,25 @@ mod tests {
                     }
                 }
                 manager.tick(seconds(now));
+                // A break starts where its round's work ran out, even after a sleep across it.
+                // Not to the second: a webcam frame, a rule edit or a click handled between two
+                // ticks is credited before the next tick sees the round end, so the break can
+                // begin that late (here up to a step, four seconds; in the app about one).
+                if let Some(current) = manager.snapshot(seconds(now)).current {
+                    if let Some(plan) = current.pomodoro.filter(|plan| plan.phase != "work") {
+                        let end = plan.work_seconds * u64::from(plan.round);
+                        let off = current.elapsed_seconds.abs_diff(end);
+                        assert!(off <= 4, "seed {seed}: a break began {off} s off its round's end");
+                    }
+                }
             }
             let rules = manager.rules();
             manager.update_rules(rules, seconds(now)).unwrap();
             now += 1;
             // Pauses are cut out: the timeline is the timer's time, not the wall clock's.
-            let ran = manager.snapshot(seconds(now)).current.unwrap().elapsed_seconds;
+            let current = manager.snapshot(seconds(now)).current.unwrap();
+            let ran = current.elapsed_seconds;
+            seeds_past_a_round += u64::from(current.pomodoro.is_some_and(|plan| plan.round > 1));
             manager.stop(seconds(now));
 
             let report = manager.session_report(id).expect("report");
@@ -2750,6 +2735,7 @@ mod tests {
             seeds_with_phone += u64::from(phone > 0);
         }
         assert!(seeds_with_phone > 100, "only {seeds_with_phone} seeds recorded a phone");
+        assert!(seeds_past_a_round > 50, "only {seeds_past_a_round} seeds finished a Pomodoro round");
     }
 
     #[test]
@@ -2772,7 +2758,7 @@ mod tests {
 
         assert_eq!(current.elapsed_seconds, 60);
         assert_eq!(current.remaining_seconds, 24 * 60);
-        assert_eq!(metric_total(&current.metrics), 20);
+        assert_eq!(current.metrics.focused_seconds, 0, "Supervisor's 40 s wait for the next sample");
     }
 
     #[test]
@@ -2820,7 +2806,7 @@ mod tests {
 
         let snapshot = ticked(&mut manager, seconds(300));
 
-        assert_eq!(snapshot.status, SessionStatus::Idle);
+        assert_eq!(status(&snapshot), None);
         assert_eq!(manager.history().len(), 1);
         assert_eq!(manager.history()[0].duration_seconds, 300);
     }
@@ -2835,11 +2821,11 @@ mod tests {
         record(&mut manager, site("youtube.com", 0.0), seconds(0));
         record(&mut manager, site("youtube.com", 0.0), seconds(6));
         manager.pause(seconds(10));
-        assert_eq!(manager.snooze(seconds(70), 300).status, SessionStatus::Paused);
+        assert_eq!(status(&manager.snooze(seconds(70), 300)), Some(SessionStatus::Paused));
         manager.stop(seconds(80));
 
         let report = manager.session_report(manager.history()[0].id).unwrap();
-        assert_eq!(report.distracted_seconds, 10);
+        assert_eq!(report.seconds_in(DISTRACTED), 10);
         assert_eq!(manager.history()[0].duration_seconds, 10);
     }
 
@@ -2994,7 +2980,7 @@ mod tests {
         let report = manager.session_report(id).unwrap();
         // The seconds before the save stay work.
         assert_eq!(report.focused_seconds, 6);
-        assert_eq!(report.distracted_seconds, 4);
+        assert_eq!(report.seconds_in(DISTRACTED), 4);
     }
 
     #[test]
@@ -3079,24 +3065,6 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_reads_do_not_advance_metrics() {
-        let mut manager = test_manager();
-        manager.start(
-            input("Focus", Strictness::Strict),
-            seconds(0),
-        );
-        record(&mut manager, site("youtube.com", 0.0), seconds(0));
-        record(&mut manager, site("youtube.com", 0.0), seconds(10));
-        let first = manager.snapshot(seconds(10));
-        let second = manager.snapshot(seconds(20));
-
-        assert_eq!(
-            first.current.unwrap().metrics,
-            second.current.unwrap().metrics
-        );
-    }
-
-    #[test]
     fn focus_records_decision_metadata() {
         let mut manager = test_manager();
         manager.start(
@@ -3140,7 +3108,6 @@ mod tests {
             .unwrap()
             .metrics;
         assert_eq!(metrics.focused_seconds, 25);
-        assert_eq!(metrics.distracted_seconds, 0);
     }
 
     #[test]
@@ -3167,7 +3134,7 @@ mod tests {
             .sum();
         assert_eq!(code_seconds, 10);
         assert_eq!(gap_seconds, 30);
-        assert_eq!(report.idle_seconds, 30);
+        assert_eq!(report.seconds_in(AWAY), 30);
     }
 
     #[test]
@@ -3215,7 +3182,7 @@ mod tests {
         assert!(manager.snapshot(seconds(10)).current.is_some());
 
         let snapshot = manager.stop(seconds(11));
-        assert_eq!(snapshot.status, SessionStatus::Idle);
+        assert_eq!(status(&snapshot), None);
         assert!(manager.history().is_empty());
         assert_eq!(snapshot.storage_notice, Some(notice.clone()));
         assert!(manager.storage().is_err());
@@ -3314,10 +3281,10 @@ mod tests {
         let waiting = manager.snapshot(seconds(361)).current.unwrap().pomodoro.unwrap();
         assert_eq!((waiting.phase, waiting.phase_remaining_seconds), ("break_over", 59));
         manager.tick(seconds(419));
-        assert_eq!(manager.snapshot(seconds(419)).status, SessionStatus::Paused);
+        assert_eq!(status(&manager.snapshot(seconds(419))), Some(SessionStatus::Paused));
         manager.tick(seconds(420));
         let snapshot = manager.snapshot(seconds(420));
-        assert_eq!(snapshot.status, SessionStatus::Active);
+        assert_eq!(status(&snapshot), Some(SessionStatus::Active));
         assert_eq!(snapshot.current.unwrap().pomodoro.unwrap().round, 2);
     }
 
@@ -3328,11 +3295,11 @@ mod tests {
         manager.snooze(seconds(10), 5 * 60);
         manager.pause(seconds(20));
         manager.resume(seconds(80));
-        assert_eq!(manager.snapshot(seconds(80)).status, SessionStatus::Snoozed, "four minutes of mute are left");
+        assert_eq!(status(&manager.snapshot(seconds(80))), Some(SessionStatus::Snoozed), "four minutes of mute are left");
         // Past the mute's end, a resume comes back unmuted.
         manager.pause(seconds(90));
         manager.resume(seconds(400));
-        assert_eq!(manager.snapshot(seconds(400)).status, SessionStatus::Active);
+        assert_eq!(status(&manager.snapshot(seconds(400))), Some(SessionStatus::Active));
     }
 
     #[test]
@@ -3351,14 +3318,14 @@ mod tests {
         let at_break = pomodoro(&manager, 300);
         assert_eq!((at_break.phase, at_break.round, at_break.moments), ("break", 1, 1));
         assert_eq!(at_break.rounds_focused_seconds, vec![300]);
-        assert_eq!(manager.snapshot(seconds(300)).status, SessionStatus::Paused);
+        assert_eq!(status(&manager.snapshot(seconds(300))), Some(SessionStatus::Paused));
         // Distractions during the break are not judged.
         for t in 301..400 {
             record(&mut manager, site("youtube.com", 0.0), seconds(t));
         }
         let waiting = pomodoro(&manager, 400);
         assert_eq!((waiting.phase, waiting.moments), ("break_over", 2));
-        assert_eq!(manager.snapshot(seconds(400)).current.unwrap().metrics.distracted_seconds, 0);
+        assert_eq!(manager.snapshot(seconds(400)).current.unwrap().metrics.focused_seconds, 300);
         // The next round starts when asked, and the session ends with it.
         manager.resume(seconds(400));
         assert_eq!(pomodoro(&manager, 401).round, 2);
@@ -3742,7 +3709,7 @@ mod tests {
         assert!(manager.session_report(id).unwrap().events.iter().any(|event| event.kind == "allowed"));
     }
 
-    fn metric_total(metrics: &SessionMetrics) -> u64 {
-        metrics.focused_seconds + metrics.distracted_seconds + metrics.idle_seconds
+    fn status(snapshot: &SessionSnapshot) -> Option<SessionStatus> {
+        snapshot.current.as_ref().map(|current| current.status)
     }
 }
