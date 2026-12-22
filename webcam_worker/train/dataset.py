@@ -4,6 +4,8 @@
   python dataset.py fetch    downloads everything into data/raw (resumable)
   python dataset.py teacher  runs the teacher over the non-COCO pictures into a cache (CPU is fine)
   python dataset.py build    pseudo-labels, dedupes, splits; writes data/yolo, data/test, data/cocoval
+  python dataset.py build NAME   the training set alone, into data/NAME (tests left as they are)
+  python dataset.py repeat NAME MODEL.onnx   repeats held negatives in data/NAME, the ones MODEL gets wrong most
 
 Every picture carries all 80 COCO classes, in COCO numbering so the app's detector is
 unchanged: COCO photos as COCO drew them, the rest from the source's own boxes where it has the
@@ -60,10 +62,15 @@ COCO_IMG = "http://images.cocodataset.org/{split}/{name}"
 COCO_PERSON, COCO_PHONE = 1, 77
 # COCO category ids (1-90, ten unused) to the 0-79 class index the model uses.
 COCO_INDEX = {cid: i for i, cid in enumerate(c for c in range(1, 91) if c not in {12, 26, 29, 30, 45, 66, 68, 69, 71, 83})}
+# Keyed by a mix of model class indices and COCO category ids (a slip): only "keyboard" (76) is a real
+# category id. Kept as it is because it picks the 605 photos RESULTS.md was scored on; see COCO_HELD.
 COCO_LOOKALIKES = {65: "remote", 64: "mouse", 73: "book", 41: "cup", 76: "keyboard", 39: "bottle", 74: "clock"}
 # Hand-sized things people hold in COCO photos. Every fine-tune so far learned "a small thing in a hand
 # is a phone"; photos of people holding these, with no phone, are the replay that says otherwise.
-COCO_HELD = set(COCO_LOOKALIKES) | {40, 42, 43, 44, 80, 79, 46, 50, 84, 32, 31}
+# By name, mapped to COCO category ids where it is used. Until 2026-12-22 this was a set of mixed ids, and
+# the replay held beds, ovens and skateboards rather than remotes and cups.
+COCO_HELD = ("remote", "mouse", "book", "cup", "keyboard", "bottle", "clock", "wine glass", "fork", "knife", "spoon",
+             "scissors", "toothbrush", "hair drier", "banana")
 
 OI_CSV = "https://storage.googleapis.com/openimages/v5/{split}-annotations-bbox.csv"
 OI_CLASSES = "https://storage.googleapis.com/openimages/v5/class-descriptions-boxable.csv"
@@ -284,9 +291,10 @@ def coco_replay_ids(train: dict) -> list[int]:
     images, anns = coco_index(train)
     mine, select = coco_mine_select_ids(train)
     held_out = set(mine) | set(select)
+    held = {cid for cid, i in COCO_INDEX.items() if COCO_NAMES[i] in COCO_HELD}
     phone = sorted(i for i, a in anns.items() if any(x["category_id"] == COCO_PHONE for x in a))
     look = sorted(i for i, a in anns.items() if i not in set(phone) and i not in held_out and any(x["category_id"] == COCO_PERSON for x in a)
-                  and any(x["category_id"] in COCO_HELD for x in a))
+                  and any(x["category_id"] in held for x in a))
     person = sorted(i for i, a in anns.items() if i not in set(phone) and i not in held_out and any(x["category_id"] == COCO_PERSON for x in a))
     rng = random.Random(SEED)
     chosen = rng.sample(phone, min(CAPS["coco_phone"], len(phone)))
@@ -366,6 +374,21 @@ def oi_items() -> list[dict]:
         items.append({"path": path, "boxes": boxes, "phone": bool(boxes), "original": image_id,
                       "group": f"oi:{image_id}", "source": "openimages", "labelled": {PHONE}})
     return items
+
+
+def held_items() -> list[dict]:
+    """People holding things that are not phones (pens, remotes, mugs, wallets...), and phones in hands,
+    from `held.py` (data/heldtrain/items.json). The run B fine-tune took a pen held at a desk for a phone:
+    nothing in training had shown it a pen in a hand as not a phone. A negative's "no phone" comes from its
+    source and is kept whatever the teacher says, so phone counts as labelled on it; positives go through
+    the teacher like every other picture outside COCO."""
+    file = DATA / "heldtrain" / "items.json"
+    if not file.is_file():
+        return []
+    return [{"path": Path(it["path"]), "boxes": [tuple(b) for b in it["boxes"]], "phone": bool(it["phone"]),
+             "original": it["path"], "group": f"held:{it['group']}", "source": f"held-{it['source']}"[:24],
+             "labelled": {b[0] for b in it["boxes"]} | (set() if it["phone"] else {PHONE})}
+            for it in json.loads(file.read_text()) if Path(it["path"]).is_file()]
 
 
 # ---------------------------------------------------------------- build
@@ -523,7 +546,7 @@ def place(item: dict, split: str, root: Path, index: int) -> None:
     (lbl_dir / (name + ".txt")).write_text("\n".join(lines) + ("\n" if lines else ""))
 
 
-def build() -> None:
+def build(name: str = "yolo") -> None:
     os.chdir(DATA)  # the teacher's weights download here, not next to the scripts
     rng = random.Random(SEED)
     train_items = []
@@ -531,6 +554,7 @@ def build() -> None:
         if role == "train":
             train_items += unstretch(roboflow_items(project))
     train_items += oi_items()
+    train_items += held_items()
 
     coco_train = coco_json("train2017")
     images, anns = coco_index(coco_train)
@@ -571,8 +595,9 @@ def build() -> None:
             tests[project] = [it for it in items if all(bin(it["hash"] ^ h).count("1") > 6 for h in train_hashes)]
             log(f"test {project}: {len(tests[project])} images, {sum(i['phone'] for i in tests[project])} with a phone")
 
-    outside = [it for it in train_items if it["source"] != "coco"]
-    train_items = [it for it in train_items if it["source"] == "coco"] + teacher_phones(outside)
+    held_clear = [it for it in train_items if it["source"].startswith("held") and not it["phone"]]
+    outside = [it for it in train_items if it["source"] != "coco" and not (it["source"].startswith("held") and not it["phone"])]
+    train_items = [it for it in train_items if it["source"] == "coco"] + held_clear + teacher_phones(outside)
     teacher_fill(train_items)
 
     # Split by group (a video, or one photo): 90 % train, 10 % val.
@@ -582,7 +607,7 @@ def build() -> None:
     other = sorted({it["group"] for it in train_items if it["source"] not in STRETCHED})
     rng.shuffle(other)
     val_groups = set(desk[2::5]) | set(other[: max(1, len(other) // 10)])
-    yolo = DATA / "yolo"
+    yolo = DATA / name
     if yolo.exists():
         shutil.rmtree(yolo)
     counts = defaultdict(lambda: defaultdict(int))
@@ -593,6 +618,9 @@ def build() -> None:
         counts[split]["phone images"] += it["phone"]
     names = "\n".join(f"  {i}: {n}" for i, n in enumerate(COCO_NAMES))
     (yolo / "data.yaml").write_text(f"path: {yolo.as_posix()}\ntrain: images/train\nval: images/val\nnames:\n{names}\n")
+    if name != "yolo":  # another training set beside the current one; the tests stay as they are
+        (DATA / f"summary-{name}.json").write_text(json.dumps({s: dict(c) for s, c in counts.items()}, indent=1))
+        return
 
     # Image-level test sets: a folder of images and a CSV of phone yes/no.
     test_root = DATA / "test"
@@ -628,6 +656,31 @@ def build() -> None:
     summary["test"] = {p: {"images": len(v), "with phone": sum(i["phone"] for i in v)} for p, v in tests.items()}
     (DATA / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps(summary, indent=1))
+
+
+def repeat_held(name: str, model: Path, every: int = 2, hard: int = 5, hard_score: float = 0.1) -> None:
+    """Repeats in data/NAME's training split: each held picture with no phone `every` times, and `hard`
+    times where `model` (through the worker's detector) sees a phone at `hard_score` or more. Most held
+    negatives are easy (a pen on a desk, a hand gesture); one round over the set barely moved the run B
+    model on the pens it takes for phones, so the ones it gets wrong are shown more often."""
+    sys.path.insert(0, str(HERE.parent))
+    from detectors import UltralyticsYoloDetector
+
+    detector = UltralyticsYoloDetector(model, phone_score=hard_score, person_score=0.99, threads=4, device="cpu")
+    img_dir, lbl_dir = DATA / name / "images" / "train", DATA / name / "labels" / "train"
+    counts = defaultdict(int)
+    for img in sorted(img_dir.glob("held-*")):
+        label = lbl_dir / (img.stem + ".txt")
+        if "_r" in img.stem or any(line.startswith(f"{PHONE} ") for line in label.read_text().splitlines()):
+            continue
+        is_hard = any(b.class_id == PHONE for b in detector.detect(cv2.imread(str(img))))
+        counts["hard" if is_hard else "easy"] += 1
+        for r in range(1, hard if is_hard else every):
+            copy = img_dir / f"{img.stem}_r{r}{img.suffix}"
+            if not copy.exists():
+                os.link(img, copy)
+            shutil.copy2(label, lbl_dir / f"{img.stem}_r{r}.txt")
+    log(f"{name}: held negatives repeated, {counts['hard']} hard x{hard}, {counts['easy']} easy x{every}")
 
 
 def write_image_set(root: Path, rows: list[tuple[Path, int, str]]) -> None:
@@ -667,6 +720,12 @@ def main() -> int:
         os.chdir(DATA)
         items = [it for ws, project, role in ROBOFLOW if role == "train" for it in unstretch(roboflow_items(project))] + oi_items()
         teacher_boxes([it["path"] for it in dedupe(items)])
+        return 0
+    if len(sys.argv) == 4 and sys.argv[1] == "repeat":
+        repeat_held(sys.argv[2], Path(sys.argv[3]))
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == "build":
+        build(sys.argv[2])
         return 0
     if len(sys.argv) != 2 or sys.argv[1] not in ("fetch", "build"):
         print(__doc__)

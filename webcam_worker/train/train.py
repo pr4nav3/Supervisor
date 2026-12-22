@@ -3,6 +3,8 @@
 Run in .venv-train after `dataset.py build`.
 
   python train.py NAME [key=value ...]   trains runs/NAME; e.g. freeze=16 distill_model=yolo26x.pt lr0=0.001 batch=8
+                                         start=PATH starts from other weights than the stock yolo26s.pt
+                                         pull=SHARE moves trained weights SHARE back to stock after each step
   python train.py resume NAME            carries on from runs/NAME/weights/last.pt
   python train.py blend NAME CKPT SHARE  stock weights plus SHARE of the way to runs/NAME/weights/CKPT.pt
   python train.py export NAME CKPT       runs/NAME/CKPT.onnx, as the app runs it
@@ -43,6 +45,59 @@ def keep_app_head_weight() -> None:
     E2ELoss.decay = lambda self, x: self.o2m_copy
 
 
+def no_distillation_on_held_negatives() -> None:
+    """The teacher itself takes a fair share of held pens and earbud cases for phones (23 % and 41 % on
+    data/held at 0.15). On a held picture with no phone, the student learns from its labels alone: the
+    feature distillation is switched off there, so the teacher's view of a pen as phone-like is not
+    copied. With mosaic on, a batch image is four pictures and only its first one's name is known, so
+    run it with mosaic off (close_mosaic=epochs)."""
+    import torch
+    from ultralytics.nn.distill_model import DistillationModel
+
+    loss, loss_sl2 = DistillationModel.loss, DistillationModel.loss_sl2
+
+    def masked_loss(self, batch, preds=None):
+        held = [Path(f).name.startswith("held-") for f in batch["im_file"]]
+        has_phone = set(batch["batch_idx"][batch["cls"].view(-1) == 67].long().tolist())
+        self._keep = torch.tensor([0.0 if h and i not in has_phone else 1.0 for i, h in enumerate(held)],
+                                  device=batch["img"].device).view(-1, 1, 1)
+        return loss(self, batch, preds)
+
+    def masked_sl2(self, student_feat, teacher_feat, feat_idx, teacher_scores):
+        keep = getattr(self, "_keep", None)
+        if keep is not None and keep.shape[0] == student_feat.shape[0]:
+            teacher_scores = tuple(s * keep for s in teacher_scores)
+        return loss_sl2(self, student_feat, teacher_feat, feat_idx, teacher_scores)
+
+    DistillationModel.loss, DistillationModel.loss_sl2 = masked_loss, masked_sl2
+
+
+def pull_towards_stock(share: float) -> None:
+    """After every optimiser step, move each trained weight `share` of the way back to the stock model's
+    (L2-SP, Li et al. 2018, in its decoupled form). A blend after training (WiSE-FT) gave back the pen
+    fix along with the forgetting, so this asks the run for a fix near the stock weights instead. At 0.0003
+    and 0.002 a step it kept the pen fix but not COCO person accuracy, which a round of the held set costs
+    whatever the weights' distance (README, "People holding things")."""
+    import torch
+    from ultralytics.utils.torch_utils import ModelEMA, unwrap_model
+
+    stock = torch.load(HERE / "data" / "yolo26s.pt", weights_only=False)["model"].float().state_dict()
+    update, pairs = ModelEMA.update, []
+
+    def pulled_update(self, model):
+        if not pairs:
+            for name, p in unwrap_model(model).named_parameters():
+                key = name.removeprefix("student_model.")
+                if p.requires_grad and key in stock and stock[key].shape == p.shape:
+                    pairs.append((p, stock[key].to(p.device)))
+        with torch.no_grad():
+            for p, anchor in pairs:
+                p.lerp_(anchor.to(p.dtype), share)
+        update(self, model)
+
+    ModelEMA.update = pulled_update
+
+
 def blend(name: str, ckpt: str, share: float) -> None:
     import torch
 
@@ -69,6 +124,7 @@ def main() -> int:
         export(RUNS / args[1] / "weights" / f"{args[2]}.pt", RUNS / args[1] / f"{args[2]}.onnx")
         return 0
     keep_app_head_weight()
+    no_distillation_on_held_negatives()
     if len(args) == 2 and args[0] == "resume":
         YOLO(str(RUNS / args[1] / "weights" / "last.pt")).train(resume=True)
     elif args and "=" not in args[0] and all("=" in a for a in args[1:]):
@@ -94,7 +150,9 @@ def main() -> int:
         for a in args[1:]:
             key, value = a.split("=", 1)
             settings_[key] = int(value) if value.isdigit() else float(value) if value.replace(".", "", 1).isdigit() else value
-        YOLO("yolo26s.pt").train(**settings_)
+        if "pull" in settings_:
+            pull_towards_stock(float(settings_.pop("pull")))
+        YOLO(str(settings_.pop("start", "yolo26s.pt"))).train(**settings_)
     else:
         print(__doc__)
         return 2
