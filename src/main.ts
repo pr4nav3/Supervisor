@@ -265,17 +265,36 @@ async function init(): Promise<void> {
     // with its data. That is the first frame worth showing.
     void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).catch(showFailure).then(() => {
       render();
-      windowPainted();
+      showOnceOnScreen();
     });
     void refreshVoiceDownload();
   }
 }
 
 /** Gives the window the theme's colour, which shows wherever the page hasn't drawn yet (a window
- *  growing). The main window starts hidden, so launch never shows an empty frame: it is shown once
- *  the frame just drawn is on its way to the screen. */
+ *  growing), and shows the main window the first time. */
 function windowPainted(): void {
-  requestAnimationFrame(() => void invoke("window_painted", { dark: theme === "dark" }).catch(() => {}));
+  void invoke("window_painted", { dark: theme === "dark" }).catch(() => {});
+}
+
+/** The main window starts out of sight, so launch never shows an empty frame: it is shown once
+ *  the frame just drawn is on the screen. Animation frames can't tell when that is (out of sight
+ *  they run ahead of the frames reaching the screen), so the brand heading, new in every render,
+ *  carries `elementtiming`: its entry comes once the frame it is in has been presented. Without
+ *  element timing (WebKit), the next animation frame. */
+function showOnceOnScreen(): void {
+  if (!PerformanceObserver.supportedEntryTypes.includes("element")) {
+    requestAnimationFrame(windowPainted);
+    return;
+  }
+  new PerformanceObserver((list, observer) => {
+    // A heading a later render replaced is no longer connected; its frame is out of date.
+    const entries = list.getEntries() as (PerformanceEntry & { element: Element | null })[];
+    if (entries.some((entry) => entry.element?.isConnected)) {
+      observer.disconnect();
+      windowPainted();
+    }
+  }).observe({ type: "element" });
 }
 
 /** Takes a snapshot in, from the poll or from a command's reply. A session that just ended
@@ -675,7 +694,7 @@ export function render(): void {
     <div class="app-shell">
       <header class="topbar">
         <div>
-          <h1 class="brand">${EYE_SVG}Supervisor</h1>
+          <h1 class="brand" elementtiming="brand">${EYE_SVG}Supervisor</h1>
         </div>
         <div class="topbar-status">
           ${current ? `<button class="status-chip" type="button" data-tab="session">${escapeHtml(statusChip(current))}</button>` : renderStreakChip()}

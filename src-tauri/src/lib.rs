@@ -943,6 +943,15 @@ pub fn run() {
             if let Some(main) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 size_page_exactly(&main);
                 show_animation(&main, false);
+                // A hidden webview draws nothing, so shown at its first paint it could stay black
+                // for half a second. Shown cloaked, it draws out of sight until the first show,
+                // and has no taskbar button until then either.
+                #[cfg(windows)]
+                {
+                    cloak(&main, true);
+                    let _ = main.show();
+                    let _ = main.set_skip_taskbar(true);
+                }
             }
             text_scale::watch(app.handle(), MAIN_SIZE, MAIN_MIN_SIZE);
             // The Mac install script (an update) sends TERM and waits ten seconds. Nothing
@@ -1339,9 +1348,9 @@ fn unhide_app(app: &tauri::AppHandle) {
     let _ = app;
 }
 
-/// The main window starts hidden (tauri.conf.json), so launch never shows an empty frame: the
-/// page shows it once its first real frame is drawn (`window_painted`), or this long after
-/// launch if the page never gets that far.
+/// The main window starts hidden (tauri.conf.json; on Windows, cloaked), so launch never shows
+/// an empty frame: the page shows it once its first real frame is on screen (`window_painted`),
+/// or this long after launch if the page never gets that far.
 const MAIN_WINDOW_SHOW_FALLBACK: Duration = Duration::from_secs(3);
 /// Set the first time the main window is shown, by whichever path gets there first.
 static MAIN_WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1381,9 +1390,15 @@ fn show_animation(window: &tauri::WebviewWindow, on: bool) {
     let _ = (window, on);
 }
 
-/// The main window is on screen: the timer window is built now, off the launch path and before
-/// any session needs it, and the show animation comes back once the first show is over.
+/// The main window was just shown for the first time: it comes out of cloak, the timer window is
+/// built now, off the launch path and before any session needs it, and the show animation comes
+/// back once the first show is over.
 fn after_first_show(window: tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        cloak(&window, false);
+        let _ = window.set_skip_taskbar(false);
+    }
     std::thread::spawn(move || {
         if let Err(error) = status_window(window.app_handle()) {
             eprintln!("Could not open the timer window: {error}");
