@@ -727,7 +727,7 @@ mod tests {
         let program = cached_program(&path, &name, pid);
         assert_eq!(program.aumid, None);
         let identity = windows_identity(&path, None, program.version.as_ref(), None);
-        assert!(identity.starts_with("path:") || identity.starts_with("exe:"), "{identity}");
+        assert_eq!(identity, crate::app_identity::fallback_identity(&path, &name), "{:?}", program.version);
     }
 
     #[test]

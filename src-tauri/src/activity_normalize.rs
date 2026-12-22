@@ -490,7 +490,8 @@ mod tests {
 
     #[test]
     fn idle_tick_wraparound_uses_wrapping_sub() {
-        assert_eq!(idle_elapsed_seconds(0xffff_0000, 0xffff_bb80), 48.0);
+        // Input 1 s before the 49.7-day tick counter wrapped, read 47 s after it.
+        assert_eq!(idle_elapsed_seconds(0xffff_fc18, 47_000), 48.0);
     }
 
     #[test]
