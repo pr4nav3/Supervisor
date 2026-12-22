@@ -20,14 +20,14 @@ const PREVIOUS_DIR: &str = "previous";
 const INSTALL_FILE: &str = "install.json";
 pub(crate) const DOWNLOAD_CANCELLED: &str = "download cancelled";
 /// The published list of engines failed a check; which check goes to the log.
-const ENGINE_LIST_DAMAGED: &str = "The voice engine list is damaged. Try again later.";
+pub(crate) const ENGINE_LIST_DAMAGED: &str = "The voice engine list is damaged. Try again later.";
 /// No whole-request timeout: a gigabyte on a slow line takes as long as it takes. A stall is
 /// what ends an attempt, and the next one resumes from the partial file.
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(60);
-const SERVER_UNREACHABLE: &str = "Couldn't reach the download server. Check your connection.";
-const SERVER_REFUSED: &str = "The download server refused the request. Try again later.";
-const DOWNLOAD_UNAVAILABLE: &str =
+pub(crate) const SERVER_UNREACHABLE: &str = "Couldn't reach the download server. Check your connection.";
+pub(crate) const SERVER_REFUSED: &str = "The download server refused the request. Try again later.";
+pub(crate) const DOWNLOAD_UNAVAILABLE: &str =
     "The voice engine couldn't be downloaded right now. Check your connection and try again.";
 /// The manifest is a few KB: offline, the user should see "could not reach" in seconds.
 const MANIFEST_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

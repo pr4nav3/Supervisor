@@ -1357,14 +1357,7 @@ fn download_pack_to_with_progress(
             step: runtime_progress.step,
         });
     })
-    .map_err(|error| {
-        // With everything installed this was a check, and the engine list never arrived.
-        if was_installed && !fetched && error != DOWNLOAD_CANCELLED {
-            UPDATE_CHECK_FAILED.to_string()
-        } else {
-            error
-        }
-    })?;
+    .map_err(|error| engine_step_error(error, was_installed && !fetched))?;
     let runtime_bytes = runtime.required_bytes.unwrap_or(0);
 
     let fetched_model = download_model_to_with_progress(root, cancel, |model_progress| {
@@ -1376,6 +1369,22 @@ fn download_pack_to_with_progress(
         })
     })?;
     Ok(fetched || fetched_model)
+}
+
+/// With everything installed and nothing fetched this was a check for updates; one that never
+/// reached the engine list says so. Any other reason (a newer Supervisor needed, a damaged list,
+/// a full disk) is its own sentence.
+fn engine_step_error(error: String, checking: bool) -> String {
+    let offline = [
+        voice_runtime::SERVER_UNREACHABLE,
+        voice_runtime::SERVER_REFUSED,
+        voice_runtime::DOWNLOAD_UNAVAILABLE,
+    ];
+    if checking && offline.contains(&error.as_str()) {
+        UPDATE_CHECK_FAILED.to_string()
+    } else {
+        error
+    }
 }
 
 fn download_model_to_with_progress(
@@ -2993,23 +3002,35 @@ mod tests {
     #[test]
     fn a_failed_check_for_updates_is_flagged_and_a_quiet_one_leaves_no_error_behind() {
         let root = test_dir("check-failed");
-        let state = Arc::new(Mutex::new(VoiceDownloadState {
-            phase: VoiceDownloadPhase::Error,
-            error: Some(UPDATE_CHECK_FAILED.to_string()),
-            ..VoiceDownloadState::default()
-        }));
-        let snapshot = download_snapshot(&state.lock().unwrap(), &root);
-        assert!(snapshot.check_failed, "the Voice page skips this error; the popup shows it");
-        assert_eq!(snapshot.message, UPDATE_CHECK_FAILED);
+        let failed = |error: &str, checking: bool| {
+            Arc::new(Mutex::new(VoiceDownloadState {
+                phase: VoiceDownloadPhase::Error,
+                error: Some(engine_step_error(error.to_string(), checking)),
+                ..VoiceDownloadState::default()
+            }))
+        };
+        for offline in [voice_runtime::SERVER_UNREACHABLE, voice_runtime::SERVER_REFUSED, voice_runtime::DOWNLOAD_UNAVAILABLE] {
+            let state = failed(offline, true);
+            let snapshot = download_snapshot(&state.lock().unwrap(), &root);
+            assert!(snapshot.check_failed, "the Voice page skips this error; the popup shows it");
+            assert_eq!(snapshot.message, UPDATE_CHECK_FAILED);
 
-        assert_eq!(settle_quiet_check(&state), Some(false));
-        let snapshot = download_snapshot(&state.lock().unwrap(), &root);
-        assert_eq!(snapshot.phase, VoiceDownloadPhase::Idle);
-        assert!(!snapshot.check_failed);
+            assert_eq!(settle_quiet_check(&state), Some(false));
+            let snapshot = download_snapshot(&state.lock().unwrap(), &root);
+            assert_eq!(snapshot.phase, VoiceDownloadPhase::Idle);
+            assert!(!snapshot.check_failed);
+        }
 
-        // A download that really failed is an error the page should show.
-        state.lock().unwrap().phase = VoiceDownloadPhase::Error;
-        state.lock().unwrap().error = Some("The voice engine download was damaged. Try again.".to_string());
-        assert!(!download_snapshot(&state.lock().unwrap(), &root).check_failed);
+        // A check that reached the server and failed for another reason says that reason.
+        let disk_full = ensure_free_space(&std::env::temp_dir(), u64::MAX / 4).unwrap_err();
+        for reason in [voice_runtime::ENGINE_LIST_DAMAGED, disk_full.as_str()] {
+            let snapshot = download_snapshot(&failed(reason, true).lock().unwrap(), &root);
+            assert!(!snapshot.check_failed, "{reason}");
+            assert_eq!(snapshot.message, reason);
+        }
+        // So does a download that really failed.
+        let damaged = "The voice engine download was damaged. Try again.";
+        assert!(!download_snapshot(&failed(damaged, false).lock().unwrap(), &root).check_failed);
+        assert_eq!(engine_step_error(DOWNLOAD_CANCELLED.to_string(), true), DOWNLOAD_CANCELLED);
     }
 }
