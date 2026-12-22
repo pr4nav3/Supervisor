@@ -346,7 +346,7 @@ function renderLineRow(voice: VoiceOption, phrase: PhraseDefinition): string {
 function clipElapsedText(): string {
   const seconds = clipQueue ? Math.max(0, Math.round((performance.now() - clipQueue.startedAt) / 1000)) : 0;
   const expected = clipQueue && clipQueue.index > 0 ? NEXT_CLIP_SECONDS : FIRST_CLIP_SECONDS;
-  return `Making · ${seconds} s of ~${expected} s`;
+  return `Generating · ${seconds} s of ~${expected} s`;
 }
 
 function paintClipQueue(): void {
