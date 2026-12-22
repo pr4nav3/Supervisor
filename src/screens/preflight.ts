@@ -283,8 +283,9 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
     setClipsVoiceId(draft.voiceId);
     setActiveTab("settings");
     setSettingsView("voice");
-    await refreshVoiceStatus(false);
+    // Drawn from the status already read; it repaints in place when the fresh one answers.
     render();
+    await refreshVoiceStatus();
     return;
   }
 }

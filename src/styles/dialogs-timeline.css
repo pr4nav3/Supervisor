@@ -27,6 +27,15 @@
   width: min(420px, 100%);
 }
 
+/* The two cards that close a session sit on the page's grid paper; every other popup stays flat. */
+.modal-panel.session-over-card,
+.modal-panel.review-panel {
+  background-image:
+    linear-gradient(var(--sv-grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--sv-grid-line) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
 .session-over-card .interrupt-alert {
   box-shadow: none;
 }

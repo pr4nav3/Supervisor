@@ -10,7 +10,7 @@ import {
 } from "../core/format";
 import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
 import {
-  clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
+  activeTab, clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
   setLastError, setSettingsView, setSiteNames, settingsView,
 } from "../core/state";
 import { paintSlot, reconcilePolling, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
@@ -51,6 +51,10 @@ let historySearchTimer: number | undefined;
 let historySearchRequest = 0;
 /** The week (and data state) whose charts already played their entrance. */
 let historyChartsFor = "";
+/** Set while the week is read on arriving: the list draws as an empty frame until then. Counted,
+ *  so only the latest arrival draws its data. */
+let weekArriving = false;
+let weekArrival = 0;
 /** The week picker under the toolbar: open, the month it shows (its first day), and that
  * month's days with sessions. */
 export let weekPickerOpen = false;
@@ -185,10 +189,11 @@ function renderHistoryBody(): string {
     return renderSearchResults();
   }
   const weekStart = historyWeekShown();
-  const sessions = historyWeek?.sessions ?? [];
-  const recap = weekRecap && weekRecap.start === weekStart ? weekRecap : null;
+  const sessions = weekArriving ? [] : historyWeek?.sessions ?? [];
+  const recap = !weekArriving && weekRecap && weekRecap.start === weekStart ? weekRecap : null;
   // Both charts rise together on arriving at the tab and on the first draw of another week's
-  // data; a pane switch or a poll later leaves the bars standing.
+  // data; a pane switch or a poll later leaves the bars standing. The empty frame drawn while
+  // arriving has no bars, so it leaves the rise to the draw with the data.
   const animate = recap !== null && (takeAnimation("history") || historyChartsFor !== weekStart);
   if (recap) {
     historyChartsFor = weekStart;
@@ -206,11 +211,11 @@ function renderHistoryBody(): string {
     </div>
     <div class="history-seg-row">
       <div class="history-seg" role="group" aria-label="Show">
-        <button type="button" class="${historyPane === "sessions" ? "is-on" : ""}" aria-pressed="${historyPane === "sessions"}" data-action="history-pane" data-pane="sessions">Sessions · ${sessions.length}</button>
-        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites · ${recap?.apps.length ?? 0}</button>
+        <button type="button" class="${historyPane === "sessions" ? "is-on" : ""}" aria-pressed="${historyPane === "sessions"}" data-action="history-pane" data-pane="sessions">Sessions${weekArriving ? "" : ` · ${sessions.length}`}</button>
+        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${weekArriving ? "" : ` · ${recap?.apps.length ?? 0}`}</button>
       </div>
     </div>
-    ${historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
+    ${weekArriving ? `<section class="panel history-list-panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
   `;
 }
 
@@ -439,7 +444,7 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
       <p class="eyebrow">${current ? "This week" : "Focused time"}</p>
       <div class="week-hero-top">
         <div class="week-hero-figure">
-          <strong class="week-hero-value">${escapeHtml(formatHours(recap?.focus_seconds ?? 0))}</strong>
+          <strong class="week-hero-value">${recap ? escapeHtml(formatHours(recap.focus_seconds)) : "&nbsp;"}</strong>
           ${note ? `<p class="week-hero-note">${escapeHtml(note)}</p>` : ""}
         </div>
         <div class="week-hero-stats">
@@ -505,11 +510,12 @@ function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: b
       caption = `vs ${against}${soFar}`;
     }
   }
-  const shown = weeks.slice(-DOOR_WEEKS);
+  // Without the week (still arriving), the chart is its empty tracks: the bars rise with the week's.
+  const shown = recap ? weeks.slice(-DOOR_WEEKS) : [];
   // The card is the door: a click anywhere on it opens Trends, except on a week's bar, which
   // is its own button and opens that week here. Keyboard: the card takes focus; Enter opens.
   return `
-    <section class="panel trend-door ${shown.length ? "has-chart" : ""}" role="button" tabindex="0" data-action="open-trends" aria-label="View trends">
+    <section class="panel trend-door ${weeks.length ? "has-chart" : ""}" role="button" tabindex="0" data-action="open-trends" aria-label="View trends">
       <div class="trend-door-head">
         <p class="eyebrow">Trends</p>
         <span class="trend-door-go" aria-hidden="true">View trends ›</span>
@@ -518,7 +524,7 @@ function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: b
         <strong class="trend-door-value">${escapeHtml(value)}</strong>
         <span class="trend-door-caption">${escapeHtml(caption)}</span>
       </div>
-      ${shown.length ? renderDoorChart(shown, weekStart, animate) : ""}
+      ${weeks.length ? renderDoorChart(shown, weekStart, animate) : ""}
     </section>
   `;
 }
@@ -1107,6 +1113,24 @@ export function animateOnArrival(tab: Tab): void {
   }
 }
 
+/** Arriving on the week from another tab, a report or Trends: its frame draws on the next frame
+ *  and fills in once the week and Trends are read. */
+export async function arriveAtWeek(): Promise<void> {
+  animateOnArrival("history");
+  const arrival = ++weekArrival;
+  weekArriving = true;
+  render();
+  await Promise.all([refreshTrends(false), refreshHistoryWeek(false)]);
+  if (arrival !== weekArrival) {
+    return;
+  }
+  weekArriving = false;
+  // Not over a report or Trends opened meanwhile: a second draw would snap their bars.
+  if (activeTab === "history" && historyView === "list") {
+    render();
+  }
+}
+
 export function takeAnimation(name: "calendar" | "history" | "trends"): boolean {
   return pendingAnimations.delete(name);
 }
@@ -1187,8 +1211,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
 
   if (action === "close-recap") {
     historyView = "list";
-    animateOnArrival("history");
-    await refreshHistoryWeek();
+    await arriveAtWeek();
     return;
   }
 
@@ -1295,8 +1318,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     historyConfirm = null;
     // A row's rename popup belongs to the report; it must not outlive it.
     appEdit = null;
-    animateOnArrival("history");
-    await refreshHistoryWeek();
+    await arriveAtWeek();
     return;
   }
 
