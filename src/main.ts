@@ -78,6 +78,7 @@ window.addEventListener("storage", (event) => {
   }
   setTheme(event.newValue === "dark" ? "dark" : "light");
   document.documentElement.dataset.theme = theme;
+  windowPainted();
   bindVoiceWaveforms();
 });
 window.addEventListener("keydown", (event) => {
@@ -260,6 +261,9 @@ async function init(): Promise<void> {
   }
   await refreshSnapshot();
   historyHydrated = true;
+  if (appView === "overlay") {
+    windowPainted();
+  }
 
   if (appView === "main") {
     // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
@@ -272,12 +276,11 @@ async function init(): Promise<void> {
   }
 }
 
-/** The main window starts hidden, so launch never shows an empty frame: it is shown once the
- *  frame just drawn is on its way to the screen. Also gives the window the theme's colour. */
+/** Gives the window the theme's colour, which shows wherever the page hasn't drawn yet (a window
+ *  growing). The main window starts hidden, so launch never shows an empty frame: it is shown once
+ *  the frame just drawn is on its way to the screen. */
 function windowPainted(): void {
-  if (appView === "main") {
-    requestAnimationFrame(() => void invoke("window_painted", { dark: theme === "dark" }).catch(() => {}));
-  }
+  requestAnimationFrame(() => void invoke("window_painted", { dark: theme === "dark" }).catch(() => {}));
 }
 
 /** Takes a snapshot in, from the poll or from a command's reply. A session that just ended
