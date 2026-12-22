@@ -72,7 +72,7 @@ pub(super) fn running_app_labels(keys: &[String]) -> HashMap<String, String> {
                 .to_lowercase();
             if wanted.contains(key.as_str()) && !labels.contains_key(&key) {
                 if let Some(path) = query_process_path(entry.th32ProcessID) {
-                    let label = cached_app_label(&path, &key, entry.th32ProcessID);
+                    let label = cached_program(&path, &key, entry.th32ProcessID).label;
                     labels.insert(key, label);
                 }
             }
@@ -337,10 +337,6 @@ fn cached_program(process_path: &str, app_name: &str, process_id: u32) -> Progra
     }
     programs.insert(process_path.to_string(), program.clone());
     program
-}
-
-fn cached_app_label(process_path: &str, app_name: &str, process_id: u32) -> String {
-    cached_program(process_path, app_name, process_id).label
 }
 
 /// Windows resolves the localized display name of a packaged app from its AUMID.

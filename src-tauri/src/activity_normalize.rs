@@ -104,11 +104,7 @@ pub fn classify_foreground_surface(identity: &RawForegroundIdentity) -> Foregrou
 
 /// macOS system UI runs from the CoreServices folder. Finder folders stay real windows.
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-pub fn classify_macos_surface(
-    app_path: &str,
-    window_title: Option<&str>,
-    core_services: &str,
-) -> ForegroundDisposition {
+pub fn classify_macos_surface(app_path: &str, core_services: &str) -> ForegroundDisposition {
     let at = |bundle: &str| {
         let dir = format!("{}/{bundle}", core_services.trim_end_matches('/'));
         app_path.eq_ignore_ascii_case(&dir) || is_inside_dir(app_path, &dir)
@@ -125,7 +121,6 @@ pub fn classify_macos_surface(
     if at("Finder.app") {
         return ForegroundDisposition::Sample;
     }
-    let _ = window_title;
     ForegroundDisposition::ShellSurface
 }
 
@@ -454,28 +449,12 @@ mod tests {
     #[test]
     fn macos_system_ui_is_a_shell_surface_but_apps_and_finder_folders_are_not() {
         let core = "/System/Library/CoreServices";
-        let classify = |path: &str, title: Option<&str>| classify_macos_surface(path, title, core);
-        assert_eq!(
-            classify("/System/Library/CoreServices/Dock.app", None),
-            ForegroundDisposition::ShellSurface
-        );
-        assert_eq!(
-            classify("/System/Library/CoreServices/Finder.app", Some("Downloads")),
-            ForegroundDisposition::Sample
-        );
-        // No permission to read the title: still a folder window, never the previous app's time.
-        assert_eq!(
-            classify("/System/Library/CoreServices/Finder.app", None),
-            ForegroundDisposition::Sample
-        );
-        assert_eq!(
-            classify("/System/Library/CoreServices/loginwindow.app", None),
-            ForegroundDisposition::NoSample
-        );
-        assert_eq!(
-            classify("/Applications/Safari.app", Some("Docs")),
-            ForegroundDisposition::Sample
-        );
+        let classify = |path: &str| classify_macos_surface(path, core);
+        assert_eq!(classify("/System/Library/CoreServices/Dock.app"), ForegroundDisposition::ShellSurface);
+        // A folder window, whether or not its title can be read: never the previous app's time.
+        assert_eq!(classify("/System/Library/CoreServices/Finder.app"), ForegroundDisposition::Sample);
+        assert_eq!(classify("/System/Library/CoreServices/loginwindow.app"), ForegroundDisposition::NoSample);
+        assert_eq!(classify("/Applications/Safari.app"), ForegroundDisposition::Sample);
     }
 
     #[test]
