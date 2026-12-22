@@ -11,7 +11,7 @@ import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
   bumpClipAsset, canEditPhrases, cleanSlug, clipBelongsToPhrase, clipForPhrase, clipForPhraseId,
   clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, isCustomTone, MINI_ORB, momentPhrases,
-  paintVoiceLayer, pickVoice, pickWhenReady, profileToneReady, refreshVoiceStatus,
+  paintVoiceLayer, pickVoice, pickWhenReady, profileToneReady, ramLockMessage, refreshVoiceStatus,
   releaseAudio, releaseVoiceWorker, renameVoice, renderVoiceGapNotice, runVoiceBusy, sameTone, setPickWhenReady,
   setVoiceError, stopClip, stopVoicePreview, tonePhrases, upsertProfile, voiceBackend, voiceBusy,
   voiceError, voiceTone,
@@ -392,7 +392,7 @@ function renderClipsFooter(voice: VoiceOption, phrases: PhraseDefinition[]): str
     <div class="clips-foot">
       <div class="clips-foot-actions">
         <button class="primary small-button clips-generate" type="button" data-action="generate-missing" ${lock || clipQueue?.phase === "working" ? "disabled" : ""}>Generate ${missing.length} ${missing.length === 1 ? "line" : "lines"} · ~${escapeHtml(formatQueueTime(clipQueueSeconds(missing.length)))}</button>
-        <span class="clips-hint ${failed || lock ? "is-bad" : ""}" role="${failed ? "alert" : "status"}">${escapeHtml(hint)}</span>
+        <span class="clips-hint ${failed || lock ? "is-bad" : ""}" role="${failed ? "alert" : "status"}" ${lock && lock === ramLockMessage() ? "data-ram-lock" : ""}>${escapeHtml(hint)}</span>
       </div>
     </div>
   `;
@@ -458,7 +458,7 @@ export function renderLinePopup(): string {
                 </div>`
           }
         </form>
-        ${lock ? `<p class="quiet">${escapeHtml(lock)}</p>` : ""}
+        ${lock ? `<p class="quiet" ${lock === ramLockMessage() ? "data-ram-lock" : ""}>${escapeHtml(lock)}</p>` : ""}
       `);
 }
 

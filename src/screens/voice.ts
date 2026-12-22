@@ -376,6 +376,10 @@ function paintVoiceRam(): void {
   document.querySelectorAll("[data-ram-copy]").forEach((copy) => {
     copy.textContent = ramLockCopy(locked, system.last_peak_ram_bytes ?? null);
   });
+  // A hint that says how much is free keeps saying it as the number moves.
+  document.querySelectorAll("[data-ram-lock]").forEach((node) => {
+    node.textContent = ramLockMessage();
+  });
   document.querySelectorAll("[data-ram-free]").forEach((node) => {
     node.textContent = free === null ? "—" : formatBytes(free);
     node.classList.toggle("is-bad", locked);
@@ -1705,7 +1709,7 @@ function ramGenerationLocked(): boolean {
   return voiceBackend?.system.has_enough_ram === false;
 }
 
-function ramLockMessage(): string {
+export function ramLockMessage(): string {
   const system = voiceBackend?.system;
   const need = system?.min_free_ram_bytes ? formatBytes(system.min_free_ram_bytes) : "enough";
   const free = system?.available_ram_bytes != null ? formatBytes(system.available_ram_bytes) : "unknown";
