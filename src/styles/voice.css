@@ -872,10 +872,6 @@ audio {
   height: 34px;
 }
 
-.phrase-panel > .eyebrow {
-  margin: 0;
-}
-
 .recording-panel {
   width: min(820px, 100%);
 }

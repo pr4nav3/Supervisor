@@ -52,11 +52,6 @@
   padding: 4px 8px;
 }
 
-/* The card's dark text is for its yellow; the tiles follow the theme, so their text does too. */
-.report-slab .report-stat :is(span, strong) {
-  color: var(--sv-ink);
-}
-
 .report-stat-face > span,
 .report-stat-face > strong {
   min-width: 0;

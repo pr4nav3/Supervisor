@@ -124,16 +124,6 @@ h1 {
   font-size: 0.72rem;
 }
 
-.chips span {
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  border: var(--border);
-  border-radius: var(--radius-control);
-  padding: 0 8px;
-  background: var(--sv-green);
-}
-
 .tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

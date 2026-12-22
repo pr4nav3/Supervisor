@@ -173,6 +173,7 @@
   border-radius: var(--radius-control);
   padding: 6px 10px;
   background: var(--sv-soft-white);
+  color: var(--sv-ink);
   font-size: var(--sv-type-3);
 }
 
@@ -191,10 +192,6 @@
   line-height: 1;
   letter-spacing: -0.06em;
   transform: translateY(-0.18em);
-}
-
-.no-session-rules {
-  color: var(--sv-ink);
 }
 
 .session-rules-card > button {
