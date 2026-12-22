@@ -63,6 +63,14 @@
   font-size: var(--sv-type-3);
 }
 
+/* At the 600px minimum the Pomodoro start screen was 6px taller than the window, so a scrollbar
+   showed with nothing open; the Timer one just fits. */
+@media (max-height: 659px) {
+  .pomodoro-row {
+    margin-top: 0;
+  }
+}
+
 .session-break-note {
   margin: 4px 0 0;
   font-size: var(--sv-type-2);
