@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ReportSpan, SessionReport } from "../core/types";
 import {
-  dayKey, daysBetween, formatHours, formatMinutes, medianOf, mondayOf, monthLabel, parseDayKey,
+  dayKey, dayOfYear, daysBetween, formatHours, formatMinutes, medianOf, mondayOf, monthLabel, parseDayKey,
   STREAK_DAY_SECONDS, streakLabel,
 } from "../core/format";
 import { attr, escapeHtml, showFeedback } from "../core/dom";
@@ -217,9 +217,7 @@ const DAILY_NOTES = [
 export function dailyNote(): { date: string; text: string; by: string } {
   const notes = DAILY_NOTES;
   const now = new Date();
-  const start = new Date(now.getFullYear(), 0, 0);
-  const day = Math.floor((now.getTime() - start.getTime()) / 86400000);
-  const note = notes[day % notes.length];
+  const note = notes[dayOfYear(now) % notes.length];
   const date = now.toLocaleDateString(undefined, { day: "2-digit", month: "short" }).toUpperCase();
   return { date, text: note.text, by: note.by };
 }

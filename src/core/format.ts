@@ -74,6 +74,11 @@ export function daysBetween(from: Date, to: Date): number {
   return Math.round((to.getTime() - from.getTime()) / 86400000);
 }
 
+/** 1 on 1 January: which day of its year a moment falls on. */
+export function dayOfYear(date: Date): number {
+  return daysBetween(new Date(date.getFullYear(), 0, 0), new Date(date.getFullYear(), date.getMonth(), date.getDate()));
+}
+
 export function mondayOf(date: Date): Date {
   const monday = new Date(date);
   monday.setHours(0, 0, 0, 0);

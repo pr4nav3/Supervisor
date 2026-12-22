@@ -22,3 +22,10 @@ test("a muted Pomodoro round ends without its line, though the round's end pause
   assert.equal(f.roundOverMuted({ status: "active", snoozed_until_seconds: null }), false);
   assert.equal(f.roundOverMuted(null), false);
 });
+
+test("Home's daily note turns over at midnight, the night the clocks spring forward too", () => {
+  assert.equal(f.dayOfYear(new Date(2026, 0, 1, 12)), 1);
+  assert.equal(f.dayOfYear(new Date(2026, 2, 8, 23, 59)), 67); // the 8th lost an hour at 2 am
+  assert.equal(f.dayOfYear(new Date(2026, 2, 9, 0, 30)), 68);
+  assert.equal(f.dayOfYear(new Date(2026, 11, 31, 23, 59)), 365);
+});
