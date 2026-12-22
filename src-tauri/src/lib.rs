@@ -99,14 +99,12 @@ async fn start_session(
     if let Err(error) = status_window(&app) {
         eprintln!("Could not open the timer window: {error}");
     }
-    // The timer window doesn't poll while idle; this is how it hears a session began.
+    // The timer window doesn't poll while idle; this is how it hears a session began. It shows
+    // itself once its page has drawn the session (`set_status_window_size`).
     let _ = app.emit(SESSION_START_EVENT, ());
 
     if should_show_status {
-        show_status_window(&app);
         show_main_window(&app);
-    } else {
-        hide_status_window(&app);
     }
     Ok(snapshot)
 }
@@ -568,10 +566,9 @@ fn set_status_window_enabled(
     let now = state.started_at.elapsed();
     let snapshot = sessions.set_status_window_enabled(enabled, now);
     drop(sessions);
-    let should_show_status = enabled && snapshot.current.is_some();
-
-    if should_show_status {
-        show_status_window(&app);
+    if enabled {
+        // The timer window reads the setting now and shows itself once drawn.
+        let _ = app.emit(SESSION_START_EVENT, ());
     } else {
         hide_status_window(&app);
     }
@@ -1024,6 +1021,7 @@ pub fn run() {
             update_phrase_library,
             update_settings,
             set_status_window_size,
+            reveal_status_window,
             set_status_window_enabled,
             set_status_window_on_top,
             get_voice_backend_status,
@@ -1408,27 +1406,6 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-/// The session timer in its corner. Called after the session or setting is saved, so a window
-/// that fails is logged rather than reported as the action failing.
-fn show_status_window(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-        return;
-    };
-    let pin = sessions(&app.state::<AppState>()).status_window_on_top();
-    unhide_app(app);
-    let _ = window.unminimize();
-    let shown = window
-        .set_always_on_top(pin)
-        .map_err(|error| error.to_string())
-        .and_then(|()| place_status_window(app, None, false))
-        .and_then(|()| window.show().map_err(|error| error.to_string()))
-        // The frame can only be measured once it is on screen.
-        .and_then(|()| place_status_window(app, None, false));
-    if let Err(error) = shown {
-        eprintln!("Could not show the timer window: {error}");
-    }
-}
-
 fn hide_status_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         let _ = window.hide();
@@ -1531,46 +1508,152 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Whether the timer window was last placed as a card in the middle of the screen.
+static STATUS_WINDOW_CENTRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The window size to grow to once the page has drawn, or None: the window is cloaked, and is
+/// uncloaked then.
+type StatusWindowStep = Option<(f64, f64)>;
+/// A change waiting on the page to draw it, by request.
+static STATUS_WINDOW_PENDING: Mutex<Option<(u64, StatusWindowStep)>> = Mutex::new(None);
+/// If the page never says it drew, the change finishes anyway after this long.
+const STATUS_WINDOW_REVEAL_FALLBACK: Duration = Duration::from_millis(400);
+
+/// The page drew new content and measured it: the window takes that size and place in one step,
+/// shown or hidden for what it holds. Whatever the page has not drawn yet stays out of view:
+/// coming out, or jumping between the corner and a card in the middle, the window is cloaked
+/// until the page has drawn itself at the new size (shown at once, it showed a stale frame of
+/// the old content or size); growing in place, the page is drawn at the new height inside the
+/// old window first (grown at once, the new strip showed black until the page caught up).
+/// Returns the request the page passes to `reveal_status_window` once it has drawn, or 0.
 #[tauri::command]
-fn set_status_window_size(
-    width: f64,
-    height: f64,
-    center: bool,
-    app: AppHandle,
-) -> Result<(), String> {
+fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle) -> Result<u64, String> {
+    use std::sync::atomic::Ordering;
     let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-        return Ok(());
+        return Ok(0);
     };
     // The page measured itself in its own pixels; the window grows with Windows' Text size.
     // As short as the page's content: idle, the window holds one small card.
     let size = text_scale::scaled(width.clamp(200.0, 800.0), height.clamp(40.0, 960.0));
-    let (width, height) = (size.width, size.height);
-    // A card (centred) shows whether or not the session timer is on: with the timer off the
-    // window is hidden the rest of the time, so it comes out for the card and goes back after.
+    let size = (size.width, size.height);
     let (timer_shown, pin) = {
         let state = app.state::<AppState>();
         let sessions = sessions(&state);
-        (sessions.status_window_enabled(), sessions.status_window_on_top())
+        (sessions.status_window_enabled() && sessions.has_current(), sessions.status_window_on_top())
     };
-    // Hidden before it shrinks: resized first, the card was seen collapsing into the corner.
+    let mut pending = STATUS_WINDOW_PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = pending.take();
+    let cloaked = matches!(previous, Some((_, None)));
+    // A grow cut short leaves the page taller than its window; this request sizes both.
+    if matches!(previous, Some((_, Some(_)))) {
+        let _ = window.as_ref().set_size(tauri::LogicalSize::new(size.0, size.1));
+    }
+    // A card (centred) shows whether or not the session timer is on: with the timer off the
+    // window is hidden the rest of the time, so it comes out for the card and goes back after.
     if !center && !timer_shown {
         let _ = window.hide();
+        return Ok(0);
     }
-    // Sized and placed before it shows, so a card never shows up at the old spot first.
-    place_status_window(&app, Some((width, height)), center)?;
-    if center {
-        // Show desktop (Win+D) can still minimize it, and on a Mac Hide (Cmd-H) or another
-        // app's Hide Others can hide it; a card must come back from all of those.
-        unhide_app(&app);
-        let _ = window.unminimize();
-        let _ = window.set_always_on_top(true);
+    let in_view = window.is_visible().unwrap_or(false) && !cloaked;
+    let moved = STATUS_WINDOW_CENTRED.swap(center, Ordering::SeqCst) != center;
+    static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let next_request = || REQUESTS.fetch_add(1, Ordering::SeqCst) + 1;
+    if in_view && !moved {
         #[cfg(windows)]
-        bring_card_forward(&window);
-        let _ = window.show();
-    } else if timer_shown {
-        let _ = window.set_always_on_top(pin);
+        {
+            let page = window.inner_size().map_err(|error| error.to_string())?;
+            let scale = window.scale_factor().map_err(|error| error.to_string())?;
+            if size.1 * scale > f64::from(page.height) + 0.5 {
+                window
+                    .as_ref()
+                    .set_size(tauri::LogicalSize::new(size.0, size.1))
+                    .map_err(|error| error.to_string())?;
+                let request = next_request();
+                *pending = Some((request, Some(size)));
+                drop(pending);
+                finish_status_window_later(request, window);
+                return Ok(request);
+            }
+        }
+        place_status_window(&app, size, center)?;
+        return Ok(0);
     }
-    Ok(())
+    // Show desktop (Win+D) can still minimize it, and on a Mac Hide (Cmd-H) or another app's
+    // Hide Others can hide it; a card must come back from all of those.
+    unhide_app(&app);
+    let _ = window.unminimize();
+    let _ = window.set_always_on_top(center || pin);
+    #[cfg(windows)]
+    {
+        let request = next_request();
+        *pending = Some((request, None));
+        drop(pending);
+        cloak(&window, true);
+        if center {
+            bring_card_forward(&window);
+        }
+        // Shown (still cloaked) before it is placed: the frame's border is measured on screen.
+        let _ = window.show();
+        place_status_window(&app, size, center)?;
+        finish_status_window_later(request, window);
+        Ok(request)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pending, next_request);
+        place_status_window(&app, size, center)?;
+        let _ = window.show();
+        Ok(0)
+    }
+}
+
+/// The page drew itself for `request`: the window grows to show it, or comes into view.
+#[tauri::command]
+fn reveal_status_window(request: u64, window: tauri::WebviewWindow) {
+    let done = {
+        let mut pending = STATUS_WINDOW_PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !matches!(*pending, Some((waiting, _)) if waiting == request) {
+            return;
+        }
+        pending.take()
+    };
+    match done {
+        Some((_, Some(size))) => {
+            let center = STATUS_WINDOW_CENTRED.load(std::sync::atomic::Ordering::SeqCst);
+            if let Err(error) = place_status_window(window.app_handle(), size, center) {
+                eprintln!("Could not size the timer window: {error}");
+            }
+        }
+        #[cfg(windows)]
+        _ => cloak(&window, false),
+        #[cfg(not(windows))]
+        _ => {}
+    }
+}
+
+/// A page that never says it drew (a stalled webview) still gets its window shown.
+fn finish_status_window_later(request: u64, window: tauri::WebviewWindow) {
+    std::thread::spawn(move || {
+        std::thread::sleep(STATUS_WINDOW_REVEAL_FALLBACK);
+        reveal_status_window(request, window);
+    });
+}
+
+/// Out of view without being hidden: a hidden webview draws nothing, and showed its last frame
+/// (old content, the old size) when it came back.
+#[cfg(windows)]
+fn cloak(window: &tauri::WebviewWindow, on: bool) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    if let Ok(handle) = window.hwnd() {
+        let value = i32::from(on);
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                windows::Win32::Foundation::HWND(handle.0 as *mut _),
+                DWMWA_CLOAK,
+                &value as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
 }
 
 /// Windows: the timer window belongs to the virtual desktop it was last shown on (tao's
@@ -1650,11 +1733,7 @@ fn mac_work_area_under_pointer(app: &AppHandle) -> Option<crate::macos::ScreenAr
     receiver.recv_timeout(Duration::from_secs(2)).ok().flatten()
 }
 
-fn place_status_window(
-    app: &AppHandle,
-    logical: Option<(f64, f64)>,
-    center: bool,
-) -> Result<(), String> {
+fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: bool) -> Result<(), String> {
     let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
         return Ok(());
     };
@@ -1663,16 +1742,6 @@ fn place_status_window(
     // mix pixel sizes, landing the card on the wrong screen or off it.
     #[cfg(target_os = "macos")]
     if let Some(area) = mac_work_area_under_pointer(app) {
-        let (width, height) = logical.unwrap_or_else(|| {
-            let scale = window.scale_factor().unwrap_or(1.0);
-            window
-                .outer_size()
-                .map(|size| {
-                    let size: tauri::LogicalSize<f64> = size.to_logical(scale);
-                    (size.width, size.height)
-                })
-                .unwrap_or((OVERLAY_WIDTH, OVERLAY_HEIGHT))
-        });
         // Never above or left of the display: a card taller than a short screen keeps its top.
         let (x, y) = if center {
             (area.x + ((area.width - width) / 2.0).max(0.0), area.y + ((area.height - height) / 2.0).max(0.0))
@@ -1696,29 +1765,18 @@ fn place_status_window(
     let area = monitor.work_area();
     // The target display's scale: the window may still be on another display.
     let scale = monitor.scale_factor();
-    let overlay = text_scale::scaled(OVERLAY_WIDTH, OVERLAY_HEIGHT);
-    let fallback_size = tauri::PhysicalSize::new(
-        (overlay.width * scale).round() as u32,
-        (overlay.height * scale).round() as u32,
-    );
-    let size = if let Some((width, height)) = logical {
-        tauri::PhysicalSize::new((width * scale).round() as u32, (height * scale).round() as u32)
-    } else {
-        window.outer_size().unwrap_or(fallback_size)
-    };
+    let size = tauri::PhysicalSize::new((width * scale).round() as u32, (height * scale).round() as u32);
     // One call for both: a resize at the old spot followed by a move was seen as the window
     // shrinking in place and then jumping to the corner. Only on the display the window is on
     // already: moved to one at another scale, Windows rescales it on arrival, so there the size
     // is set where it is (in its own scale) and the move follows.
     #[cfg(windows)]
-    if logical.is_some() && window.scale_factor().ok() == Some(scale) {
+    if window.scale_factor().ok() == Some(scale) {
         return move_and_resize(&window, area, size, center);
     }
-    if let Some((width, height)) = logical {
-        window
-            .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(&window)))
-            .map_err(|error| error.to_string())?;
-    }
+    window
+        .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(&window)))
+        .map_err(|error| error.to_string())?;
     let min_x = area.position.x;
     let max_x = area.position.x + area.size.width as i32 - size.width as i32;
     let (x, y) = if center {
@@ -1750,9 +1808,8 @@ fn place_status_window(
 }
 
 /// The window's frame set to hold a `page` of this many pixels, centred in `area` or in its top
-/// right corner, in one `SetWindowPos`. The frame's invisible resize border is measured while
-/// the window is on screen, so its visible edges touch the corner; hidden, it lands a few
-/// pixels in, and the show that follows places it again.
+/// right corner, in one `SetWindowPos`. The frame's invisible resize border can only be measured
+/// on a shown window (cloaked will do), so its visible edges touch the corner.
 #[cfg(windows)]
 fn move_and_resize(
     window: &tauri::WebviewWindow,

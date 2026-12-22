@@ -994,16 +994,22 @@ audio {
   }
 }
 
+/* Its placement's width, not the window's: measured before the window changes, its height is
+   the one it will have at the new size. */
 .overlay-shell {
   display: grid;
   align-content: start;
   gap: 8px;
-  width: 100%;
+  width: 228px;
   height: auto;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   padding: 8px;
+}
+
+.overlay-shell.overlay-interrupt {
+  width: 420px;
 }
 
 .overlay-slab {

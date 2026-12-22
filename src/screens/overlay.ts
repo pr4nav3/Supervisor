@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
-import { formatHours } from "../core/format";
-import { appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
+import { formatHours, roundOverMuted } from "../core/format";
+import { app, appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { displayName, setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
@@ -20,10 +20,15 @@ export let distractionLatchKey = "";
 let distractionLatchLabel = "";
 /** The rule the card is for, so Allow once allows it even after a switch to another window. */
 let distractionLatchRule: AppRule | null = null;
+/** Where the page last drew: the corner timer, or a card ("interrupt") in the middle. */
 export let overlayPlacement = "corner";
+/** What the window was last asked for, so a redraw that changes nothing asks for nothing. */
 let lastOverlayFit = "";
-const OVERLAY_CORNER_WIDTH = 228;
-const OVERLAY_INTERRUPT_WIDTH = 420;
+/** A card waits this long for its voice before it comes out, the page keeping what it shows,
+ *  so the card shows once at its full size: shown first, it grew when the line started, a third
+ *  to most of a second later. */
+const CARD_VOICE_WAIT = 1500;
+let voiceWait = 0;
 /** The card's copy of it (overlay window), stamped when it arrived. */
 let overlayVoice: (NudgeVoice & { at: number }) | null = null;
 export function setOverlayVoice(value: (NudgeVoice & { at: number }) | null): void {
@@ -39,12 +44,39 @@ let momentDismissed = "";
 
 export function renderOverlay(current: CurrentSession | null): string {
   updateDistractionLatch(current);
-  if (distractionIsActive()) {
+  const distraction = distractionIsActive();
+  const moment = !distraction && Boolean(current) && momentCardActive(current);
+  window.clearTimeout(voiceWait);
+  // Drawing the corner here instead would resize it: the round-over corner is taller.
+  if (current && (distraction || moment) && app.innerHTML && waitsForVoice(current, distraction ? distractionLatchedAt : momentShownAt)) {
+    return app.innerHTML;
+  }
+  overlayPlacement = distraction || moment ? "interrupt" : "corner";
+  if (distraction) {
     return renderDistractionOverlay(current as CurrentSession);
   }
-  if (current && momentCardActive(current)) {
-    return renderMomentOverlay(current);
+  return moment ? renderMomentOverlay(current as CurrentSession) : renderCornerOverlay(current);
+}
+
+/** True while a card's voice may still come: the card is drawn again once the line starts
+ *  (main.ts redraws on it) or the wait runs out. A break's end plays nothing, and nothing plays
+ *  with no voice picked or reminders muted. */
+function waitsForVoice(current: CurrentSession, since: number): boolean {
+  const left = since + CARD_VOICE_WAIT - Date.now();
+  if (
+    left <= 0 ||
+    renderInterruptVoice(since) ||
+    current.pomodoro?.phase === "break_over" ||
+    settings.voice_profile === "none" ||
+    roundOverMuted(current)
+  ) {
+    return false;
   }
+  voiceWait = window.setTimeout(render, left);
+  return true;
+}
+
+function renderCornerOverlay(current: CurrentSession | null): string {
   // Muting keeps recording; only Pause holds the timer.
   const held = current?.status === "paused";
   const nudgesMuted = current?.status === "snoozed";
@@ -119,8 +151,7 @@ function paintOverlayMore(): void {
       bindEvents(added);
     }
   }
-  lastOverlayFit = "";
-  overlayFrame(() => fitOverlayWindow());
+  fitOverlayWindow();
 }
 
 /** A round just ended or its break ran out, and the user hasn't closed that card. */
@@ -331,76 +362,56 @@ function updateDistractionLatch(current: CurrentSession | null): void {
   }
 }
 
-export function syncOverlayPlacement(current: CurrentSession | null): void {
-  if (appView !== "overlay") {
-    return;
-  }
-  const interrupt = distractionIsActive() || momentCardActive(current);
-  const next = interrupt ? "interrupt" : "corner";
-  if (next !== overlayPlacement) {
-    overlayPlacement = next;
-    lastOverlayFit = "";
-    void invoke("set_status_window_size", {
-      width: interrupt ? OVERLAY_INTERRUPT_WIDTH : OVERLAY_CORNER_WIDTH,
-      height: interrupt ? 380 : 220,
-      center: interrupt,
-    }).catch((error) => {
-      setLastError(errorText(error));
-    });
-  }
-  overlayFrame(() => fitOverlayWindow());
-}
-
-/** Next frame, or a timer while the window is hidden: WebKit stops animation frames for a hidden
- *  window, and the status window is hidden whenever the timer is off, so a card due then would
- *  only be measured once it was already on screen at the wrong size. */
-function overlayFrame(run: () => void): void {
-  if (document.hidden) {
-    window.setTimeout(run, 16);
-  } else {
-    requestAnimationFrame(run);
+/** After every redraw of the timer window's page (main.ts's render). */
+export function syncOverlayPlacement(_current: CurrentSession | null): void {
+  if (appView === "overlay") {
+    fitOverlayWindow();
   }
 }
 
-function fitOverlayWindow(attempt = 0): void {
-  if (appView !== "overlay") {
-    return;
-  }
+/** The window takes the size of what the page just drew, measured now: the shell has its
+ *  placement's width in CSS, so its height doesn't wait on the window's width. The setting and
+ *  the session are in the key because they decide whether the corner timer shows at all. */
+function fitOverlayWindow(): void {
   const shell = document.querySelector<HTMLElement>(".overlay-shell");
   if (!shell) {
     return;
   }
-  const interrupt = overlayPlacement === "interrupt";
-  const width = interrupt ? OVERLAY_INTERRUPT_WIDTH : OVERLAY_CORNER_WIDTH;
-  // Measure only once the window has this placement's width: at another width the text
-  // wraps differently and the height is wrong. Ask for the width first (the window opens at
-  // its config size), then wait for it; WebKit applies a resize a few frames late.
-  if (Math.round(window.innerWidth) !== width) {
-    if (attempt === 0) {
-      lastOverlayFit = "";
-      void invoke("set_status_window_size", {
-        width,
-        height: Math.ceil(shell.getBoundingClientRect().height),
-        center: interrupt,
-      }).catch((error) => {
-        setLastError(errorText(error));
-      });
-    }
-    if (attempt < 60) {
-      overlayFrame(() => fitOverlayWindow(attempt + 1));
-    }
-    return;
-  }
-  const height = Math.ceil(shell.getBoundingClientRect().height);
-  const key = `${width}x${height}`;
+  const { width, height } = shell.getBoundingClientRect();
+  const center = overlayPlacement === "interrupt";
+  const size = { width: Math.round(width), height: Math.ceil(height) };
+  const key = [size.width, size.height, center, settings.status_window_enabled, Boolean(snapshot?.current)].join();
   if (key === lastOverlayFit) {
     return;
   }
   lastOverlayFit = key;
-  void invoke("set_status_window_size", { width, height, center: interrupt }).catch((error) => {
-    lastOverlayFit = "";
-    setLastError(errorText(error));
-  });
+  // Whether the page will be resized: then it waits for that before it says it drew.
+  const resized = Math.abs(innerWidth - size.width) > 3 || Math.abs(innerHeight - size.height) > 3;
+  const before = [innerWidth, innerHeight].join();
+  invoke<number>("set_status_window_size", { ...size, center })
+    .then((request) => {
+      if (request) {
+        revealWhenDrawn(request, resized ? before : "");
+      }
+    })
+    .catch((error) => {
+      lastOverlayFit = "";
+      setLastError(errorText(error));
+    });
+}
+
+/** The window doesn't show the page's new size yet: it does once a frame at that size has been
+ *  drawn, two animation frames after the page is no longer at its old size (`before`). */
+function revealWhenDrawn(request: number, before: string): void {
+  const until = performance.now() + 300;
+  const check = () => {
+    if ([innerWidth, innerHeight].join() === before && performance.now() < until) {
+      requestAnimationFrame(check);
+      return;
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => void invoke("reveal_status_window", { request })));
+  };
+  requestAnimationFrame(check);
 }
 
 function renderOverlayProgress(current: CurrentSession): string {
