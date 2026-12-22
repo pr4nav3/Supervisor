@@ -1082,33 +1082,26 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to run Supervisor")
         .run(|app, event| match event {
-            // Closing the main window hides it, as on any Mac app: the session keeps running,
-            // nudges keep playing (the page plays them), and the tray or Dock brings it back.
-            // Destroying it would leave nothing for "Show Supervisor" to show.
-            // The session timer too: Task View and Alt-Tab offer a close button for it on
-            // Windows, and a destroyed timer window would mean no cards until a restart.
+            // The main window's X is Quit, on every OS: with no session the app exits; with one,
+            // the main window asks "End this session and quit?" first.
             tauri::RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
-            } if label == MAIN_WINDOW_LABEL || label == OVERLAY_WINDOW_LABEL => {
+            } if label == MAIN_WINDOW_LABEL => {
                 api.prevent_close();
-                if let Some(window) = app.get_webview_window(&label) {
-                    let _ = window.hide();
-                }
-                if label != MAIN_WINDOW_LABEL {
-                    // Closed by hand, the timer stays off until it is turned on again; without
-                    // this the next card would bring it back.
-                    with_sessions(app, |sessions, now| {
-                        sessions.set_status_window_enabled(false, now);
-                    });
-                    return;
-                }
-                // A Settings camera preview has no reason to run with nothing showing it.
-                let state = app.state::<AppState>();
-                if state.webcam.is_preview() {
-                    webcam::stop_preview(&state.webcam);
-                }
+                quit(app);
+            }
+            // The session timer has no close button, but Task View and Alt-Tab offer one on
+            // Windows. It hides the window; a destroyed timer window would mean no cards until a
+            // restart, and the next card or session brings it back.
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } if label == OVERLAY_WINDOW_LABEL => {
+                api.prevent_close();
+                hide_status_window(app);
             }
             // A Dock click (or a second launch, which macOS turns into this) shows the window.
             #[cfg(target_os = "macos")]
@@ -1152,9 +1145,10 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     .inner_size(overlay_size.width, overlay_size.height)
     .resizable(false)
     .maximizable(false)
-    // Minimized from its own title bar it would never show a card again. Its close button turns
-    // the session timer off instead (see CloseRequested); a card still comes up.
+    // Minimized or closed from its own title bar it would never show a card again; the session
+    // timer is turned off in Settings.
     .minimizable(false)
+    .closable(false)
     .decorations(true)
     .always_on_top(true)
     // No taskbar button (a no-op on macOS, which has no such thing for a window).
@@ -2190,6 +2184,38 @@ mod tests {
         // does the tray's Show session timer.
         let start = &source[source.find("async fn start_session(").unwrap()..source.find("fn get_session_snapshot(").unwrap()];
         assert!(start.contains(" status_window(&app)"), "a session start must build it");
+    }
+
+    /// The text from `start` to the end of that top-level item.
+    fn item<'a>(source: &'a str, start: &str) -> &'a str {
+        let rest = &source[source.find(start).unwrap()..];
+        &rest[..rest.find("\n}").unwrap()]
+    }
+
+    /// The run loop's close handling: the main window's branch, then the timer window's.
+    fn close_branches(source: &str) -> (&str, &str) {
+        let close = &source[source.find("WindowEvent::CloseRequested").unwrap()..source.find("RunEvent::Exit =>").unwrap()];
+        let main = close.find("MAIN_WINDOW_LABEL").unwrap();
+        let overlay = close.find("OVERLAY_WINDOW_LABEL").unwrap();
+        (&close[main..overlay], &close[overlay..])
+    }
+
+    #[test]
+    fn closing_the_main_window_is_quit() {
+        let (main, _) = close_branches(include_str!("lib.rs"));
+        assert!(main.contains("quit(app);"), "the X must run the tray's Quit");
+        assert!(main.contains("api.prevent_close();"), "the quit prompt decides, not the close");
+        assert!(!main.contains("hide()"), "the X no longer hides the main window");
+    }
+
+    #[test]
+    fn the_timer_window_cannot_be_closed() {
+        let source = include_str!("lib.rs");
+        assert!(item(source, "fn status_window(").contains(".closable(false)"), "no close button");
+        // Task View and Alt-Tab can still send a close: it hides the window and nothing else.
+        let (_, overlay) = close_branches(source);
+        assert!(overlay.contains("api.prevent_close();"));
+        assert!(!overlay.contains("set_status_window_enabled"), "a close must not turn the timer off");
     }
 
     #[test]

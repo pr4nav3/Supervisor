@@ -27,7 +27,7 @@ import {
   setDayCardKey, streakDays, stripOffTask, stripOnTask,
 } from "./home";
 
-/** Quit was picked from the tray while a session runs. */
+/** Quit (the tray, the main window's X or Cmd-Q) was picked while a session runs. */
 export let quitConfirmOpen = false;
 export function setQuitConfirmOpen(value: boolean): void {
   quitConfirmOpen = value;
