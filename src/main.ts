@@ -237,14 +237,14 @@ async function init(): Promise<void> {
       if (!moment && !distractionIsActive()) {
         return;
       }
-      // Speaking or done: swap the voice row alone, so the card's own entrance (a new tomato
-      // dropping in) doesn't replay. The row's first appearance needs the card rebuilt.
+      // Swap the voice row alone, so the card's own entrance (a new tomato dropping in) doesn't
+      // replay. The row is there, empty, from the card's first frame, at the size it keeps.
       const row = document.querySelector(".interrupt-voice");
-      const html = moment ? renderInterruptVoice(momentShownAt) : renderInterruptVoice();
-      if (!row || !html.trim()) {
-        render();
+      const current = snapshot?.current;
+      if (!row || !current) {
         return;
       }
+      const html = moment ? renderInterruptVoice(current, momentShownAt) : renderInterruptVoice(current);
       const holder = document.createElement("div");
       holder.innerHTML = html;
       const next = holder.firstElementChild;

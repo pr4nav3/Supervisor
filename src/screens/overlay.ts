@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
 import { formatHours, roundOverMuted } from "../core/format";
-import { app, appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
+import { appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { displayName, setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
@@ -24,11 +24,6 @@ let distractionLatchRule: AppRule | null = null;
 export let overlayPlacement = "corner";
 /** What the window was last asked for, so a redraw that changes nothing asks for nothing. */
 let lastOverlayFit = "";
-/** A card waits this long for its voice before it comes out, the page keeping what it shows,
- *  so the card shows once at its full size: shown first, it grew when the line started, a third
- *  to most of a second later. */
-const CARD_VOICE_WAIT = 1500;
-let voiceWait = 0;
 /** The card's copy of it (overlay window), stamped when it arrived. */
 let overlayVoice: (NudgeVoice & { at: number }) | null = null;
 export function setOverlayVoice(value: (NudgeVoice & { at: number }) | null): void {
@@ -46,34 +41,11 @@ export function renderOverlay(current: CurrentSession | null): string {
   updateDistractionLatch(current);
   const distraction = distractionIsActive();
   const moment = !distraction && Boolean(current) && momentCardActive(current);
-  window.clearTimeout(voiceWait);
-  // Drawing the corner here instead would resize it: the round-over corner is taller.
-  if (current && (distraction || moment) && app.innerHTML && waitsForVoice(current, distraction ? distractionLatchedAt : momentShownAt)) {
-    return app.innerHTML;
-  }
   overlayPlacement = distraction || moment ? "interrupt" : "corner";
   if (distraction) {
     return renderDistractionOverlay(current as CurrentSession);
   }
   return moment ? renderMomentOverlay(current as CurrentSession) : renderCornerOverlay(current);
-}
-
-/** True while a card's voice may still come: the card is drawn again once the line starts
- *  (main.ts redraws on it) or the wait runs out. A break's end plays nothing, and nothing plays
- *  with no voice picked or reminders muted. */
-function waitsForVoice(current: CurrentSession, since: number): boolean {
-  const left = since + CARD_VOICE_WAIT - Date.now();
-  if (
-    left <= 0 ||
-    renderInterruptVoice(since) ||
-    current.pomodoro?.phase === "break_over" ||
-    settings.voice_profile === "none" ||
-    roundOverMuted(current)
-  ) {
-    return false;
-  }
-  voiceWait = window.setTimeout(render, left);
-  return true;
 }
 
 function renderCornerOverlay(current: CurrentSession | null): string {
@@ -196,7 +168,7 @@ function renderMomentOverlay(current: CurrentSession): string {
           ${Array.from({ length: pomodoro.rounds }, (_, index) => `<span class="tomato ${index < pomodoro.round ? "is-done" : ""} ${index === pomodoro.round - 1 ? "is-new" : ""}"></span>`).join("")}
         </div>
         <p class="moment-focused"><b>${escapeHtml(formatHours(focused))}</b> focused</p>
-        ${renderInterruptVoice(momentShownAt)}
+        ${renderInterruptVoice(current, momentShownAt)}
         <div class="moment-gap"></div>
       </section>
       <div class="interrupt-actions moment-actions">
@@ -214,7 +186,7 @@ function renderDistractionOverlay(current: CurrentSession): string {
       <section class="state-slab interrupt-alert">
         <p class="interrupt-kicker">${phone ? "Phone or watch in view" : "Distraction"}</p>
         <h2>${phone ? "Your phone or watch is out." : `You opened ${escapeHtml(name)}.`}</h2>
-        ${renderInterruptVoice()}
+        ${renderInterruptVoice(current)}
         <div class="interrupt-task">
           <strong>${escapeHtml(current.goal)}</strong>
           <span><span class="interrupt-time">${liveTimer(current).label}</span> left</span>
@@ -229,30 +201,33 @@ function renderDistractionOverlay(current: CurrentSession): string {
 }
 
 /** The voice that spoke for this card: an orb that is the play button, with bars while it
- *  speaks, and the line under the speaker's name. Nothing when no voice spoke for this card
- *  (no voice picked, or no line generated yet). A line can land a moment before the card. */
-export function renderInterruptVoice(since = distractionLatchedAt): string {
+ *  speaks, and the line under the speaker's name. A line can land a moment before the card.
+ *  Until it does the row is there empty, so the card shows at once and keeps its size when the
+ *  line fills in; with no voice picked or reminders muted no line comes, and there is no row. */
+export function renderInterruptVoice(current: CurrentSession, since = distractionLatchedAt): string {
   const voice = overlayVoice;
-  if (!voice || voice.at < since - 5000) {
-    return "";
+  if (voice && voice.at >= since - 5000) {
+    return renderVoiceRow(voice);
   }
-  return renderVoiceRow(voice);
+  return settings.voice_profile === "none" || roundOverMuted(current) ? "" : renderVoiceRow(null);
 }
 
-/** The orb (play, or bars while speaking) and the line under the speaker's name. */
-export function renderVoiceRow(voice: NudgeVoice): string {
-  const speaking = voice.speaking;
+/** The orb (play, or bars while speaking) and the line under the speaker's name; without a
+ *  voice, the same row with nothing to play yet. */
+export function renderVoiceRow(voice: NudgeVoice | null): string {
+  const speaking = voice?.speaking ?? false;
+  const orb = voice ? `data-action="${speaking ? "nudge-stop" : "nudge-replay"}" aria-label="${speaking ? "Stop" : "Play the line again"}"` : "disabled";
   return `
     <div class="interrupt-voice ${speaking ? "is-speaking" : ""}">
-      <button class="voice-orb" type="button" data-action="${speaking ? "nudge-stop" : "nudge-replay"}" aria-label="${speaking ? "Stop" : "Play the line again"}">
+      <button class="voice-orb" type="button" ${orb}>
         <span class="voice-orb-core">
           <svg class="voice-orb-play" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1v10L11 6z" fill="currentColor"/></svg>
           <span class="voice-orb-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         </span>
       </button>
       <div class="interrupt-voice-text">
-        <p class="interrupt-voice-who">${escapeHtml(voice.voice)} ${voice.failed ? "couldn't play this line" : speaking ? "is speaking" : "said"}</p>
-        <p class="interrupt-voice-line">“${escapeHtml(voice.line)}”</p>
+        <p class="interrupt-voice-who">${voice ? `${escapeHtml(voice.voice)} ${voice.failed ? "couldn't play this line" : speaking ? "is speaking" : "said"}` : ""}</p>
+        <p class="interrupt-voice-line">${voice ? `“${escapeHtml(voice.line)}”` : ""}</p>
       </div>
     </div>
   `;
