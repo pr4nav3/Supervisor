@@ -165,7 +165,7 @@
   position: relative;
   width: 42px;
   height: 38px;
-  border: 2.5px solid var(--sv-ink);
+  border: 2.5px solid var(--sv-colored-ink);
   border-radius: 50% 50% 46% 46%;
 }
 
@@ -176,7 +176,7 @@
   width: 10px;
   height: 9px;
   margin-left: -5px;
-  border: 2px solid var(--sv-ink);
+  border: 2px solid var(--sv-colored-ink);
   border-radius: 3px;
   background: var(--sv-green);
   content: "";

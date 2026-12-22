@@ -37,10 +37,6 @@
   color: var(--sv-ink);
 }
 
-.session-over-card .state-slab.interrupt-alert .interrupt-voice-who {
-  color: var(--sv-muted);
-}
-
 .session-over-card .state-slab.interrupt-alert .interrupt-voice-line {
   color: var(--sv-ink);
 }
@@ -51,8 +47,7 @@
 }
 
 /* While the line plays the orb is green here too, as on every other card. */
-.session-over-card .interrupt-voice.is-speaking .voice-orb-core,
-[data-theme="dark"] .session-over-card .interrupt-voice.is-speaking .voice-orb-core {
+.session-over-card .interrupt-voice.is-speaking .voice-orb-core {
   background: var(--sv-green);
   color: var(--sv-colored-ink);
 }
@@ -199,13 +194,6 @@
   border-radius: 6px;
 }
 
-/* Only the session timer window is ever this narrow (the main window's minimum is 920 wide). */
-@media (max-width: 900px) {
-  .overlay-slab h2 {
-    font-size: 1.45rem;
-  }
-}
-
 .state-slab,
 .state-slab :is(h2, p, .eyebrow, .report-meta):not(.webcam-waiting),
 .preflight-disclosure[open] summary,
@@ -216,8 +204,6 @@
 .span-card :is(.eyebrow, .span-value, .span-caption),
 .voice-card.selected,
 .voice-card.selected :is(strong, p, span, canvas, svg),
-.webcam-stage > h2,
-.webcam-stage > p,
 .primary,
 .danger,
 .voice-preview-play,
@@ -225,16 +211,11 @@
 .feedback-toast,
 .tabs button.active,
 .rule-chip-distracting,
-.chips span,
 .overlay-pause,
 .overlay-marks .mark-distraction,
 .interrupt-alert,
 .interrupt-alert :is(h2, p, .interrupt-kicker) {
   color: var(--sv-colored-ink);
-}
-
-.state-slab .empty {
-  color: var(--sv-ink);
 }
 
 :is(.timeline-bar, .mini-timeline) .state-focused,
