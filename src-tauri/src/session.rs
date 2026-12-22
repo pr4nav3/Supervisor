@@ -166,13 +166,13 @@ impl SessionManager {
     }
 
     /// Saves the rules and applies them to the running session from its next sample.
-    pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> RulesSaved {
-        let rules = clean_rules(rules);
+    pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> Result<RulesSaved, String> {
+        let rules = checked_rules(rules)?;
         self.save_rules(rules.clone());
         if let Some(session) = self.current.as_mut() {
             session.set_rules(rules.clone(), now, self.storage.as_ref());
         }
-        RulesSaved { rules }
+        Ok(RulesSaved { rules })
     }
 
     pub fn site_names(&self) -> HashMap<String, String> {
@@ -220,10 +220,12 @@ impl SessionManager {
             .iter()
             .map(|rule| (rule.target.key().to_string(), rule.value.to_lowercase()))
             .collect();
-        self.storage()?.review_session(id, &keys, &work)?;
         let mut rules = self.rules();
         rules.extend(distractions);
-        let saved = self.update_rules(rules, now);
+        // Refused before anything is written.
+        let rules = checked_rules(rules)?;
+        self.storage()?.review_session(id, &keys, &work)?;
+        let saved = self.update_rules(rules, now)?;
         self.refresh_history();
         Ok(saved)
     }
@@ -408,14 +410,13 @@ impl SessionManager {
     }
 
     /// The window in front becomes a distraction, for good.
-    pub fn flag_current(&mut self, now: Duration) -> SessionSnapshot {
-        let Some(session) = self.current.as_mut() else {
-            return self.snapshot(now);
-        };
-        if let Some(rules) = session.flag_current(now, self.storage.as_ref()) {
-            self.save_rules(rules);
+    pub fn flag_current(&mut self, now: Duration) -> Result<SessionSnapshot, String> {
+        if let Some(session) = self.current.as_mut() {
+            if let Some(rules) = session.flag_current(now, self.storage.as_ref())? {
+                self.save_rules(rules);
+            }
         }
-        self.snapshot(now)
+        Ok(self.snapshot(now))
     }
 
     /// The card's Allow once: its own distraction (`rule`) stops counting until the session
@@ -1053,13 +1054,14 @@ impl Session {
     }
 
     /// The window in front joins the distractions. Returns the rules to persist.
-    fn flag_current(&mut self, now: Duration, storage: Option<&SessionStorage>) -> Option<Vec<AppRule>> {
-        let (focus, rule) = self.current_rule()?;
+    fn flag_current(&mut self, now: Duration, storage: Option<&SessionStorage>) -> Result<Option<Vec<AppRule>>, String> {
+        let Some((focus, rule)) = self.current_rule() else {
+            return Ok(None);
+        };
+        self.rules = checked_rules([vec![rule.clone()], self.rules.clone()].concat())?;
         self.exceptions.retain(|exception| !exception.matches(&focus.activity));
-        self.rules.insert(0, rule.clone());
-        self.rules = keep_current_rules(std::mem::take(&mut self.rules));
         self.remark_current(&focus, Some(rule), now, storage, "marked_distracting", None);
-        Some(self.rules.clone())
+        Ok(Some(self.rules.clone()))
     }
 
     /// The window in front is allowed until the session ends; the rule stays for next time.
@@ -1896,9 +1898,17 @@ fn clean_rules(rules: Vec<AppRule>) -> Vec<AppRule> {
             })
             .collect(),
     )
-    .into_iter()
-    .take(100)
-    .collect()
+}
+
+const MAX_RULES: usize = 100;
+
+/// `clean_rules`, refused past `MAX_RULES` rather than cut short without a word.
+fn checked_rules(rules: Vec<AppRule>) -> Result<Vec<AppRule>, String> {
+    let rules = clean_rules(rules);
+    if rules.len() > MAX_RULES {
+        return Err("That's the most distractions Supervisor can keep.".to_string());
+    }
+    Ok(rules)
 }
 
 /// The first rule per target wins; rules naming a browser are dropped (browsers are Neutral).
@@ -1983,7 +1993,7 @@ mod tests {
 
         manager.start(input("Now", Strictness::Normal), seconds(100));
         record(&mut manager, sample("Notion", "Plan", 0.0), seconds(100));
-        manager.flag_current(seconds(110));
+        manager.flag_current(seconds(110)).unwrap();
         assert!(manager.rules().iter().any(|rule| rule.value == "notion"));
         // The past session keeps its 60s of work; only this session judges Notion from now.
         assert_eq!(manager.history()[0].focus_seconds, 60);
@@ -2073,7 +2083,7 @@ mod tests {
         manager.start(input("Mark", Strictness::Normal), seconds(0));
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(10));
-        manager.flag_current(seconds(12));
+        manager.flag_current(seconds(12)).unwrap();
         let id = manager.snapshot(seconds(12)).current.unwrap().id;
         manager.stop(seconds(20));
         let report = manager.session_report(id).unwrap();
@@ -2689,7 +2699,7 @@ mod tests {
                     }
                     11 => {
                         match next(2) {
-                            0 => manager.flag_current(t),
+                            0 => manager.flag_current(t).unwrap(),
                             _ => manager.allow_current_for_session(None, t),
                         };
                     }
@@ -2698,7 +2708,7 @@ mod tests {
                     }
                     13 => {
                         let rules = manager.rules();
-                        manager.update_rules(rules, t);
+                        manager.update_rules(rules, t).unwrap();
                     }
                     // Webcam readings arrive between ticks, a few a second.
                     14 | 15 => {
@@ -2720,7 +2730,7 @@ mod tests {
                 manager.tick(seconds(now));
             }
             let rules = manager.rules();
-            manager.update_rules(rules, seconds(now));
+            manager.update_rules(rules, seconds(now)).unwrap();
             now += 1;
             // Pauses are cut out: the timeline is the timer's time, not the wall clock's.
             let ran = manager.snapshot(seconds(now)).current.unwrap().elapsed_seconds;
@@ -2926,7 +2936,7 @@ mod tests {
     fn allowing_once_from_the_card_allows_the_whole_chip() {
         let mut manager = test_manager();
         let rules = vec![AppRule::website("netflix.com"), AppRule::app("Netflix"), AppRule::app("Steam")];
-        manager.update_rules(rules, seconds(0));
+        manager.update_rules(rules, seconds(0)).unwrap();
         manager.storage().unwrap().set_rule_names(HashMap::from([
             ("website:netflix.com".to_string(), "Netflix".to_string()),
             ("app:netflix".to_string(), "Netflix".to_string()),
@@ -2976,7 +2986,7 @@ mod tests {
 
         let mut rules = manager.rules();
         rules.push(AppRule::app("slack"));
-        manager.update_rules(rules, seconds(6));
+        manager.update_rules(rules, seconds(6)).unwrap();
         let focus = record(&mut manager, sample("Slack", "General", 0.0), seconds(7)).current.unwrap().focus.unwrap();
         assert!(focus.distracting);
         let id = manager.snapshot(seconds(7)).current.unwrap().id;
@@ -2997,7 +3007,7 @@ mod tests {
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(10));
 
-        let snapshot = manager.flag_current(seconds(11));
+        let snapshot = manager.flag_current(seconds(11)).unwrap();
         let focus = snapshot.current.unwrap().focus.unwrap();
 
         // Marked, but only just arrived as a distraction: the grace runs from here.
@@ -3029,7 +3039,7 @@ mod tests {
 
         let mut rules = manager.rules();
         rules.push(AppRule::app("slack"));
-        manager.update_rules(rules, seconds(101));
+        manager.update_rules(rules, seconds(101)).unwrap();
         let focus = record(&mut manager, sample("Slack", "General", 0.0), seconds(102)).current.unwrap().focus.unwrap();
         assert_eq!(focus.state, FocusState::Suspicious);
         assert!(!focus.should_nudge);
@@ -3158,6 +3168,24 @@ mod tests {
         assert_eq!(code_seconds, 10);
         assert_eq!(gap_seconds, 30);
         assert_eq!(report.idle_seconds, 30);
+    }
+
+    #[test]
+    fn a_hundred_and_first_distraction_is_refused_not_dropped() {
+        let mut manager = test_manager();
+        let full: Vec<AppRule> = (0..100).map(|i| AppRule::app(&format!("game{i}"))).collect();
+        let refused = Err("That's the most distractions Supervisor can keep.".to_string());
+        manager.update_rules(full.clone(), seconds(0)).expect("a hundred fit");
+        manager.start(input("Focus", Strictness::Normal), seconds(0));
+        record(&mut manager, sample("Notes", "Plan", 0.0), seconds(1));
+        assert_eq!(manager.flag_current(seconds(2)).map(|_| ()), refused);
+        let flagged = manager.rules();
+        // The next Settings save sends the list back as it was shown.
+        manager.update_rules(flagged.clone(), seconds(3)).expect("same list");
+        assert_eq!(manager.rules(), flagged, "a save drops nothing");
+        let over = [full.clone(), vec![AppRule::app("one more")]].concat();
+        assert_eq!(manager.update_rules(over, seconds(4)).map(|_| ()), refused);
+        assert_eq!(manager.rules(), full);
     }
 
     #[test]
@@ -3421,7 +3449,7 @@ mod tests {
     #[test]
     fn two_programs_with_one_name_are_two_apps_and_keep_their_keys() {
         let mut manager = test_manager();
-        manager.update_rules(vec![AppRule::app("app")], seconds(0));
+        manager.update_rules(vec![AppRule::app("app")], seconds(0)).unwrap();
         manager.start(input("Focus", Strictness::Normal), seconds(0));
         let alpha = ActivitySample {
             process_path: "/Vendors/Alpha/App.app".to_string(),
@@ -3677,7 +3705,7 @@ mod tests {
     fn an_allowance_from_the_card_can_be_taken_back_from_the_chip() {
         let mut manager = test_manager();
         manager.start(input("A", Strictness::Strict), seconds(0));
-        manager.update_rules(vec![AppRule::app("Notepad")], seconds(0));
+        manager.update_rules(vec![AppRule::app("Notepad")], seconds(0)).unwrap();
         for t in 1..=40 {
             record(&mut manager, sample("Notepad", "x", 0.0), seconds(t));
         }
@@ -3694,7 +3722,7 @@ mod tests {
     fn allow_once_allows_the_cards_distraction_not_the_window_in_front() {
         let mut manager = test_manager();
         manager.start(input("A", Strictness::Strict), seconds(0));
-        manager.update_rules(vec![AppRule::app("TextEdit"), AppRule::website("youtube.com")], seconds(0));
+        manager.update_rules(vec![AppRule::app("TextEdit"), AppRule::website("youtube.com")], seconds(0)).unwrap();
         for t in 1..=40 {
             record(&mut manager, sample("TextEdit", "x", 0.0), seconds(t));
         }
