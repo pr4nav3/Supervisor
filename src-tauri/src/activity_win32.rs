@@ -1,5 +1,5 @@
 use crate::activity::{ActivitySample, Bounds, BrowserRead, CapturePermissions};
-use crate::app_identity::{host_script, host_script_label, is_shared_host, windows_identity, VersionNames};
+use crate::app_identity::{file_stem, host_script, host_script_label, is_shared_host, windows_identity, VersionNames};
 use crate::website::is_browser;
 use super::activity_normalize::{
     app_label, app_name_from_process_path, classify_foreground_surface, is_inside_dir,
@@ -65,14 +65,10 @@ pub(super) fn running_app_labels(keys: &[String]) -> HashMap<String, String> {
         loop {
             let end = entry.szExeFile.iter().position(|&unit| unit == 0).unwrap_or(entry.szExeFile.len());
             let exe = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            let key = std::path::Path::new(&exe)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or(&exe)
-                .to_lowercase();
+            let key = file_stem(&exe).to_lowercase();
             if wanted.contains(key.as_str()) && !labels.contains_key(&key) {
                 if let Some(path) = query_process_path(entry.th32ProcessID) {
-                    let label = cached_app_label(&path, &key, entry.th32ProcessID);
+                    let label = cached_program(&path, &key, entry.th32ProcessID).label;
                     labels.insert(key, label);
                 }
             }
@@ -99,13 +95,6 @@ pub fn capture_current(
     if hwnd.0.is_null() {
         return Err("no foreground window".to_string());
     }
-
-    // A foreground window nobody can see (cloaked while a packaged app switches, minimized
-    // with its button, or hidden: Arc's sign-in does this) is like the desktop: the window
-    // the user came from keeps the time, instead of writing the minutes off as unknown.
-    let unseen = is_cloaked(hwnd)
-        || unsafe { IsIconic(hwnd) }.as_bool()
-        || !unsafe { IsWindowVisible(hwnd) }.as_bool();
 
     let window_class = class_name(hwnd);
     let raw_title = read_wide_string(|buffer| unsafe { GetWindowTextW(hwnd, buffer) });
@@ -135,9 +124,12 @@ pub fn capture_current(
             .and_then(|dir| dir.strip_suffix("\\SystemApps"))
             .is_some_and(|windows| is_inside_dir(&process_path, &format!("{windows}\\System32"))),
         display_off,
+        unseen: is_cloaked(hwnd)
+            || unsafe { IsIconic(hwnd) }.as_bool()
+            || !unsafe { IsWindowVisible(hwnd) }.as_bool(),
     });
 
-    let shell_surface = unseen || match disposition {
+    let shell_surface = match disposition {
         ForegroundDisposition::NoSample => {
             return Err("foreground surface is not classifiable".to_string());
         }
@@ -341,10 +333,6 @@ fn cached_program(process_path: &str, app_name: &str, process_id: u32) -> Progra
     }
     programs.insert(process_path.to_string(), program.clone());
     program
-}
-
-fn cached_app_label(process_path: &str, app_name: &str, process_id: u32) -> String {
-    cached_program(process_path, app_name, process_id).label
 }
 
 /// Windows resolves the localized display name of a packaged app from its AUMID.
@@ -731,7 +719,7 @@ mod tests {
         let program = cached_program(&path, &name, pid);
         assert_eq!(program.aumid, None);
         let identity = windows_identity(&path, None, program.version.as_ref(), None);
-        assert!(identity.starts_with("path:") || identity.starts_with("exe:"), "{identity}");
+        assert_eq!(identity, crate::app_identity::fallback_identity(&path, &name), "{:?}", program.version);
     }
 
     #[test]

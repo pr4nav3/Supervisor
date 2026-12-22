@@ -1,14 +1,17 @@
 //! Pure normalization and surface classification for activity samples (all platforms).
 
+use crate::app_identity::file_stem;
+
 /// Zero-width spaces and bidi marks: macOS app names carry a leading U+200E ("‎WhatsApp").
 /// The zero-width joiner stays: it holds emoji sequences together.
 const ZERO_WIDTH_CHARS: [char; 5] = ['\u{200b}', '\u{200c}', '\u{200e}', '\u{200f}', '\u{feff}'];
 
+/// Every browser `website::BROWSERS` knows that puts its name after the page's. A key matches
+/// any program name containing it ("firefox" is also "Firefox Developer Edition"). Safari puts
+/// nothing after the page title.
 const BROWSER_EXE_SUFFIXES: &[(&str, &[&str])] = &[
-    (
-        "chrome",
-        &[" - Google Chrome", " — Google Chrome", " - Chromium", " — Chromium"],
-    ),
+    ("chrome", &[" - Google Chrome", " — Google Chrome"]),
+    ("chromium", &[" - Chromium", " — Chromium"]),
     (
         // "msedge" on Windows; the macOS app is "Microsoft Edge".
         "edge",
@@ -19,11 +22,27 @@ const BROWSER_EXE_SUFFIXES: &[(&str, &[&str])] = &[
             " — Microsoft\u{200B} Edge",
         ],
     ),
-    ("firefox", &[" — Mozilla Firefox", " - Mozilla Firefox"]),
+    (
+        "firefox",
+        &[
+            " — Mozilla Firefox",
+            " - Mozilla Firefox",
+            " — Firefox Developer Edition",
+            " - Firefox Developer Edition",
+            " — Firefox Nightly",
+            " - Firefox Nightly",
+        ],
+    ),
+    ("librewolf", &[" — LibreWolf", " - LibreWolf"]),
+    ("waterfox", &[" — Waterfox", " - Waterfox"]),
+    ("floorp", &[" — Floorp", " - Floorp"]),
     ("zen", &[" — Zen Browser", " - Zen Browser"]),
     ("brave", &[" - Brave", " — Brave"]),
     ("opera", &[" - Opera", " — Opera", " - Opera GX", " — Opera GX"]),
     ("arc", &[" - Arc", " — Arc"]),
+    ("vivaldi", &[" - Vivaldi", " — Vivaldi"]),
+    ("duckduckgo", &[" - DuckDuckGo", " — DuckDuckGo"]),
+    ("orion", &[" - Orion", " — Orion"]),
 ];
 
 /// "New Tab" stays: attribution recognizes it as a browser page.
@@ -53,10 +72,14 @@ pub struct RawForegroundIdentity {
     /// The console display is off (power timeout, Win+L without a lock, the screen's own
     /// button). Nobody can see the window in front, so it earns nothing, like the lock screen.
     pub display_off: bool,
+    /// Nobody can see the window: cloaked while a packaged app switches, minimized with its
+    /// button, or hidden (Arc's sign-in does this). Like the desktop, the window the user came
+    /// from keeps the time, instead of writing the minutes off as unknown.
+    pub unseen: bool,
 }
 
 pub fn classify_foreground_surface(identity: &RawForegroundIdentity) -> ForegroundDisposition {
-    let exe = exe_stem_lower(&identity.exe_name);
+    let exe = file_stem(&identity.exe_name).to_ascii_lowercase();
     let class = identity.window_class.as_str();
     let title = normalize_title_text(&identity.window_title);
 
@@ -70,6 +93,10 @@ pub fn classify_foreground_surface(identity: &RawForegroundIdentity) -> Foregrou
 
     if exe == "lockapp" || exe == "logonui" || exe == "credentialuibroker" {
         return ForegroundDisposition::NoSample;
+    }
+
+    if identity.unseen {
+        return ForegroundDisposition::ShellSurface;
     }
 
     // ShellHost is a Windows shell process under System32, outside SystemApps.
@@ -96,11 +123,7 @@ pub fn classify_foreground_surface(identity: &RawForegroundIdentity) -> Foregrou
 
 /// macOS system UI runs from the CoreServices folder. Finder folders stay real windows.
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-pub fn classify_macos_surface(
-    app_path: &str,
-    window_title: Option<&str>,
-    core_services: &str,
-) -> ForegroundDisposition {
+pub fn classify_macos_surface(app_path: &str, core_services: &str) -> ForegroundDisposition {
     let at = |bundle: &str| {
         let dir = format!("{}/{bundle}", core_services.trim_end_matches('/'));
         app_path.eq_ignore_ascii_case(&dir) || is_inside_dir(app_path, &dir)
@@ -117,7 +140,6 @@ pub fn classify_macos_surface(
     if at("Finder.app") {
         return ForegroundDisposition::Sample;
     }
-    let _ = window_title;
     ForegroundDisposition::ShellSurface
 }
 
@@ -152,7 +174,7 @@ pub fn normalize_title_for_browser(exe_name: &str, raw_title: &str) -> Option<St
 }
 
 fn strip_browser_suffix_for_exe(exe_name: &str, title: &str) -> String {
-    let exe_key = exe_stem_lower(exe_name);
+    let exe_key = file_stem(exe_name).to_ascii_lowercase();
     let normalized_title = strip_zero_width(title);
 
     for (browser_key, suffixes) in BROWSER_EXE_SUFFIXES {
@@ -219,15 +241,9 @@ fn strip_profile_browser_suffix(title: &str, browser_key: &str) -> Option<String
 }
 
 pub fn app_name_from_process_path(path: &str, fallback_class: &str) -> String {
-    let trimmed = path.trim();
-    if !trimmed.is_empty() {
-        if let Some(name) = std::path::Path::new(trimmed)
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .filter(|stem| !stem.is_empty())
-        {
-            return name.to_owned();
-        }
+    let stem = file_stem(path.trim());
+    if !stem.is_empty() {
+        return stem.to_owned();
     }
 
     if !fallback_class.is_empty() {
@@ -251,7 +267,7 @@ pub fn app_label(app_name: &str, description: Option<&str>) -> String {
     const TERMINALS: &[&str] = &[
         "cmd", "powershell", "pwsh", "windowsterminal", "wt", "conhost", "openconsole", "terminal",
     ];
-    let stem = exe_stem_lower(app_name);
+    let stem = file_stem(app_name).to_ascii_lowercase();
     if TERMINALS.contains(&stem.as_str()) {
         return "Terminal".to_string();
     }
@@ -264,14 +280,6 @@ pub fn app_label(app_name: &str, description: Option<&str>) -> String {
         .filter(|description| !description.is_empty())
         .unwrap_or(app_name)
         .to_string()
-}
-
-fn exe_stem_lower(exe_name: &str) -> String {
-    let stem = std::path::Path::new(exe_name)
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or(exe_name);
-    stem.to_ascii_lowercase()
 }
 
 pub fn strip_zero_width(value: &str) -> String {
@@ -309,8 +317,25 @@ mod tests {
             ),
             Some("Inbox".to_string())
         );
+        assert_eq!(normalize_title_for_browser("chromium.exe", "Plan.md - Chromium").as_deref(), Some("Plan.md"));
+        assert_eq!(normalize_title_for_browser("firefox.exe", "Docs — Firefox Developer Edition").as_deref(), Some("Docs"));
+        assert_eq!(normalize_title_for_browser("librewolf.exe", "Docs — LibreWolf").as_deref(), Some("Docs"));
+        assert_eq!(normalize_title_for_browser("vivaldi.exe", "Docs - Vivaldi").as_deref(), Some("Docs"));
         // Nothing left but a placeholder: the title stays whole.
         assert_eq!(normalize_title_for_browser("chrome.exe", "Untitled - Google Chrome").as_deref(), Some("Untitled - Google Chrome"));
+    }
+
+    #[test]
+    fn an_edge_new_tab_is_one_whatever_its_profile_is_called() {
+        for raw in [
+            "New tab - Microsoft\u{200B} Edge",
+            "New tab - Profile 1 - Microsoft\u{200B} Edge",
+            "New tab - Profile - Microsoft\u{200B} Edge",
+            "New tab - Work - Microsoft\u{200B} Edge",
+        ] {
+            let title = normalize_title_for_browser("msedge.exe", raw).expect("a title");
+            assert!(crate::website::is_new_tab_title(&title), "{raw} -> {title}");
+        }
     }
 
     #[test]
@@ -327,6 +352,10 @@ mod tests {
         assert_eq!(normalize_title_for_browser("Microsoft Edge", "Inbox - Microsoft Edge").as_deref(), Some("Inbox"));
         assert_eq!(normalize_title_for_browser("Brave Browser", "Rust - Brave").as_deref(), Some("Rust"));
         assert_eq!(normalize_title_for_browser("Firefox", "Docs — Mozilla Firefox").as_deref(), Some("Docs"));
+        assert_eq!(
+            normalize_title_for_browser("Firefox Developer Edition", "Docs — Firefox Developer Edition").as_deref(),
+            Some("Docs")
+        );
         // Safari puts nothing after the page title.
         assert_eq!(normalize_title_for_browser("Safari", "Start Page").as_deref(), Some("Start Page"));
         // A page whose own title mentions the browser keeps it.
@@ -344,6 +373,7 @@ mod tests {
             is_system_app,
             is_system_shell: exe.eq_ignore_ascii_case("ShellHost.exe"),
             display_off: false,
+            unseen: false,
         }
     }
 
@@ -408,6 +438,20 @@ mod tests {
     }
 
     #[test]
+    fn a_window_nobody_can_see_keeps_the_previous_one_but_never_hides_a_locked_or_dark_screen() {
+        let mut code = identity("Code.exe", "Chrome_WidgetWin_1", "main.rs", false);
+        code.unseen = true;
+        assert_eq!(classify_foreground_surface(&code), ForegroundDisposition::ShellSurface);
+        code.display_off = true;
+        assert_eq!(classify_foreground_surface(&code), ForegroundDisposition::NoSample);
+        for exe in ["LockApp.exe", "LogonUI.exe"] {
+            let mut lock = identity(exe, "Windows.UI.Core.CoreWindow", "", true);
+            lock.unseen = true;
+            assert_eq!(classify_foreground_surface(&lock), ForegroundDisposition::NoSample, "{exe}");
+        }
+    }
+
+    #[test]
     fn lock_screen_is_no_sample() {
         assert_eq!(
             classify_foreground_surface(&identity("LockApp.exe", "Windows.UI.Core.CoreWindow", "", true)),
@@ -418,28 +462,12 @@ mod tests {
     #[test]
     fn macos_system_ui_is_a_shell_surface_but_apps_and_finder_folders_are_not() {
         let core = "/System/Library/CoreServices";
-        let classify = |path: &str, title: Option<&str>| classify_macos_surface(path, title, core);
-        assert_eq!(
-            classify("/System/Library/CoreServices/Dock.app", None),
-            ForegroundDisposition::ShellSurface
-        );
-        assert_eq!(
-            classify("/System/Library/CoreServices/Finder.app", Some("Downloads")),
-            ForegroundDisposition::Sample
-        );
-        // No permission to read the title: still a folder window, never the previous app's time.
-        assert_eq!(
-            classify("/System/Library/CoreServices/Finder.app", None),
-            ForegroundDisposition::Sample
-        );
-        assert_eq!(
-            classify("/System/Library/CoreServices/loginwindow.app", None),
-            ForegroundDisposition::NoSample
-        );
-        assert_eq!(
-            classify("/Applications/Safari.app", Some("Docs")),
-            ForegroundDisposition::Sample
-        );
+        let classify = |path: &str| classify_macos_surface(path, core);
+        assert_eq!(classify("/System/Library/CoreServices/Dock.app"), ForegroundDisposition::ShellSurface);
+        // A folder window, whether or not its title can be read: never the previous app's time.
+        assert_eq!(classify("/System/Library/CoreServices/Finder.app"), ForegroundDisposition::Sample);
+        assert_eq!(classify("/System/Library/CoreServices/loginwindow.app"), ForegroundDisposition::NoSample);
+        assert_eq!(classify("/Applications/Safari.app"), ForegroundDisposition::Sample);
     }
 
     #[test]
@@ -454,7 +482,8 @@ mod tests {
 
     #[test]
     fn idle_tick_wraparound_uses_wrapping_sub() {
-        assert_eq!(idle_elapsed_seconds(0xffff_0000, 0xffff_bb80), 48.0);
+        // Input 1 s before the 49.7-day tick counter wrapped, read 47 s after it.
+        assert_eq!(idle_elapsed_seconds(0xffff_fc18, 47_000), 48.0);
     }
 
     #[test]

@@ -39,6 +39,10 @@ const BROWSERS: &[&str] = &[
     "zen browser",
     "orion",
     "duckduckgo",
+    // Firefox forks, by the same name on Windows (librewolf.exe) and macOS.
+    "librewolf",
+    "waterfox",
+    "floorp",
 ];
 
 /// Browser New Tab titles, after the browser-name suffix is stripped. Safari calls it Start Page.
@@ -127,8 +131,10 @@ pub fn is_browser(app_id: &str) -> bool {
     BROWSERS.contains(&crate::app_identity::stem(app_id))
 }
 
+/// Edge puts the profile's name after the page's ("New tab - Work"), so the first part decides.
 pub fn is_new_tab_title(title: &str) -> bool {
-    NEW_TAB_TITLES.iter().any(|known| title.trim().eq_ignore_ascii_case(known))
+    let page = title.split(" - ").next().unwrap_or(title);
+    NEW_TAB_TITLES.iter().any(|known| page.trim().eq_ignore_ascii_case(known))
 }
 
 pub fn classify_address(text: &str) -> Address {
@@ -149,9 +155,11 @@ pub fn classify_address(text: &str) -> Address {
     let parsed = parsed.filter(|url| is_known_scheme(url.scheme()));
     let (url, typed_without_scheme) = match parsed {
         Some(url) => (url, false),
+        // A login before the host is an email address ("mailto:x@gmail.com" reads as user
+        // "mailto" on gmail.com), not a site.
         None => match Url::parse(&format!("https://{text}")) {
-            Ok(url) => (url, true),
-            Err(_) => return Address::NotAddress,
+            Ok(url) if url.username().is_empty() && url.password().is_none() => (url, true),
+            _ => return Address::NotAddress,
         },
     };
 
@@ -235,7 +243,8 @@ fn is_known_scheme(scheme: &str) -> bool {
 
 fn looks_like_host(host: &Host<&str>) -> bool {
     match host {
-        Host::Domain(domain) => domain.contains('.') || *domain == "localhost",
+        // "Discord.exe", copied from Task Manager, is a program.
+        Host::Domain(domain) => (domain.contains('.') && !domain.ends_with(".exe")) || *domain == "localhost",
         Host::Ipv4(_) | Host::Ipv6(_) => true,
     }
 }
@@ -299,6 +308,9 @@ mod tests {
         assert!(is_browser("safari technology preview"));
         // Zen's exe stem on Windows; without it every site opened in Zen counts as work.
         assert!(is_browser("zen"));
+        for fork in ["librewolf", "waterfox", "floorp"] {
+            assert!(is_browser(fork), "{fork}");
+        }
         assert!(!is_browser("thorium"));
     }
 
@@ -364,6 +376,14 @@ mod tests {
         assert_eq!(classify_address("how to center a div"), Address::NotAddress);
         assert_eq!(classify_address("github"), Address::NotAddress);
         assert_eq!(classify_address(""), Address::NotAddress);
+    }
+
+    #[test]
+    fn program_names_and_email_addresses_are_not_sites() {
+        assert_eq!(classify_address("Discord.exe"), Address::NotAddress);
+        assert_eq!(classify_address("mailto:x@gmail.com"), Address::NotAddress);
+        assert_eq!(classify_address("x@gmail.com"), Address::NotAddress);
+        assert_eq!(website_from_input("mailto:x@gmail.com"), None);
     }
 
     #[test]

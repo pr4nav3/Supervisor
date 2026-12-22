@@ -63,7 +63,7 @@ impl FocusEngine {
         if self
             .place
             .as_ref()
-            .is_none_or(|place| place.kind != activity.kind || place.key != activity.key)
+            .is_none_or(|place| !place.same_place(activity))
         {
             // Leaving a place keeps its clock for a while; coming back inside the cooldown
             // carries on where it left off, the time away not counted, like a hold. Otherwise
@@ -76,8 +76,7 @@ impl FocusEngine {
             });
             let back = match self.left.take() {
                 Some(left)
-                    if left.place.kind == activity.kind
-                        && left.place.key == activity.key
+                    if left.place.same_place(activity)
                         && elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds =>
                 {
                     Some(left)
@@ -357,7 +356,7 @@ impl AppRule {
         text: &str,
         names: &std::collections::HashMap<String, String>,
     ) -> Result<Self, String> {
-        let text = text.trim();
+        let text = without_exe(text.trim());
         if let Some(rule) = known_app(text, names)? {
             return Ok(rule);
         }
@@ -372,7 +371,7 @@ impl AppRule {
         text: &str,
         names: &std::collections::HashMap<String, String>,
     ) -> Result<Self, String> {
-        let text = text.trim();
+        let text = without_exe(text.trim());
         if let Some(rule) = known_app(text, names)? {
             return Ok(rule);
         }
@@ -460,6 +459,13 @@ fn known_app(
     }
 }
 
+/// "Discord.exe", as Task Manager shows it, is the app Discord.
+fn without_exe(text: &str) -> &str {
+    text.rsplit_once('.')
+        .filter(|(stem, extension)| !stem.is_empty() && extension.eq_ignore_ascii_case("exe"))
+        .map_or(text, |(stem, _)| stem)
+}
+
 fn is_plain_name(text: &str) -> bool {
     const SEPARATORS: &[&str] = &[" - ", " — ", " – ", " | ", "/", "\\", ":"];
     text.chars().count() <= 40 && !SEPARATORS.iter().any(|sep| text.contains(sep))
@@ -515,6 +521,22 @@ mod tests {
         assert!(AppRule::app_from_input_with_apps("https://netflix.com/browse", &names).is_err());
         assert!(AppRule::app_from_input_with_apps("Inbox - Gmail", &names).is_err());
         assert!(AppRule::app_from_input_with_apps("   ", &names).is_err());
+    }
+
+    #[test]
+    fn a_program_name_copied_from_task_manager_is_the_app() {
+        let names = std::collections::HashMap::from([("discord".to_string(), "Discord".to_string())]);
+        for rule in [
+            AppRule::from_input_with_apps("Discord.exe", &names),
+            AppRule::app_from_input_with_apps("Discord.EXE", &names),
+        ] {
+            let rule = rule.unwrap();
+            assert_eq!((rule.target, rule.value.as_str()), (RuleTarget::App, "discord"));
+        }
+        // An app not seen yet is still an app, under the name it runs as.
+        let slack = AppRule::from_input_with_apps("Slack.exe", &Default::default()).unwrap();
+        assert_eq!((slack.target, slack.value.as_str()), (RuleTarget::App, "Slack"));
+        assert!(slack.matches(&Activity::app("slack")));
     }
 
     #[test]
