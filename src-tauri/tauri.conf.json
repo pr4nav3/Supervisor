@@ -28,7 +28,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost asset: http://asset.localhost https://asset.localhost; img-src 'self' data: blob:; media-src 'self' asset: http://asset.localhost blob:; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; object-src 'none'; frame-src 'none'",
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost asset: http://asset.localhost; img-src 'self' data:; media-src 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; base-uri 'self'; form-action 'self'; object-src 'none'; frame-src 'none'",
       "assetProtocol": {
         "enable": true,
         "scope": ["$APPLOCALDATA/voice/**"]
@@ -45,6 +45,7 @@
   },
   "bundle": {
     "active": false,
+    "publisher": "Supervisor",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

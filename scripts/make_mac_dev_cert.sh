@@ -7,19 +7,23 @@
 # certificate and survives rebuilds. Dev only: Gatekeeper still blocks it on other Macs, and
 # a release needs a Developer ID certificate from the Apple Developer Program.
 #
-# The certificate lives in its own keychain (supervisor-dev) with a known password, so
-# codesign never asks for the login password: a frozen worker has hundreds of files to sign.
+# The certificate lives in its own keychain (supervisor-dev), so codesign never asks for the
+# login password: a frozen worker has hundreds of files to sign. Its password comes from
+# SUPERVISOR_KEYCHAIN_PASSWORD, and the keychain is locked again when this script ends; unlock it
+# with `security unlock-keychain supervisor-dev.keychain-db` before a signed build
+# (scripts/release-mac.sh does this itself).
 #
 # Releases are signed with this same certificate, so it exists once, ever: on a new Mac,
 # import the backup instead (notes/plans/distribution.md). Running this there mints a different one.
 #
-#   sh scripts/make_mac_dev_cert.sh          # creates "Supervisor Dev"
+#   SUPERVISOR_KEYCHAIN_PASSWORD=... sh scripts/make_mac_dev_cert.sh   # creates "Supervisor Dev"
 #   npm run bundle:mac-dev                   # debug Supervisor.app signed with it
 set -eu
 
 NAME="${1:-Supervisor Dev}"
 KEYCHAIN="$HOME/Library/Keychains/supervisor-dev.keychain-db"
-PASSWORD="supervisor-dev"
+PASSWORD="${SUPERVISOR_KEYCHAIN_PASSWORD:-}"
+[ -n "$PASSWORD" ] || { echo "set SUPERVISOR_KEYCHAIN_PASSWORD to the supervisor-dev keychain's password (a new one if the keychain does not exist yet)" >&2; exit 1; }
 
 if [ ! -f "$KEYCHAIN" ]; then
   security create-keychain -p "$PASSWORD" "$KEYCHAIN"
@@ -27,6 +31,8 @@ if [ ! -f "$KEYCHAIN" ]; then
   security set-keychain-settings "$KEYCHAIN"
 fi
 security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"; security lock-keychain "$KEYCHAIN"' EXIT
 # Put it on the search list once, ahead of login, so codesign finds the identity by name.
 if ! security list-keychains -d user | grep -q "supervisor-dev.keychain-db"; then
   # shellcheck disable=SC2046
@@ -37,9 +43,6 @@ if security find-certificate -c "$NAME" "$KEYCHAIN" >/dev/null 2>&1; then
   echo "'$NAME' is already in $KEYCHAIN"
   exit 0
 fi
-
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
   -keyout "$tmp/key.pem" -out "$tmp/cert.pem" -subj "/CN=$NAME" \

@@ -29,20 +29,35 @@ class VoiceRuntimeManifestTests(unittest.TestCase):
             partial = build_manifest("runtime-1", [mac], partial=True)
             self.assertEqual([runtime["target"] for runtime in partial["runtimes"]], ["macos-arm64"])
 
-    def write_asset(self, root: Path, target: str, executable: str) -> Path:
+    def test_rejects_bad_assets(self) -> None:
+        cases = {
+            "unsupported target": {"target": "linux-x64"},
+            "URL must be HTTPS": {"url": "http://example.invalid/a.zip"},
+            "sha256 must contain": {"sha256": "g" * 64},
+            "bytes must be a positive integer": {"bytes": 0},
+            "executable must be a file at archive root": {"executable": "a/b"},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for message, change in cases.items():
+                with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                    build_manifest("runtime-1", [self.write_asset(root, "windows-x64", "w.exe", change)], partial=True)
+            mac = self.write_asset(root, "macos-arm64", "m")
+            with self.assertRaisesRegex(ValueError, "targets must be unique"):
+                build_manifest("runtime-1", [mac, mac])
+            with self.assertRaisesRegex(ValueError, "version must not be empty"):
+                build_manifest(" ", [mac], partial=True)
+
+    def write_asset(self, root: Path, target: str, executable: str, change: dict | None = None) -> Path:
         path = root / f"{target}.asset.json"
-        path.write_text(
-            json.dumps(
-                {
-                    "target": target,
-                    "url": f"https://example.invalid/{target}.zip",
-                    "sha256": "a" * 64,
-                    "bytes": 123,
-                    "executable": executable,
-                }
-            ),
-            encoding="utf-8",
-        )
+        asset = {
+            "target": target,
+            "url": f"https://example.invalid/{target}.zip",
+            "sha256": "a" * 64,
+            "bytes": 123,
+            "executable": executable,
+        }
+        path.write_text(json.dumps(asset | (change or {})), encoding="utf-8")
         return path
 
 
