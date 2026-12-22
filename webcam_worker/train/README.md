@@ -43,7 +43,7 @@ The model that ships since 2026-12-22 (people holding things; see the last secti
 python held.py fetch && python held.py candidates && python held.py sheets   # then the eye check, into data/held-cache/review.json
 python held.py build
 python dataset.py build held2
-python dataset.py repeat held2 ../models/yolo26s.onnx   # the model to mine hard pictures with: the one shipped before
+python dataset.py repeat held2 runs/distil2-neck/epoch8.onnx   # mine hard pictures with run B, the model shipped before
 python train.py heldB data=$PWD/data/held2/data.yaml epochs=8 close_mosaic=8 save_period=1 freeze=16 distill_model=yolo26x.pt lr0=0.001 batch=8
 python train.py export heldB epoch0
 python evaluate.py held heldB-epoch0 runs/heldB/epoch0.onnx runs/heldB/weights/epoch0.pt

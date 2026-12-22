@@ -49,7 +49,8 @@ def no_distillation_on_held_negatives() -> None:
     """The teacher itself takes a fair share of held pens and earbud cases for phones (23 % and 41 % on
     data/held at 0.15). On a held picture with no phone, the student learns from its labels alone: the
     feature distillation is switched off there, so the teacher's view of a pen as phone-like is not
-    copied. With mosaic on, a batch image is four pictures and only its first one's name is known, so
+    copied. The same for pictures the build marks "nodistil-" (desk phones the teacher cannot see, kept
+    on their human labels). With mosaic on, a batch image is four pictures and only its first one's name is known, so
     run it with mosaic off (close_mosaic=epochs)."""
     import torch
     from ultralytics.nn.distill_model import DistillationModel
@@ -57,9 +58,10 @@ def no_distillation_on_held_negatives() -> None:
     loss, loss_sl2 = DistillationModel.loss, DistillationModel.loss_sl2
 
     def masked_loss(self, batch, preds=None):
-        held = [Path(f).name.startswith("held-") for f in batch["im_file"]]
+        names = [Path(f).name for f in batch["im_file"]]
         has_phone = set(batch["batch_idx"][batch["cls"].view(-1) == 67].long().tolist())
-        self._keep = torch.tensor([0.0 if h and i not in has_phone else 1.0 for i, h in enumerate(held)],
+        off = [n.startswith("nodistil-") or (n.startswith("held-") and i not in has_phone) for i, n in enumerate(names)]
+        self._keep = torch.tensor([0.0 if o else 1.0 for o in off],
                                   device=batch["img"].device).view(-1, 1, 1)
         return loss(self, batch, preds)
 

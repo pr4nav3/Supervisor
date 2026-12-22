@@ -4,7 +4,10 @@
   python dataset.py fetch    downloads everything into data/raw (resumable)
   python dataset.py teacher  runs the teacher over the non-COCO pictures into a cache (CPU is fine)
   python dataset.py build    pseudo-labels, dedupes, splits; writes data/yolo, data/test, data/cocoval
-  python dataset.py build NAME   the training set alone, into data/NAME (tests left as they are)
+  python dataset.py build NAME [SURE] [clear] [phones]   the training set alone, into data/NAME (tests left as they are);
+                                 SURE raises the teacher's phone cut (frames between 0.05 and it are left out);
+                                 clear keeps desk frames with no human phone as negatives when the teacher is unsure;
+                                 phones keeps the phones people drew on desk frames where the teacher sees none
   python dataset.py repeat NAME MODEL.onnx   repeats held negatives in data/NAME, the ones MODEL gets wrong most
 
 Every picture carries all 80 COCO classes, in COCO numbering so the app's detector is
@@ -376,19 +379,24 @@ def oi_items() -> list[dict]:
     return items
 
 
+DOUBTED = 0.36
+
+
 def held_items() -> list[dict]:
     """People holding things that are not phones (pens, remotes, mugs, wallets...), and phones in hands,
     from `held.py` (data/heldtrain/items.json). The run B fine-tune took a pen held at a desk for a phone:
     nothing in training had shown it a pen in a hand as not a phone. A negative's "no phone" comes from its
     source and is kept whatever the teacher says, so phone counts as labelled on it; positives go through
-    the teacher like every other picture outside COCO."""
+    the teacher like every other picture outside COCO. A negative the teacher scores DOUBTED or more is
+    left out: nobody looked at the pool, and of the 49 such pictures about one in eight holds a real
+    phone (mirror selfies, a phone in both hands), which repeated as hard negatives teaches missing phones."""
     file = DATA / "heldtrain" / "items.json"
     if not file.is_file():
         return []
     return [{"path": Path(it["path"]), "boxes": [tuple(b) for b in it["boxes"]], "phone": bool(it["phone"]),
              "original": it["path"], "group": f"held:{it['group']}", "source": f"held-{it['source']}"[:24],
              "labelled": {b[0] for b in it["boxes"]} | (set() if it["phone"] else {PHONE})}
-            for it in json.loads(file.read_text()) if Path(it["path"]).is_file()]
+            for it in json.loads(file.read_text()) if Path(it["path"]).is_file() and (it["phone"] or it["teacher"] < DOUBTED)]
 
 
 # ---------------------------------------------------------------- build
@@ -423,27 +431,38 @@ def teacher_boxes(paths: list[Path]) -> dict[str, list]:
     return {str(p): cache[str(p)] for p in paths}
 
 
-def teacher_phones(items: list[dict]) -> list[dict]:
+def teacher_phones(items: list[dict], sure: float = SURE, human_clear: bool = False, human_phones: bool = False) -> list[dict]:
     """Outside COCO, the phone boxes are the teacher's: every teacher phone at SURE or above. A
     picture is left out when the teacher sees a phone it is unsure of (UNSURE up to SURE), or when a
     phone the source's labellers drew has no sure teacher phone on it. The first attempt kept the
     human boxes once the teacher saw them at 0.1, and the model learned that anything small in a
-    hand is a phone: in one proctoring room people hold laptops, tablets and paper up to the camera."""
+    hand is a phone: in one proctoring room people hold laptops, tablets and paper up to the camera.
+    With human_clear, a desk-webcam frame in which the labellers drew no phone and the teacher is only
+    unsure of one is kept as a picture with no phone: those are pens, paper and books held up, the hard
+    negatives of the app's own view, which leaving them out had removed from training (2026-12-22).
+    With human_phones, a desk-webcam frame keeps the phones its labellers drew even where the teacher
+    sees none: of 40 such frames looked at, 33 held a real phone (at the ear, edge-on, held low), the
+    hard desk phones the teacher misses. Those frames learn from their labels alone (no distillation)."""
     boxes = teacher_boxes([it["path"] for it in items])
     kept, dropped = [], defaultdict(lambda: [0, 0, 0])
     for it in items:
         if True:
             seen = [(b[1:5], b[5]) for b in boxes[str(it["path"])] if b[0] == PHONE and b[5] >= UNSURE]
-            sure = [b for b, c in seen if c >= SURE]
-            unsure = any(c < SURE and all(box_iou(b, x) <= 0.3 for x in sure) for b, c in seen)
-            unmatched = any(all(box_iou(h[1:], x) <= 0.3 for x in sure) for h in it["boxes"] if h[0] == PHONE)
+            confirmed = [b for b, c in seen if c >= sure]
+            unsure = any(c < sure and all(box_iou(b, x) <= 0.3 for x in confirmed) for b, c in seen)
+            unmatched = any(all(box_iou(h[1:], x) <= 0.3 for x in confirmed) for h in it["boxes"] if h[0] == PHONE)
+            if human_clear and unsure and not confirmed and not it["phone"] and it["source"] in STRETCHED:
+                unsure = False
+            if human_phones and unmatched and it["source"] in STRETCHED:
+                drawn = [h[1:] for h in it["boxes"] if h[0] == PHONE and all(box_iou(h[1:], x) <= 0.3 for x in confirmed)]
+                confirmed, unsure, unmatched, it["no_distil"] = confirmed + drawn, False, False, True
             dropped[it["source"]][0] += 1
             dropped[it["source"]][1] += unsure
             dropped[it["source"]][2] += unmatched and not unsure
             if unsure or unmatched:
                 continue
-            it["boxes"] = [b for b in it["boxes"] if b[0] != PHONE] + [(PHONE, *x) for x in sure]
-            it["phone"] = bool(sure)
+            it["boxes"] = [b for b in it["boxes"] if b[0] != PHONE] + [(PHONE, *x) for x in confirmed]
+            it["phone"] = bool(confirmed)
             it["labelled"] = it["labelled"] | {PHONE}
             kept.append(it)
     log("teacher phones, pictures left out (teacher unsure / labelled phone not confirmed): "
@@ -532,7 +551,7 @@ def unstretch(items: list[dict]) -> list[dict]:
 
 
 def place(item: dict, split: str, root: Path, index: int) -> None:
-    name = f"{item['source'][:12]}_{index:06d}"
+    name = ("nodistil-" if item.get("no_distil") else "") + f"{item['source'][:12]}_{index:06d}"
     img_dir, lbl_dir = root / "images" / split, root / "labels" / split
     img_dir.mkdir(parents=True, exist_ok=True)
     lbl_dir.mkdir(parents=True, exist_ok=True)
@@ -546,7 +565,7 @@ def place(item: dict, split: str, root: Path, index: int) -> None:
     (lbl_dir / (name + ".txt")).write_text("\n".join(lines) + ("\n" if lines else ""))
 
 
-def build(name: str = "yolo") -> None:
+def build(name: str = "yolo", sure: float = SURE, human_clear: bool = False, human_phones: bool = False) -> None:
     os.chdir(DATA)  # the teacher's weights download here, not next to the scripts
     rng = random.Random(SEED)
     train_items = []
@@ -597,7 +616,7 @@ def build(name: str = "yolo") -> None:
 
     held_clear = [it for it in train_items if it["source"].startswith("held") and not it["phone"]]
     outside = [it for it in train_items if it["source"] != "coco" and not (it["source"].startswith("held") and not it["phone"])]
-    train_items = [it for it in train_items if it["source"] == "coco"] + held_clear + teacher_phones(outside)
+    train_items = [it for it in train_items if it["source"] == "coco"] + held_clear + teacher_phones(outside, sure, human_clear, human_phones)
     teacher_fill(train_items)
 
     # Split by group (a video, or one photo): 90 % train, 10 % val.
@@ -724,8 +743,8 @@ def main() -> int:
     if len(sys.argv) == 4 and sys.argv[1] == "repeat":
         repeat_held(sys.argv[2], Path(sys.argv[3]))
         return 0
-    if len(sys.argv) == 3 and sys.argv[1] == "build":
-        build(sys.argv[2])
+    if len(sys.argv) in (3, 4, 5, 6) and sys.argv[1] == "build":
+        build(sys.argv[2], *map(float, sys.argv[3:4]), human_clear="clear" in sys.argv[4:], human_phones="phones" in sys.argv[4:])
         return 0
     if len(sys.argv) != 2 or sys.argv[1] not in ("fetch", "build"):
         print(__doc__)
