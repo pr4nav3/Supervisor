@@ -103,7 +103,7 @@ async fn start_session(
     let _ = app.emit(SESSION_START_EVENT, ());
 
     if should_show_status {
-        show_status_window_internal(&app)?;
+        show_status_window(&app);
         show_main_window(&app);
     } else {
         hide_status_window(&app);
@@ -145,7 +145,7 @@ async fn snooze_session(state: State<'_, AppState>) -> Result<SessionSnapshot, S
     Ok(sessions.snooze(now, 5 * 60))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
@@ -164,7 +164,7 @@ fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSna
 
 /// The practice's reminder was answered: the practice is over, and Supervisor comes to the
 /// front so the person sees Getting started finish.
-#[tauri::command]
+#[tauri::command(async)]
 fn finish_practice(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let snapshot = stop_session(app.clone(), state)?;
     show_main_window(&app);
@@ -254,11 +254,6 @@ async fn dismiss_storage_notice(state: State<'_, AppState>) -> Result<SessionSna
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     Ok(sessions.dismiss_storage_notice(now))
-}
-
-#[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Result<SessionSettings, String> {
-    Ok(sessions(&state).settings())
 }
 
 #[derive(serde::Serialize)]
@@ -557,7 +552,7 @@ async fn update_settings(
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_status_window_enabled(
     enabled: bool,
     app: AppHandle,
@@ -570,14 +565,14 @@ fn set_status_window_enabled(
     let should_show_status = enabled && snapshot.current.is_some();
 
     if should_show_status {
-        show_status_window_internal(&app)?;
+        show_status_window(&app);
     } else {
         hide_status_window(&app);
     }
     Ok(snapshot)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_status_window_on_top(
     enabled: bool,
     app: AppHandle,
@@ -587,10 +582,10 @@ fn set_status_window_on_top(
     let now = state.started_at.elapsed();
     let snapshot = sessions.set_status_window_on_top(enabled, now);
     drop(sessions);
-
-    set_status_window_on_top_internal(&app, enabled)?;
-    if enabled {
-        show_status_window_internal(&app)?;
+    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        if let Err(error) = window.set_always_on_top(enabled) {
+            eprintln!("Could not pin the timer window: {error}");
+        }
     }
     Ok(snapshot)
 }
@@ -695,7 +690,7 @@ async fn generate_voice_clips(
     let worker = state.voice_worker.clone();
     tauri::async_runtime::spawn_blocking(move || voice::generate_clips(app, &worker, input))
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| crate::plain("Generating stopped unexpectedly. Try again.", error))?
 }
 
 #[tauri::command]
@@ -769,8 +764,9 @@ fn list_cameras() -> Vec<String> {
     webcam::camera_names()
 }
 
-/// A session that still wants the camera gets a worker without pictures back.
-#[tauri::command]
+/// A session that still wants the camera gets a worker without pictures back. Off the main
+/// thread: stopping waits for the worker to exit.
+#[tauri::command(async)]
 fn stop_webcam_preview(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     webcam::stop_preview(&state.webcam);
     sync_session_webcam(&app);
@@ -782,9 +778,10 @@ fn stop_webcam_preview(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 fn on_webcam_frame(app: &AppHandle, frame: &webcam::WebcamFrame) {
     // A preview picture between detections repeats the last labels; only a detection is news.
     if frame.error.is_none() && frame.detected {
-        with_sessions(app, |sessions, now| {
-            sessions.record_webcam(frame.phone_in_frame, frame.present, now);
-        });
+        let state = app.state::<AppState>();
+        let mut sessions = sessions(&state);
+        let now = state.started_at.elapsed();
+        sessions.record_webcam(frame.phone_in_frame, frame.present, now);
     }
 }
 
@@ -829,8 +826,6 @@ fn sessions(state: &AppState) -> std::sync::MutexGuard<'_, SessionManager> {
     state.sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// One turn of a background loop. A panic inside is logged and swallowed, so the thread goes on
-/// to its next turn instead of dying with the UI still showing a session nothing tracks.
 /// An error for the screen: `message` is the sentence the person reads; `detail` (an OS or
 /// parser error, a path) goes to log.txt, which Report a problem attaches.
 pub(crate) fn plain(message: &str, detail: impl std::fmt::Display) -> String {
@@ -838,6 +833,8 @@ pub(crate) fn plain(message: &str, detail: impl std::fmt::Display) -> String {
     message.to_string()
 }
 
+/// One turn of a background loop. A panic inside is logged and swallowed, so the thread goes on
+/// to its next turn instead of dying with the UI still showing a session nothing tracks.
 pub(crate) fn guarded(name: &str, body: impl FnOnce()) {
     if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
         let message = payload
@@ -996,7 +993,6 @@ pub fn run() {
             delete_all_history,
             get_history_size,
             dismiss_storage_notice,
-            get_settings,
             get_capture_access,
             open_accessibility_settings,
             open_problem_form,
@@ -1052,26 +1048,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to run Supervisor")
         .run(|app, event| match event {
-            // The main window's X is Quit, on every OS: with no session the app exits; with one,
-            // the main window asks "End this session and quit?" first.
+            // No window closes by itself; see `close_action`.
             tauri::RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
-            } if label == MAIN_WINDOW_LABEL => {
+            } => {
                 api.prevent_close();
-                quit(app);
-            }
-            // The session timer has no close button, but Task View and Alt-Tab offer one on
-            // Windows. It hides the window; a destroyed timer window would mean no cards until a
-            // restart, and the next card or session brings it back.
-            tauri::RunEvent::WindowEvent {
-                label,
-                event: tauri::WindowEvent::CloseRequested { api, .. },
-                ..
-            } if label == OVERLAY_WINDOW_LABEL => {
-                api.prevent_close();
-                hide_status_window(app);
+                close_window(app, &label);
             }
             // A Dock click (or a second launch, which macOS turns into this) shows the window.
             #[cfg(target_os = "macos")]
@@ -1101,6 +1085,9 @@ pub fn run() {
 /// launch does not wait on it; a session starting builds it if that has not happened yet.
 /// Never from a sync command: building a webview there deadlocks on Windows.
 fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    // Launch and a session's start can both get here at once; one builds, the other waits.
+    static BUILDING: Mutex<()> = Mutex::new(());
+    let _building = BUILDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         return Ok(window);
     }
@@ -1192,13 +1179,14 @@ fn take_over_quit_menu(app: &mut tauri::App) -> tauri::Result<()> {
 }
 
 fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&quit])?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&quit_item])?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| tray_action(app, event.id.as_ref()))
+        // Quit is its only item.
+        .on_menu_event(|app, _| quit(app))
         .on_tray_icon_event(|tray, event| {
             if matches!(
                 event,
@@ -1220,20 +1208,16 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// What a tray menu item does. One function so the debug hook can run the same code.
-fn tray_action(app: &AppHandle, id: &str) {
-    if id == "quit" {
-        quit(app);
-    }
-}
-
-/// Debug builds only, for the automation hook: runs a tray menu item by id.
+/// Debug builds only, for the automation hook: clicks the tray's Quit, its only item.
 #[tauri::command]
 async fn automation_tray(id: String, app: AppHandle) -> Result<(), String> {
     if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
         return Err("automation is off".to_string());
     }
-    tray_action(&app, &id);
+    if id != "quit" {
+        return Err(format!("no tray item {id}"));
+    }
+    quit(&app);
     Ok(())
 }
 
@@ -1418,29 +1402,25 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-fn show_status_window_internal(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        let pin = sessions(&app.state::<AppState>()).status_window_on_top();
-        unhide_app(app);
-        let _ = window.unminimize();
-        let _ = window.set_always_on_bottom(false);
-        window
-            .set_always_on_top(pin)
-            .map_err(|error| error.to_string())?;
-        place_status_window(app, None, false)?;
-        window.show().map_err(|error| error.to_string())?;
+/// The session timer in its corner. Called after the session or setting is saved, so a window
+/// that fails is logged rather than reported as the action failing.
+fn show_status_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
+        return;
+    };
+    let pin = sessions(&app.state::<AppState>()).status_window_on_top();
+    unhide_app(app);
+    let _ = window.unminimize();
+    let shown = window
+        .set_always_on_top(pin)
+        .map_err(|error| error.to_string())
+        .and_then(|()| place_status_window(app, None, false))
+        .and_then(|()| window.show().map_err(|error| error.to_string()))
         // The frame can only be measured once it is on screen.
-        place_status_window(app, None, false)?;
+        .and_then(|()| place_status_window(app, None, false));
+    if let Err(error) = shown {
+        eprintln!("Could not show the timer window: {error}");
     }
-    Ok(())
-}
-
-fn set_status_window_on_top_internal(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        let _ = window.set_always_on_bottom(false);
-        window.set_always_on_top(enabled).map_err(|error| error.to_string())?;
-    }
-    Ok(())
 }
 
 fn hide_status_window(app: &AppHandle) {
@@ -1501,15 +1481,42 @@ fn raise_main_window(app: &AppHandle) {
 /// quit?"); its answer comes back as `quit_app`. With no session it quits at once.
 const QUIT_REQUESTED_EVENT: &str = "quit-requested";
 
-fn quit(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let running = sessions(&state).has_current();
-    if !running {
-        app.exit(0);
-        return;
+#[derive(Debug, PartialEq)]
+enum CloseAction {
+    Quit,
+    AskFirst,
+    Hide,
+}
+
+/// What closing a window does. The main window's X is Quit, on every OS. The session timer has
+/// no close button, but Task View and Alt-Tab offer one on Windows: that only hides it, since a
+/// destroyed timer window would mean no cards until a restart, and a close must not turn the
+/// timer off either; the next card or session brings it back.
+fn close_action(label: &str, has_session: bool) -> CloseAction {
+    if label == OVERLAY_WINDOW_LABEL {
+        CloseAction::Hide
+    } else if has_session {
+        CloseAction::AskFirst
+    } else {
+        CloseAction::Quit
     }
-    show_main_window(app);
-    let _ = app.emit(QUIT_REQUESTED_EVENT, ());
+}
+
+fn close_window(app: &AppHandle, label: &str) {
+    let running = sessions(&app.state::<AppState>()).has_current();
+    match close_action(label, running) {
+        CloseAction::Quit => app.exit(0),
+        CloseAction::AskFirst => {
+            show_main_window(app);
+            let _ = app.emit(QUIT_REQUESTED_EVENT, ());
+        }
+        CloseAction::Hide => hide_status_window(app),
+    }
+}
+
+/// The tray's and the menu's Quit: the main window's close.
+fn quit(app: &AppHandle) {
+    close_window(app, MAIN_WINDOW_LABEL);
 }
 
 /// "End and quit": the exit handler ends the session as stopped, without a closing line.
@@ -1534,10 +1541,11 @@ fn set_status_window_size(
     let (width, height) = (size.width, size.height);
     // A card (centred) shows whether or not the session timer is on: with the timer off the
     // window is hidden the rest of the time, so it comes out for the card and goes back after.
-    let timer_shown = app
-        .try_state::<AppState>()
-        .map(|state| sessions(&state).status_window_enabled())
-        .unwrap_or(true);
+    let (timer_shown, pin) = {
+        let state = app.state::<AppState>();
+        let sessions = sessions(&state);
+        (sessions.status_window_enabled(), sessions.status_window_on_top())
+    };
     // Hidden before it shrinks: resized first, the card was seen collapsing into the corner.
     if !center && !timer_shown {
         let _ = window.hide();
@@ -1554,14 +1562,7 @@ fn set_status_window_size(
         bring_card_forward(&window);
         let _ = window.show();
     } else if timer_shown {
-        if let Some(state) = app.try_state::<AppState>() {
-            let pin = state
-                .sessions
-                .lock()
-                .map(|sessions| sessions.status_window_on_top())
-                .unwrap_or(true);
-            let _ = window.set_always_on_top(pin);
-        }
+        let _ = window.set_always_on_top(pin);
     }
     Ok(())
 }
@@ -1628,11 +1629,12 @@ fn size_page_exactly(window: &tauri::WebviewWindow) {
 }
 
 /// AppKit's screen list is main-thread only. A sync command is already there; an async one
-/// (`start_session`) and the ticker are not, so the read is sent over and waited for.
+/// (`start_session`) and the ticker are not, so the read is sent over and waited for. On the
+/// main thread that wait would be on itself.
 #[cfg(target_os = "macos")]
 fn mac_work_area_under_pointer(app: &AppHandle) -> Option<crate::macos::ScreenArea> {
-    if let Some(area) = crate::macos::work_area_under_pointer() {
-        return Some(area);
+    if objc2::MainThreadMarker::new().is_some() {
+        return crate::macos::work_area_under_pointer();
     }
     let (sender, receiver) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
@@ -1665,8 +1667,9 @@ fn place_status_window(
                 })
                 .unwrap_or((OVERLAY_WIDTH, OVERLAY_HEIGHT))
         });
+        // Never above or left of the display: a card taller than a short screen keeps its top.
         let (x, y) = if center {
-            (area.x + (area.width - width) / 2.0, area.y + (area.height - height) / 2.0)
+            (area.x + ((area.width - width) / 2.0).max(0.0), area.y + ((area.height - height) / 2.0).max(0.0))
         } else {
             (area.x + area.width - width, area.y)
         };
@@ -1714,8 +1717,8 @@ fn place_status_window(
     let max_x = area.position.x + area.size.width as i32 - size.width as i32;
     let (x, y) = if center {
         (
-            area.position.x + (area.size.width as i32 - size.width as i32) / 2,
-            area.position.y + (area.size.height as i32 - size.height as i32) / 2,
+            centred(area.position.x, area.size.width, size.width as i32),
+            centred(area.position.y, area.size.height, size.height as i32),
         )
     } else {
         (max_x.max(min_x), area.position.y)
@@ -1764,8 +1767,8 @@ fn move_and_resize(
         .unwrap_or((0, 0));
     let (x, y) = if center {
         (
-            area.position.x + (area.size.width as i32 - outer_width) / 2,
-            area.position.y + (area.size.height as i32 - outer_height) / 2,
+            centred(area.position.x, area.size.width, outer_width),
+            centred(area.position.y, area.size.height, outer_height),
         )
     } else {
         (
@@ -1775,6 +1778,12 @@ fn move_and_resize(
     };
     unsafe { SetWindowPos(hwnd, None, x, y, outer_width, outer_height, SWP_NOZORDER | SWP_NOACTIVATE) }
         .map_err(|error| error.to_string())
+}
+
+/// Where a window `size` long starts, centred in `room` from `start`; never before `start`, so a
+/// card taller than a short screen (large Text size) keeps its title bar and top on it.
+fn centred(start: i32, room: u32, size: i32) -> i32 {
+    start + ((room as i32 - size) / 2).max(0)
 }
 
 struct FrameEdges {
@@ -1819,7 +1828,8 @@ fn start_voice_update_check(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(120));
         guarded("voice update check", || {
             let state = app.state::<AppState>();
-            let in_session = sessions(&state).should_poll_activity();
+            // Paused and on a break too: a session is still running.
+            let in_session = sessions(&state).has_current();
             if in_session
                 || state.voice_worker.is_busy()
                 || voice::download_active(&state.voice_download)
@@ -1961,8 +1971,9 @@ fn start_session_ticker(app: AppHandle) {
         guarded("session ticker", || {
             let (ended_after_tick, should_poll) = {
                 let state = app.state::<AppState>();
-                // The lock first, then the clock: a command holding the lock for long (a VACUUM)
-                // must not read as the machine having slept.
+                // The lock first, then the clock, as every command does: `now` is never older than
+                // a time a command already used. A command that held the lock for long (a VACUUM)
+                // still reads here as lost time, since `last_loop` is from before the wait.
                 let mut sessions = sessions(&state);
                 let now = state.started_at.elapsed();
                 // This loop runs every second; a long silence means the machine slept or froze.
@@ -2035,21 +2046,12 @@ fn supervisor_identity() -> SupervisorIdentity {
     }
 }
 
-fn with_sessions(
-    app: &tauri::AppHandle,
-    action: impl FnOnce(&mut SessionManager, std::time::Duration),
-) {
-    let state = app.state::<AppState>();
-    // The lock first, then the clock (see the commands); and a panic under the lock must not
-    // make every tray action and webcam frame vanish for the rest of the run.
-    let mut sessions = sessions(&state);
-    let now = state.started_at.elapsed();
-    action(&mut sessions, now);
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{arch_line, counted_new_nudge, guarded, system_line_from};
+    use super::{
+        arch_line, centred, close_action, counted_new_nudge, guarded, system_line_from, CloseAction,
+        MAIN_WINDOW_LABEL, OVERLAY_WINDOW_LABEL,
+    };
 
     #[test]
     fn the_system_line_names_the_real_os_version() {
@@ -2083,52 +2085,35 @@ mod tests {
     }
 
     #[test]
-    fn launch_does_not_build_the_timer_window() {
-        let source = include_str!("lib.rs");
-        let setup = &source[source.find(".setup(|app| {").unwrap()..source.find(".invoke_handler(").unwrap()];
-        assert!(!setup.contains("status_window"), "the timer window is built at launch");
-        // A session starting builds it (cards need its page even with the timer off).
-        let start = &source[source.find("async fn start_session(").unwrap()..source.find("fn get_session_snapshot(").unwrap()];
-        assert!(start.contains(" status_window(&app)"), "a session start must build it");
-    }
-
-    /// The text from `start` to the end of that top-level item.
-    fn item<'a>(source: &'a str, start: &str) -> &'a str {
-        let rest = &source[source.find(start).unwrap()..];
-        &rest[..rest.find("\n}").unwrap()]
-    }
-
-    /// The run loop's close handling: the main window's branch, then the timer window's.
-    fn close_branches(source: &str) -> (&str, &str) {
-        let close = &source[source.find("WindowEvent::CloseRequested").unwrap()..source.find("RunEvent::Exit =>").unwrap()];
-        let main = close.find("MAIN_WINDOW_LABEL").unwrap();
-        let overlay = close.find("OVERLAY_WINDOW_LABEL").unwrap();
-        (&close[main..overlay], &close[overlay..])
+    fn closing_the_main_window_quits_asking_first_during_a_session() {
+        assert_eq!(close_action(MAIN_WINDOW_LABEL, false), CloseAction::Quit);
+        assert_eq!(close_action(MAIN_WINDOW_LABEL, true), CloseAction::AskFirst);
     }
 
     #[test]
-    fn closing_the_main_window_is_quit() {
-        let (main, _) = close_branches(include_str!("lib.rs"));
-        assert!(main.contains("quit(app);"), "the X must run the tray's Quit");
-        assert!(main.contains("api.prevent_close();"), "the quit prompt decides, not the close");
-        assert!(!main.contains("hide()"), "the X no longer hides the main window");
+    fn closing_the_timer_window_only_hides_it() {
+        assert_eq!(close_action(OVERLAY_WINDOW_LABEL, false), CloseAction::Hide);
+        assert_eq!(close_action(OVERLAY_WINDOW_LABEL, true), CloseAction::Hide);
+        // And it has no close button of its own.
+        let source = include_str!("lib.rs");
+        let builder = &source[source.find("fn status_window(").unwrap()..source.find(".build()?").unwrap()];
+        assert!(builder.contains(".closable(false)"), "no close button");
     }
 
     #[test]
     fn the_tray_menu_holds_only_quit() {
-        let tray = item(include_str!("lib.rs"), "fn setup_tray(");
+        let source = include_str!("lib.rs");
+        let start = source.find("fn setup_tray(").unwrap();
+        let tray = &source[start..start + source[start..].find("\n}").unwrap()];
         assert_eq!(tray.matches("MenuItem::with_id(").count(), 1, "one tray item");
         assert!(tray.contains("MenuItem::with_id(app, \"quit\", \"Quit\""));
     }
 
     #[test]
-    fn the_timer_window_cannot_be_closed() {
-        let source = include_str!("lib.rs");
-        assert!(item(source, "fn status_window(").contains(".closable(false)"), "no close button");
-        // Task View and Alt-Tab can still send a close: it hides the window and nothing else.
-        let (_, overlay) = close_branches(source);
-        assert!(overlay.contains("api.prevent_close();"));
-        assert!(!overlay.contains("set_status_window_enabled"), "a close must not turn the timer off");
+    fn a_centred_card_keeps_its_top_on_a_short_screen() {
+        assert_eq!(centred(100, 1000, 400), 400);
+        // Taller than the display: its top at the display's, not above it.
+        assert_eq!(centred(-1080, 700, 900), -1080);
     }
 
     #[test]

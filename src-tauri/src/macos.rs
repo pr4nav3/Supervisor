@@ -275,7 +275,7 @@ pub fn camera_access() -> Result<(), String> {
         .ok_or("macOS did not provide the video media type")?;
     media_access(
         video,
-        "Camera access is off for Supervisor. Turn it on in System Settings > Privacy & Security > Camera, then start the preview again.",
+        "Camera access is off for Supervisor. Turn it on in System Settings > Privacy & Security > Camera, then try again.",
     )
 }
 
