@@ -39,6 +39,10 @@ const BROWSERS: &[&str] = &[
     "zen browser",
     "orion",
     "duckduckgo",
+    // Firefox forks, by the same name on Windows (librewolf.exe) and macOS.
+    "librewolf",
+    "waterfox",
+    "floorp",
 ];
 
 /// Browser New Tab titles, after the browser-name suffix is stripped. Safari calls it Start Page.
@@ -304,6 +308,9 @@ mod tests {
         assert!(is_browser("safari technology preview"));
         // Zen's exe stem on Windows; without it every site opened in Zen counts as work.
         assert!(is_browser("zen"));
+        for fork in ["librewolf", "waterfox", "floorp"] {
+            assert!(is_browser(fork), "{fork}");
+        }
         assert!(!is_browser("thorium"));
     }
 

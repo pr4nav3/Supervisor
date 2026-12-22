@@ -6,11 +6,12 @@ use crate::app_identity::file_stem;
 /// The zero-width joiner stays: it holds emoji sequences together.
 const ZERO_WIDTH_CHARS: [char; 5] = ['\u{200b}', '\u{200c}', '\u{200e}', '\u{200f}', '\u{feff}'];
 
+/// Every browser `website::BROWSERS` knows that puts its name after the page's. A key matches
+/// any program name containing it ("firefox" is also "Firefox Developer Edition"). Safari puts
+/// nothing after the page title.
 const BROWSER_EXE_SUFFIXES: &[(&str, &[&str])] = &[
-    (
-        "chrome",
-        &[" - Google Chrome", " — Google Chrome", " - Chromium", " — Chromium"],
-    ),
+    ("chrome", &[" - Google Chrome", " — Google Chrome"]),
+    ("chromium", &[" - Chromium", " — Chromium"]),
     (
         // "msedge" on Windows; the macOS app is "Microsoft Edge".
         "edge",
@@ -21,11 +22,27 @@ const BROWSER_EXE_SUFFIXES: &[(&str, &[&str])] = &[
             " — Microsoft\u{200B} Edge",
         ],
     ),
-    ("firefox", &[" — Mozilla Firefox", " - Mozilla Firefox"]),
+    (
+        "firefox",
+        &[
+            " — Mozilla Firefox",
+            " - Mozilla Firefox",
+            " — Firefox Developer Edition",
+            " - Firefox Developer Edition",
+            " — Firefox Nightly",
+            " - Firefox Nightly",
+        ],
+    ),
+    ("librewolf", &[" — LibreWolf", " - LibreWolf"]),
+    ("waterfox", &[" — Waterfox", " - Waterfox"]),
+    ("floorp", &[" — Floorp", " - Floorp"]),
     ("zen", &[" — Zen Browser", " - Zen Browser"]),
     ("brave", &[" - Brave", " — Brave"]),
     ("opera", &[" - Opera", " — Opera", " - Opera GX", " — Opera GX"]),
     ("arc", &[" - Arc", " — Arc"]),
+    ("vivaldi", &[" - Vivaldi", " — Vivaldi"]),
+    ("duckduckgo", &[" - DuckDuckGo", " — DuckDuckGo"]),
+    ("orion", &[" - Orion", " — Orion"]),
 ];
 
 /// "New Tab" stays: attribution recognizes it as a browser page.
@@ -300,6 +317,10 @@ mod tests {
             ),
             Some("Inbox".to_string())
         );
+        assert_eq!(normalize_title_for_browser("chromium.exe", "Plan.md - Chromium").as_deref(), Some("Plan.md"));
+        assert_eq!(normalize_title_for_browser("firefox.exe", "Docs — Firefox Developer Edition").as_deref(), Some("Docs"));
+        assert_eq!(normalize_title_for_browser("librewolf.exe", "Docs — LibreWolf").as_deref(), Some("Docs"));
+        assert_eq!(normalize_title_for_browser("vivaldi.exe", "Docs - Vivaldi").as_deref(), Some("Docs"));
         // Nothing left but a placeholder: the title stays whole.
         assert_eq!(normalize_title_for_browser("chrome.exe", "Untitled - Google Chrome").as_deref(), Some("Untitled - Google Chrome"));
     }
@@ -331,6 +352,10 @@ mod tests {
         assert_eq!(normalize_title_for_browser("Microsoft Edge", "Inbox - Microsoft Edge").as_deref(), Some("Inbox"));
         assert_eq!(normalize_title_for_browser("Brave Browser", "Rust - Brave").as_deref(), Some("Rust"));
         assert_eq!(normalize_title_for_browser("Firefox", "Docs — Mozilla Firefox").as_deref(), Some("Docs"));
+        assert_eq!(
+            normalize_title_for_browser("Firefox Developer Edition", "Docs — Firefox Developer Edition").as_deref(),
+            Some("Docs")
+        );
         // Safari puts nothing after the page title.
         assert_eq!(normalize_title_for_browser("Safari", "Start Page").as_deref(), Some("Start Page"));
         // A page whose own title mentions the browser keeps it.
