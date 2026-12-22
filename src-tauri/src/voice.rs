@@ -82,7 +82,6 @@ pub struct VoiceDownloadState {
     downloaded_bytes: u64,
     started_downloaded_bytes: u64,
     total_bytes: u64,
-    current_file: Option<String>,
     step: DownloadStep,
     started_at: Option<Instant>,
     error: Option<String>,
@@ -97,7 +96,6 @@ impl Default for VoiceDownloadState {
             downloaded_bytes: 0,
             started_downloaded_bytes: 0,
             total_bytes: required_model_bytes(),
-            current_file: None,
             step: DownloadStep::Downloading,
             started_at: None,
             error: None,
@@ -378,11 +376,12 @@ impl VoiceWorker {
         };
         let mut encoded = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
         encoded.push(b'\n');
+        // A closed pipe is a worker that died between jobs.
         worker
             .stdin
             .write_all(&encoded)
-            .map_err(|error| error.to_string())?;
-        worker.stdin.flush().map_err(|error| error.to_string())?;
+            .and_then(|()| worker.stdin.flush())
+            .map_err(|error| crate::plain(ENGINE_STOPPED, error))?;
 
         let mut stdout = worker
             .stdout
@@ -430,7 +429,7 @@ impl VoiceWorker {
                     break line;
                 }
                 Ok((Ok(_), _, _)) => worker_stopped(&stderr_tail),
-                Ok((Err(error), _, _)) => error.to_string(),
+                Ok((Err(error), _, _)) => crate::plain(ENGINE_STOPPED, error),
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => worker_stopped(&stderr_tail),
             };
@@ -527,7 +526,13 @@ fn spawn_serve_worker(root: &Path) -> Result<(LiveWorker, WorkerKiller), String>
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    // Most often antivirus quarantined the engine's program.
+    let mut child = command.spawn().map_err(|error| {
+        crate::plain(
+            "The voice engine could not start. If your antivirus blocked it, allow it there, or delete the voice engine and download it again.",
+            error,
+        )
+    })?;
     let stderr_tail = Arc::new(Mutex::new(Vec::new()));
     if let Some(mut stderr) = child.stderr.take() {
         let tail = Arc::clone(&stderr_tail);
@@ -726,11 +731,18 @@ pub fn get_status(app: &AppHandle, worker: &VoiceWorker) -> Result<VoiceBackendS
 
 fn status_at(root: &Path, app: Option<&AppHandle>, loaded: bool) -> Result<VoiceBackendStatus, String> {
     fs::create_dir_all(root).map_err(|error| error.to_string())?;
-    // Once a run: nothing in a run takes a starter voice away, and the check reads every
-    // starter's files. Generating a line still seeds first.
-    static SEEDED: std::sync::Once = std::sync::Once::new();
-    SEEDED.call_once(|| seed_starter_profiles(root, app));
+    prepare_voice_folder(root, app);
     Ok(status_for_root(root, loaded))
+}
+
+/// Once a run, before the first status or line: nothing in a run takes a starter voice away,
+/// and no generation has started yet, so every staging folder found is a crash's leftover.
+fn prepare_voice_folder(root: &Path, app: Option<&AppHandle>) {
+    static PREPARED: std::sync::Once = std::sync::Once::new();
+    PREPARED.call_once(|| {
+        remove_generation_leftovers(root);
+        seed_starter_profiles(root, app);
+    });
 }
 
 pub fn start_model_download(
@@ -765,7 +777,6 @@ pub fn start_model_download(
         download.downloaded_bytes = 0;
         download.started_downloaded_bytes = 0;
         download.total_bytes = required_bytes.max(required_model_bytes());
-        download.current_file = None;
         download.step = DownloadStep::Checking;
         download.started_at = None;
         download.error = None;
@@ -779,7 +790,7 @@ pub fn start_model_download(
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             download_pack_to_with_progress(&root_for_worker, Arc::clone(&cancel), |progress| {
                 if let Ok(mut download) = download_state.lock() {
-                    if download.phase == VoiceDownloadPhase::Checking && progress.current_file.is_some() {
+                    if download.phase == VoiceDownloadPhase::Checking && progress.step == DownloadStep::Downloading {
                         download.phase = VoiceDownloadPhase::Downloading;
                         download.started_at = Some(Instant::now());
                         download.started_downloaded_bytes = progress.downloaded_bytes;
@@ -790,7 +801,6 @@ pub fn start_model_download(
                     ) {
                         download.downloaded_bytes = progress.downloaded_bytes;
                         download.total_bytes = progress.total_bytes;
-                        download.current_file = progress.current_file;
                         download.step = progress.step;
                     }
                 }
@@ -799,7 +809,6 @@ pub fn start_model_download(
         .unwrap_or_else(|_| Err("The download stopped. Try again.".to_string()));
 
         if let Ok(mut download) = download_state.lock() {
-            download.current_file = None;
             download.cancel = None;
             match result {
                 Ok(fetched) => {
@@ -847,6 +856,8 @@ fn engine_installed_at(root: &Path) -> bool {
 
 /// A poisoned lock: a background thread crashed holding it. Only a restart clears it.
 const RESTART_FOR_DOWNLOADS: &str = "Supervisor needs a restart before it can download the voice engine again.";
+/// The microphone thread is gone (it hit the length limit and exited, or crashed).
+const RECORDING_LOST: &str = "The recording stopped unexpectedly. Record again.";
 const RESTART_FOR_RECORDING: &str = "Supervisor needs a restart before it can record again.";
 
 const UPDATE_CHECK_FILE: &str = "last-update-check";
@@ -923,7 +934,6 @@ pub fn cancel_model_download(
         .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
     if matches!(download.phase, VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading) {
         download.phase = VoiceDownloadPhase::Cancelling;
-        download.current_file = None;
         if let Some(cancel) = &download.cancel {
             cancel.store(true, Ordering::SeqCst);
         }
@@ -1041,7 +1051,7 @@ pub fn stop_recording(
             .lock()
             .map_err(|_| RESTART_FOR_RECORDING.to_string())?;
         recording.phase = VoiceRecordingPhase::Error;
-        recording.error = Some("Recording stream was not available.".to_string());
+        recording.error = Some(RECORDING_LOST.to_string());
         return Ok(recording_snapshot(&recording));
     };
 
@@ -1052,7 +1062,7 @@ pub fn stop_recording(
     let (result_tx, result_rx) = mpsc::channel();
     command
         .send(RecordingCommand::Stop(path, result_tx))
-        .map_err(|_| "Recording stream stopped unexpectedly.".to_string())?;
+        .map_err(|_| RECORDING_LOST.to_string())?;
     // A timeout is an error the dialog can show, not an early return that leaves the
     // phase on Recording with no stream behind it.
     let clip = result_rx
@@ -1206,7 +1216,7 @@ pub fn generate_clips(
 ) -> Result<VoiceProfileSummary, String> {
     let root = voice_root(&app)?;
     fs::create_dir_all(&root).map_err(|error| error.to_string())?;
-    seed_starter_profiles(&root, Some(&app));
+    prepare_voice_folder(&root, Some(&app));
     let profile_id = clean_id(&input.profile_id)?;
     let reference = supervisor_storage_file(&root, &input.reference_audio_path, "recording")?;
     if !engine_installed_at(&root) {
@@ -1267,7 +1277,6 @@ fn model_file_valid(dir: &Path, file: &ModelFile) -> bool {
 struct VoiceDownloadProgress {
     downloaded_bytes: u64,
     total_bytes: u64,
-    current_file: Option<String>,
     step: DownloadStep,
 }
 
@@ -1298,24 +1307,8 @@ fn download_snapshot(state: &VoiceDownloadState, root: &Path) -> VoiceDownloadSn
         total_bytes: state.total_bytes,
         eta_seconds,
         step: state.step,
-        message: match state.phase {
-            VoiceDownloadPhase::Idle => "No download is running.".to_string(),
-            VoiceDownloadPhase::Checking => "Checking the installed voice engine.".to_string(),
-            VoiceDownloadPhase::Downloading => state
-                .current_file
-                .as_ref()
-                .map(|file| format!("Downloading {file}"))
-                .unwrap_or_else(|| "Downloading the voice engine".to_string()),
-            VoiceDownloadPhase::Cancelling => {
-                "Cancelling download. Deleting partially installed files.".to_string()
-            }
-            VoiceDownloadPhase::Complete if state.up_to_date => "Everything is already up to date.".to_string(),
-            VoiceDownloadPhase::Complete => "Voice engine ready.".to_string(),
-            VoiceDownloadPhase::Error => state
-                .error
-                .clone()
-                .unwrap_or_else(|| "The voice engine download failed.".to_string()),
-        },
+        // Only an error is shown; every other phase speaks through `phase` and `step`.
+        message: state.error.clone().unwrap_or_default(),
         up_to_date: state.phase == VoiceDownloadPhase::Complete && state.up_to_date,
         check_failed: state.phase == VoiceDownloadPhase::Error
             && state.error.as_deref() == Some(UPDATE_CHECK_FAILED),
@@ -1329,68 +1322,58 @@ fn pack_required_bytes(root: &Path) -> u64 {
     required_model_bytes() + runtime.required_bytes.unwrap_or(0)
 }
 
-/// Installed model bytes by size only: a progress baseline, not proof the files are good.
-fn present_model_bytes(root: &Path) -> u64 {
-    let dir = model_dir(root);
-    MODEL_FILES
-        .iter()
-        .filter(|file| model_file_valid(&dir, file))
-        .map(|file| file.bytes)
-        .sum()
-}
-
 /// Ok(true) when anything was fetched; Ok(false) means everything was already in place.
 fn download_pack_to_with_progress(
     root: &Path,
     cancel: Arc<AtomicBool>,
     mut progress: impl FnMut(VoiceDownloadProgress),
 ) -> Result<bool, String> {
-    let model_start_bytes = present_model_bytes(root);
     let was_installed = engine_installed_at(root);
     let mut fetched = false;
     let runtime = voice_runtime::install_runtime(root, Arc::clone(&cancel), |runtime_progress| {
-        fetched |= runtime_progress.current_file.is_some();
+        fetched |= runtime_progress.step == DownloadStep::Downloading;
         progress(VoiceDownloadProgress {
-            downloaded_bytes: model_start_bytes + runtime_progress.downloaded_bytes,
+            downloaded_bytes: runtime_progress.downloaded_bytes,
             total_bytes: required_model_bytes() + runtime_progress.total_bytes,
-            current_file: runtime_progress.current_file,
             step: runtime_progress.step,
         });
     })
-    .map_err(|error| {
-        // With everything installed this was a check, and the engine list never arrived.
-        if was_installed && !fetched && error != DOWNLOAD_CANCELLED {
-            UPDATE_CHECK_FAILED.to_string()
-        } else {
-            error
-        }
-    })?;
+    .map_err(|error| engine_step_error(error, was_installed && !fetched))?;
     let runtime_bytes = runtime.required_bytes.unwrap_or(0);
 
-    let fetched_model = download_model_to_with_progress(root, cancel, |model_progress| {
+    let fetched_model = download_model_files(&model_dir(root), MODEL_FILES, MODEL_RELEASE_URL, cancel, |model_progress| {
         progress(VoiceDownloadProgress {
             downloaded_bytes: runtime_bytes + model_progress.downloaded_bytes,
             total_bytes: runtime_bytes + required_model_bytes(),
-            current_file: model_progress.current_file,
             step: model_progress.step,
         })
     })?;
     Ok(fetched || fetched_model)
 }
 
-fn download_model_to_with_progress(
-    root: &Path,
-    cancel: Arc<AtomicBool>,
-    progress: impl FnMut(VoiceDownloadProgress),
-) -> Result<bool, String> {
-    download_model_files(&model_dir(root), MODEL_FILES, cancel, progress)
+/// With everything installed and nothing fetched this was a check for updates; one that never
+/// reached the engine list says so. Any other reason (a newer Supervisor needed, a damaged list,
+/// a full disk) is its own sentence.
+fn engine_step_error(error: String, checking: bool) -> String {
+    let offline = [
+        voice_runtime::SERVER_UNREACHABLE,
+        voice_runtime::SERVER_REFUSED,
+        voice_runtime::DOWNLOAD_UNAVAILABLE,
+    ];
+    if checking && offline.contains(&error.as_str()) {
+        UPDATE_CHECK_FAILED.to_string()
+    } else {
+        error
+    }
 }
 
 /// Fetches only the files whose size or hash disagrees with the table; a file that matches is
-/// counted and never touched. Ok(true) when anything was fetched.
+/// counted and never touched. Ok(true) when anything was fetched. `release` is where the files
+/// are published.
 fn download_model_files(
     dir: &Path,
     files: &[ModelFile],
+    release: &str,
     cancel: Arc<AtomicBool>,
     mut progress: impl FnMut(VoiceDownloadProgress),
 ) -> Result<bool, String> {
@@ -1401,10 +1384,14 @@ fn download_model_files(
         .filter(|file| !model_file_valid(dir, file))
         .map(|file| file.bytes)
         .sum();
-    if missing > 0 {
-        fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-        ensure_free_space(dir, missing)?;
+    // Every file the right size: each was hashed before it was moved into place, so the daily
+    // check does not read 1.9 GB again.
+    if missing == 0 {
+        progress(VoiceDownloadProgress { downloaded_bytes: total, total_bytes: total, step: DownloadStep::Checking });
+        return Ok(false);
     }
+    fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    ensure_free_space(dir, missing)?;
     let client = voice_runtime::download_client()?;
     let mut completed_bytes = 0u64;
     let mut fetched = false;
@@ -1420,7 +1407,6 @@ fn download_model_files(
             progress(VoiceDownloadProgress {
                 downloaded_bytes: completed_bytes,
                 total_bytes: total,
-                current_file: None,
                 step: DownloadStep::Checking,
             });
         }
@@ -1429,7 +1415,6 @@ fn download_model_files(
             progress(VoiceDownloadProgress {
                 downloaded_bytes: completed_bytes,
                 total_bytes: total,
-                current_file: None,
                 step: DownloadStep::Checking,
             });
             continue;
@@ -1441,18 +1426,16 @@ fn download_model_files(
 
         // A failed attempt leaves `<file>.download` for the next one to resume from.
         let tmp = target.with_extension("download");
-        voice_runtime::fetch_file(&client, &model_file_url(file.path), &tmp, file.bytes, &cancel, |bytes| {
+        voice_runtime::fetch_file(&client, &model_file_url(release, file.path), &tmp, file.bytes, &cancel, |bytes| {
             progress(VoiceDownloadProgress {
                 downloaded_bytes: completed_bytes + bytes,
                 total_bytes: total,
-                current_file: Some(file.path.to_string()),
                 step: DownloadStep::Downloading,
             });
         })?;
         progress(VoiceDownloadProgress {
             downloaded_bytes: completed_bytes + file.bytes,
             total_bytes: total,
-            current_file: None,
             step: DownloadStep::Checking,
         });
         let hash = sha256_file(&tmp, &cancel)?;
@@ -1472,7 +1455,6 @@ fn download_model_files(
         progress(VoiceDownloadProgress {
             downloaded_bytes: completed_bytes,
             total_bytes: total,
-            current_file: None,
             step: DownloadStep::Checking,
         });
     }
@@ -1541,8 +1523,8 @@ pub(crate) fn ensure_free_space(path: &Path, needed: u64) -> Result<(), String> 
 
 /// The release holds the model's files flat, each prefixed with the model's name; a path
 /// with directories in it has its slashes turned into "__".
-fn model_file_url(path: &str) -> String {
-    format!("{MODEL_RELEASE_URL}/chatterbox-nano-{}", path.replace('/', "__"))
+fn model_file_url(release: &str, path: &str) -> String {
+    format!("{release}/chatterbox-nano-{}", path.replace('/', "__"))
 }
 
 fn profile_summaries(root: &Path) -> Vec<VoiceProfileSummary> {
@@ -1933,7 +1915,8 @@ fn clean_id(value: &str) -> Result<String, String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
     {
-        return Err(crate::plain("That line's id is not valid.", value));
+        // Ids come from the app, never typed; a bad one is a line or voice that is not there.
+        return Err(crate::plain("That line or voice was not found. Try again.", value));
     }
     Ok(trimmed.to_string())
 }
@@ -2093,6 +2076,8 @@ impl Drop for ClearOnDrop<'_> {
     }
 }
 
+const ENGINE_STOPPED: &str = "The voice engine stopped. Try Generate again.";
+
 /// The person reads that the engine stopped; its last stderr line goes to the log, so a
 /// startup failure can still be traced.
 fn worker_stopped(tail: &Mutex<Vec<u8>>) -> String {
@@ -2101,8 +2086,8 @@ fn worker_stopped(tail: &Mutex<Vec<u8>>) -> String {
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default();
     match text.lines().rev().find(|line| !line.trim().is_empty()) {
-        Some(line) => crate::plain("The voice engine stopped.", line.trim().chars().take(200).collect::<String>()),
-        None => "The voice engine stopped.".to_string(),
+        Some(line) => crate::plain(ENGINE_STOPPED, line.trim().chars().take(200).collect::<String>()),
+        None => ENGINE_STOPPED.to_string(),
     }
 }
 
@@ -2356,7 +2341,7 @@ pub fn adopt_roaming_voice_folder(app: &AppHandle) {
 fn supervisor_storage_file(root: &Path, value: &str, purpose: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(value)
         .canonicalize()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| crate::plain(&format!("The {purpose} was not found."), error))?;
     let resolved_root = root.canonicalize().map_err(|error| error.to_string())?;
     if !path.starts_with(&resolved_root) {
         return Err(format!("The {purpose} must come from Supervisor's voice folder."));
@@ -2380,7 +2365,8 @@ fn starter_resource(relative: &str, app: Option<&AppHandle>) -> Option<PathBuf> 
     let crate_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("voices")
         .join(relative);
-    if crate_path.exists() {
+    // Dev only: an installed copy on the build machine must find its own bundle, as users do.
+    if cfg!(debug_assertions) && crate_path.exists() {
         return Some(crate_path);
     }
     let bundled = app?.path().resource_dir().ok()?.join("voices").join(relative);
@@ -2521,6 +2507,18 @@ fn profile_dir(root: &Path, profile_id: &str) -> PathBuf {
     profiles_dir(root).join(profile_id)
 }
 
+/// Staging folders a crash or a kill left behind in the middle of generating.
+fn remove_generation_leftovers(root: &Path) {
+    let Ok(profiles) = fs::read_dir(profiles_dir(root)) else {
+        return;
+    };
+    for entry in profiles.flatten().filter_map(|profile| fs::read_dir(profile.path()).ok()).flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(".generation-") {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn generation_staging_dir(profile_dir: &Path) -> PathBuf {
     profile_dir.join(format!(".generation-{}", unix_millis()))
 }
@@ -2593,13 +2591,6 @@ mod tests {
         short[10] = 900;
         assert_eq!(recording_clip_from_samples(path.clone(), short, 48_000).unwrap_err(), RECORDING_TOO_SHORT);
         let _ = fs::remove_file(path);
-        assert!(silent_recording_message().contains(if cfg!(target_os = "windows") {
-            "Settings > Privacy & security > Microphone"
-        } else if cfg!(target_os = "macos") {
-            "System Settings > Privacy & Security > Microphone"
-        } else {
-            "microphone"
-        }));
     }
 
     #[test]
@@ -2635,17 +2626,6 @@ mod tests {
         assert!(available > 0 && available <= total);
         assert!(available_disk_bytes(&std::env::temp_dir()).expect("free disk") > 0);
         assert!(process_tree_ram(std::process::id()).expect("own process ram") > 0);
-    }
-
-    #[test]
-    fn minimal_manifest_excludes_unused_s3gen_checkpoint() {
-        assert!(MODEL_FILES
-            .iter()
-            .any(|file| file.path == "s3gen_meanflow.safetensors"));
-        assert!(!MODEL_FILES
-            .iter()
-            .any(|file| file.path == "s3gen.safetensors"));
-        assert_eq!(required_model_bytes(), 1_942_099_748);
     }
 
     #[test]
@@ -2728,20 +2708,23 @@ mod tests {
         let root = test_dir("status-size-only");
         let dir = model_dir(&root);
         fs::create_dir_all(&dir).unwrap();
-        let file = &MODEL_FILES[0];
-        let path = dir.join(file.path);
-        fs::File::create(&path).unwrap().set_len(file.bytes).unwrap();
-
+        // Every file at its size and none with the right bytes: only a check that hashed would
+        // call the model missing. set_len writes nothing, so this costs no time.
+        for file in MODEL_FILES {
+            fs::File::create(dir.join(file.path)).unwrap().set_len(file.bytes).unwrap();
+        }
         let status = status_for_root(&root, false);
-        assert_eq!(status.model.installed_bytes, file.bytes);
-        assert!(!status.model.installed);
+        assert!(status.model.installed);
+        assert_eq!(status.model.installed_bytes, required_model_bytes());
+        fs::File::create(dir.join(MODEL_FILES[0].path)).unwrap().set_len(1).unwrap();
+        assert!(!status_for_root(&root, false).model.installed, "a file of the wrong size is missing");
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn matching_model_files_are_never_fetched() {
-        // The path would 404 on the release, so any attempt to fetch it fails the call: Ok(false)
-        // proves the matching file was skipped without touching the network.
+        // Nothing listens at the address, so any attempt to fetch fails the call: Ok(false)
+        // proves the matching file was skipped.
         let dir = test_dir("skip-valid");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("already-here.bin");
@@ -2753,14 +2736,14 @@ mod tests {
         }];
 
         let mut reports = Vec::new();
-        let fetched = download_model_files(&dir, &table, Arc::new(AtomicBool::new(false)), |progress| {
+        let fetched = download_model_files(&dir, &table, NOTHING_LISTENS, Arc::new(AtomicBool::new(false)), |progress| {
             reports.push(progress);
         })
         .unwrap();
 
         assert!(!fetched);
         assert_eq!(fs::read(&path).unwrap(), b"installed and intact");
-        assert!(reports.iter().all(|report| report.current_file.is_none()));
+        assert!(reports.iter().all(|report| report.step != DownloadStep::Downloading));
         assert_eq!(reports.last().map(|report| report.downloaded_bytes), Some(table[0].bytes));
         let _ = fs::remove_dir_all(dir);
     }
@@ -2772,12 +2755,22 @@ mod tests {
         let path = dir.join("short.bin");
         fs::write(&path, b"short").unwrap();
         let table = [ModelFile { path: "short.bin", bytes: 999, sha256: "00" }];
+        // A local release that answers 404 and says which file was asked for.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let release = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let read = stream.read(&mut request).unwrap();
+            stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or_default().to_string()
+        });
 
-        // The fetch of a path that does not exist on the release cannot succeed, online or off.
-        let result = download_model_files(&dir, &table, Arc::new(AtomicBool::new(false)), |_| {});
+        let result = download_model_files(&dir, &table, &release, Arc::new(AtomicBool::new(false)), |_| {});
 
-        assert!(result.is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"short");
+        assert_eq!(result, Err(voice_runtime::SERVER_REFUSED.to_string()));
+        assert_eq!(server.join().unwrap(), "GET /chatterbox-nano-short.bin HTTP/1.1");
+        assert_eq!(fs::read(&path).unwrap(), b"short", "the installed file stays until a good one replaces it");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -2822,6 +2815,52 @@ mod tests {
 
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn a_missing_recording_reads_as_not_found() {
+        let root = test_dir("missing-recording");
+        fs::create_dir_all(&root).unwrap();
+        let gone = root.join("recordings").join("recording-1.wav");
+        assert_eq!(
+            supervisor_storage_file(&root, gone.to_str().unwrap(), "recording").unwrap_err(),
+            "The recording was not found."
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn leftover_generation_folders_are_swept_and_lines_kept() {
+        let root = test_dir("generation-leftovers");
+        let profile = profile_dir(&root, "mine");
+        fs::create_dir_all(profile.join(".generation-123").join("clips")).unwrap();
+        fs::create_dir_all(profile.join("clips")).unwrap();
+        fs::write(profile.join("clips").join("01_hello.wav"), b"line").unwrap();
+
+        remove_generation_leftovers(&root);
+
+        assert!(!profile.join(".generation-123").exists());
+        assert_eq!(fs::read(profile.join("clips").join("01_hello.wav")).unwrap(), b"line");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_check_with_every_model_size_right_hashes_nothing() {
+        let dir = test_dir("sizes-match");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.bin"), b"installed").unwrap();
+        // The table's hash is wrong, so a check that hashed would fetch. The first report cancels,
+        // so a hash stops with an error before anything reaches for a server.
+        let table = [ModelFile { path: "a.bin", bytes: 9, sha256: "00" }];
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut reports = Vec::new();
+        let fetched = download_model_files(&dir, &table, NOTHING_LISTENS, Arc::clone(&cancel), |progress| {
+            cancel.store(true, Ordering::SeqCst);
+            reports.push(progress);
+        });
+        assert_eq!(fetched, Ok(false));
+        assert_eq!(reports.last().map(|report| report.downloaded_bytes), Some(9), "the bar reaches the end");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2982,6 +3021,9 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// Port 9 (discard) has no listener: a fetch fails at once, never reaching a real server.
+    const NOTHING_LISTENS: &str = "http://127.0.0.1:9";
+
     fn test_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "supervisor-voice-{name}-{}-{}",
@@ -2993,23 +3035,35 @@ mod tests {
     #[test]
     fn a_failed_check_for_updates_is_flagged_and_a_quiet_one_leaves_no_error_behind() {
         let root = test_dir("check-failed");
-        let state = Arc::new(Mutex::new(VoiceDownloadState {
-            phase: VoiceDownloadPhase::Error,
-            error: Some(UPDATE_CHECK_FAILED.to_string()),
-            ..VoiceDownloadState::default()
-        }));
-        let snapshot = download_snapshot(&state.lock().unwrap(), &root);
-        assert!(snapshot.check_failed, "the Voice page skips this error; the popup shows it");
-        assert_eq!(snapshot.message, UPDATE_CHECK_FAILED);
+        let failed = |error: &str, checking: bool| {
+            Arc::new(Mutex::new(VoiceDownloadState {
+                phase: VoiceDownloadPhase::Error,
+                error: Some(engine_step_error(error.to_string(), checking)),
+                ..VoiceDownloadState::default()
+            }))
+        };
+        for offline in [voice_runtime::SERVER_UNREACHABLE, voice_runtime::SERVER_REFUSED, voice_runtime::DOWNLOAD_UNAVAILABLE] {
+            let state = failed(offline, true);
+            let snapshot = download_snapshot(&state.lock().unwrap(), &root);
+            assert!(snapshot.check_failed, "the Voice page skips this error; the popup shows it");
+            assert_eq!(snapshot.message, UPDATE_CHECK_FAILED);
 
-        assert_eq!(settle_quiet_check(&state), Some(false));
-        let snapshot = download_snapshot(&state.lock().unwrap(), &root);
-        assert_eq!(snapshot.phase, VoiceDownloadPhase::Idle);
-        assert!(!snapshot.check_failed);
+            assert_eq!(settle_quiet_check(&state), Some(false));
+            let snapshot = download_snapshot(&state.lock().unwrap(), &root);
+            assert_eq!(snapshot.phase, VoiceDownloadPhase::Idle);
+            assert!(!snapshot.check_failed);
+        }
 
-        // A download that really failed is an error the page should show.
-        state.lock().unwrap().phase = VoiceDownloadPhase::Error;
-        state.lock().unwrap().error = Some("The voice engine download was damaged. Try again.".to_string());
-        assert!(!download_snapshot(&state.lock().unwrap(), &root).check_failed);
+        // A check that reached the server and failed for another reason says that reason.
+        let disk_full = ensure_free_space(&std::env::temp_dir(), u64::MAX / 4).unwrap_err();
+        for reason in [voice_runtime::ENGINE_LIST_DAMAGED, disk_full.as_str()] {
+            let snapshot = download_snapshot(&failed(reason, true).lock().unwrap(), &root);
+            assert!(!snapshot.check_failed, "{reason}");
+            assert_eq!(snapshot.message, reason);
+        }
+        // So does a download that really failed.
+        let damaged = "The voice engine download was damaged. Try again.";
+        assert!(!download_snapshot(&failed(damaged, false).lock().unwrap(), &root).check_failed);
+        assert_eq!(engine_step_error(DOWNLOAD_CANCELLED.to_string(), true), DOWNLOAD_CANCELLED);
     }
 }

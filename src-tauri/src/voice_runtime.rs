@@ -20,31 +20,27 @@ const PREVIOUS_DIR: &str = "previous";
 const INSTALL_FILE: &str = "install.json";
 pub(crate) const DOWNLOAD_CANCELLED: &str = "download cancelled";
 /// The published list of engines failed a check; which check goes to the log.
-const ENGINE_LIST_DAMAGED: &str = "The voice engine list is damaged. Try again later.";
+pub(crate) const ENGINE_LIST_DAMAGED: &str = "The voice engine list is damaged. Try again later.";
+/// Writing the engine to disk failed: nearly always a full disk.
+const NOT_SAVED: &str = "Couldn't save the voice engine. Check that the disk has free space, then try again.";
+/// Moving the old engine aside failed: a file in it is held open (antivirus, a worker not yet gone).
+const NOT_REPLACED: &str = "Couldn't replace the installed voice engine. Restart Supervisor, then try again.";
+const DOWNLOAD_DAMAGED: &str = "The voice engine download was damaged. Try again.";
 /// No whole-request timeout: a gigabyte on a slow line takes as long as it takes. A stall is
 /// what ends an attempt, and the next one resumes from the partial file.
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(60);
-const SERVER_UNREACHABLE: &str = "Couldn't reach the download server. Check your connection.";
-const SERVER_REFUSED: &str = "The download server refused the request. Try again later.";
-const DOWNLOAD_UNAVAILABLE: &str =
+pub(crate) const SERVER_UNREACHABLE: &str = "Couldn't reach the download server. Check your connection.";
+pub(crate) const SERVER_REFUSED: &str = "The download server refused the request. Try again later.";
+pub(crate) const DOWNLOAD_UNAVAILABLE: &str =
     "The voice engine couldn't be downloaded right now. Check your connection and try again.";
 /// The manifest is a few KB: offline, the user should see "could not reach" in seconds.
 const MANIFEST_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(20);
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum VoiceRuntimeSource {
-    Release,
-    DevOverride,
-    Missing,
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct VoiceRuntimeStatus {
     pub installed: bool,
-    pub source: VoiceRuntimeSource,
     pub required_bytes: Option<u64>,
 }
 
@@ -52,7 +48,6 @@ pub struct VoiceRuntimeStatus {
 pub struct VoiceRuntimeDownloadProgress {
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
-    pub current_file: Option<String>,
     pub step: DownloadStep,
 }
 
@@ -98,7 +93,6 @@ pub fn status(root: &Path) -> VoiceRuntimeStatus {
     if dev_worker_command().is_some() {
         return VoiceRuntimeStatus {
             installed: true,
-            source: VoiceRuntimeSource::DevOverride,
             required_bytes: Some(0),
         };
     }
@@ -106,12 +100,10 @@ pub fn status(root: &Path) -> VoiceRuntimeStatus {
     match installed_runtime(root) {
         Ok(Some((install, _))) => VoiceRuntimeStatus {
             installed: true,
-            source: VoiceRuntimeSource::Release,
             required_bytes: Some(install.archive_bytes),
         },
         _ => VoiceRuntimeStatus {
             installed: false,
-            source: VoiceRuntimeSource::Missing,
             required_bytes: None,
         },
     }
@@ -133,7 +125,7 @@ pub fn install_runtime(
     mut progress: impl FnMut(VoiceRuntimeDownloadProgress),
 ) -> Result<VoiceRuntimeStatus, String> {
     let current = status(root);
-    if current.source == VoiceRuntimeSource::DevOverride {
+    if dev_worker_command().is_some() {
         return Ok(report_installed(current, &mut progress));
     }
     // An installed runtime still checks the manifest, so a fixed zip for the same version
@@ -163,20 +155,17 @@ pub fn install_runtime(
     // The zip, then its unpacked copy (about twice the zip) beside it until the zip is removed.
     crate::voice::ensure_free_space(root, asset.bytes.saturating_mul(3))?;
     let client = download_client()?;
-    let file_label = format!("the voice engine for {}", target_os_name(&target));
     // A failed attempt leaves the partial zip for the next one to resume; a cancel removes it.
     fetch_file(&client, &asset.url, &archive_path, asset.bytes, &cancel, |downloaded| {
         progress(VoiceRuntimeDownloadProgress {
             downloaded_bytes: downloaded,
             total_bytes: asset.bytes,
-            current_file: Some(file_label.clone()),
             step: DownloadStep::Downloading,
         });
     })?;
     progress(VoiceRuntimeDownloadProgress {
         downloaded_bytes: asset.bytes,
         total_bytes: asset.bytes,
-        current_file: None,
         step: DownloadStep::Unpacking,
     });
 
@@ -215,7 +204,6 @@ fn report_installed(
     progress(VoiceRuntimeDownloadProgress {
         downloaded_bytes: current.required_bytes.unwrap_or(0),
         total_bytes: current.required_bytes.unwrap_or(0),
-        current_file: None,
         step: DownloadStep::Checking,
     });
     current
@@ -329,7 +317,7 @@ pub(crate) fn fetch_file(
     } else {
         File::create(path)
     }
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| crate::plain(NOT_SAVED, error))?;
     progress(downloaded);
 
     loop {
@@ -346,11 +334,11 @@ pub(crate) fn fetch_file(
             }
             Err(error) => return Err(plain_fetch_error(&error)),
         };
-        writer.write_all(&chunk).map_err(|error| error.to_string())?;
+        writer.write_all(&chunk).map_err(|error| crate::plain(NOT_SAVED, error))?;
         downloaded += chunk.len() as u64;
         progress(downloaded);
     }
-    writer.flush().map_err(|error| error.to_string())?;
+    writer.flush().map_err(|error| crate::plain(NOT_SAVED, error))?;
 
     if cancel.load(Ordering::SeqCst) {
         let _ = fs::remove_file(path);
@@ -367,22 +355,14 @@ pub(crate) fn fetch_file(
     Ok(())
 }
 
-fn target_os_name(target: &str) -> &'static str {
-    if target.starts_with("windows-") {
-        "Windows"
-    } else {
-        "Mac"
-    }
-}
-
 fn select_runtime_asset(
     manifest: &VoicePackManifest,
     target: &str,
 ) -> Result<RuntimeAsset, String> {
     if manifest.worker_api != WORKER_API_VERSION {
-        return Err(format!(
-            "The voice engine online (version {}) needs a newer Supervisor.",
-            manifest.worker_api
+        return Err(crate::plain(
+            "The newest voice engine needs a newer Supervisor. Update Supervisor, then try again.",
+            format!("worker_api {}", manifest.worker_api),
         ));
     }
 
@@ -454,7 +434,7 @@ fn install_archive(
             return Err("The voice engine download was incomplete. Try again.".to_string());
         }
         if sha256_file(archive_path, cancel)? != asset.sha256 {
-            return Err("The voice engine download was damaged. Try again.".to_string());
+            return Err(DOWNLOAD_DAMAGED.to_string());
         }
         if cancel.load(Ordering::SeqCst) {
             return Err(DOWNLOAD_CANCELLED.to_string());
@@ -511,18 +491,18 @@ fn replace_runtime_dir(root: &Path, staging: &Path) -> Result<bool, String> {
     let current = current_runtime_dir(root);
     let previous = runtime_root(root).join(PREVIOUS_DIR);
     if previous.exists() {
-        fs::remove_dir_all(&previous).map_err(|error| error.to_string())?;
+        fs::remove_dir_all(&previous).map_err(|error| crate::plain(NOT_REPLACED, error))?;
     }
     let had_previous = current.exists();
     if had_previous {
-        fs::rename(&current, &previous).map_err(|error| error.to_string())?;
+        fs::rename(&current, &previous).map_err(|error| crate::plain(NOT_REPLACED, error))?;
     }
 
     if let Err(error) = fs::rename(staging, &current) {
         if previous.exists() {
             let _ = fs::rename(&previous, &current);
         }
-        return Err(error.to_string());
+        return Err(crate::plain(NOT_REPLACED, error));
     }
     Ok(had_previous)
 }
@@ -563,62 +543,53 @@ fn installed_runtime(root: &Path) -> Result<Option<(RuntimeInstall, PathBuf)>, S
 }
 
 fn extract_zip(archive_path: &Path, out_dir: &Path, cancel: &AtomicBool) -> Result<(), String> {
-    let file = File::open(archive_path).map_err(|error| error.to_string())?;
-    let mut archive = ZipArchive::new(file).map_err(|error| error.to_string())?;
+    let file = File::open(archive_path).map_err(|error| crate::plain(NOT_SAVED, error))?;
+    let mut archive = ZipArchive::new(file).map_err(|error| crate::plain(DOWNLOAD_DAMAGED, error))?;
     for index in 0..archive.len() {
         if cancel.load(Ordering::SeqCst) {
             return Err(DOWNLOAD_CANCELLED.to_string());
         }
-        let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
-        let name = entry.name().map_err(|error| error.to_string())?.into_owned();
+        let mut entry = archive.by_index(index).map_err(|error| crate::plain(DOWNLOAD_DAMAGED, error))?;
+        let name = entry.name().map_err(|error| crate::plain(DOWNLOAD_DAMAGED, error))?.into_owned();
         let Some(relative) = safe_relative_path(&name) else {
-            return Err(format!(
-                "The voice engine download contains an unsafe path: {}",
-                name
-            ));
+            return Err(crate::plain(DOWNLOAD_DAMAGED, format!("unsafe path {name}")));
         };
         // A link extracted earlier must not become a way out: nothing is written through one.
         if passes_through_link(out_dir, &relative) {
-            return Err(format!(
-                "The voice engine download writes through a link: {}",
-                name
-            ));
+            return Err(crate::plain(DOWNLOAD_DAMAGED, format!("writes through a link: {name}")));
         }
         let out_path = out_dir.join(&relative);
         if entry.is_dir() {
-            fs::create_dir_all(&out_path).map_err(|error| error.to_string())?;
+            fs::create_dir_all(&out_path).map_err(|error| crate::plain(NOT_SAVED, error))?;
             continue;
         }
         if let Some(parent) = out_path.parent() {
-            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            fs::create_dir_all(parent).map_err(|error| crate::plain(NOT_SAVED, error))?;
         }
         // PyInstaller's macOS output relies on symlinks (`_internal/Python` into
         // Python.framework); a copy in its place breaks the library's rpath. A link may only
         // point inside the runtime.
         if entry.is_symlink() {
             let mut target = String::new();
-            io::Read::read_to_string(&mut entry, &mut target).map_err(|error| error.to_string())?;
+            io::Read::read_to_string(&mut entry, &mut target).map_err(|error| crate::plain(DOWNLOAD_DAMAGED, error))?;
             if !symlink_stays_inside(&relative, &target) {
-                return Err(format!(
-                    "The voice engine download contains an unsafe link: {} -> {target}",
-                    name
-                ));
+                return Err(crate::plain(DOWNLOAD_DAMAGED, format!("unsafe link {name} -> {target}")));
             }
             #[cfg(unix)]
-            std::os::unix::fs::symlink(&target, &out_path).map_err(|error| error.to_string())?;
+            std::os::unix::fs::symlink(&target, &out_path).map_err(|error| crate::plain(NOT_SAVED, error))?;
             #[cfg(not(unix))]
-            return Err(format!("The voice engine download contains a link: {}", name));
+            return Err(crate::plain(DOWNLOAD_DAMAGED, format!("a link on Windows: {name}")));
             #[cfg(unix)]
             continue;
         }
-        let mut output = File::create(&out_path).map_err(|error| error.to_string())?;
-        io::copy(&mut entry, &mut output).map_err(|error| error.to_string())?;
+        let mut output = File::create(&out_path).map_err(|error| crate::plain(NOT_SAVED, error))?;
+        io::copy(&mut entry, &mut output).map_err(|error| crate::plain(NOT_SAVED, error))?;
 
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&out_path, fs::Permissions::from_mode(mode))
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| crate::plain(NOT_SAVED, error))?;
         }
     }
     Ok(())
@@ -920,6 +891,18 @@ new bytes!"
         );
         assert!(safe_relative_path("../escape").is_none());
         assert!(safe_relative_path("/tmp/escape").is_none());
+    }
+
+    #[test]
+    fn an_unsafe_zip_entry_reads_as_a_damaged_download() {
+        let root = test_dir("zip-slip");
+        fs::create_dir_all(root.join("out")).unwrap();
+        let archive = root.join("runtime.zip");
+        write_test_archive(&archive, "../escape");
+        let error = extract_zip(&archive, &root.join("out"), &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(error, DOWNLOAD_DAMAGED);
+        assert!(!root.join("escape").exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
