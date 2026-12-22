@@ -100,13 +100,6 @@ pub fn capture_current(
         return Err("no foreground window".to_string());
     }
 
-    // A foreground window nobody can see (cloaked while a packaged app switches, minimized
-    // with its button, or hidden: Arc's sign-in does this) is like the desktop: the window
-    // the user came from keeps the time, instead of writing the minutes off as unknown.
-    let unseen = is_cloaked(hwnd)
-        || unsafe { IsIconic(hwnd) }.as_bool()
-        || !unsafe { IsWindowVisible(hwnd) }.as_bool();
-
     let window_class = class_name(hwnd);
     let raw_title = read_wide_string(|buffer| unsafe { GetWindowTextW(hwnd, buffer) });
     let process_id = window_process_id(hwnd);
@@ -135,9 +128,12 @@ pub fn capture_current(
             .and_then(|dir| dir.strip_suffix("\\SystemApps"))
             .is_some_and(|windows| is_inside_dir(&process_path, &format!("{windows}\\System32"))),
         display_off,
+        unseen: is_cloaked(hwnd)
+            || unsafe { IsIconic(hwnd) }.as_bool()
+            || !unsafe { IsWindowVisible(hwnd) }.as_bool(),
     });
 
-    let shell_surface = unseen || match disposition {
+    let shell_surface = match disposition {
         ForegroundDisposition::NoSample => {
             return Err("foreground surface is not classifiable".to_string());
         }

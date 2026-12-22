@@ -53,6 +53,10 @@ pub struct RawForegroundIdentity {
     /// The console display is off (power timeout, Win+L without a lock, the screen's own
     /// button). Nobody can see the window in front, so it earns nothing, like the lock screen.
     pub display_off: bool,
+    /// Nobody can see the window: cloaked while a packaged app switches, minimized with its
+    /// button, or hidden (Arc's sign-in does this). Like the desktop, the window the user came
+    /// from keeps the time, instead of writing the minutes off as unknown.
+    pub unseen: bool,
 }
 
 pub fn classify_foreground_surface(identity: &RawForegroundIdentity) -> ForegroundDisposition {
@@ -70,6 +74,10 @@ pub fn classify_foreground_surface(identity: &RawForegroundIdentity) -> Foregrou
 
     if exe == "lockapp" || exe == "logonui" || exe == "credentialuibroker" {
         return ForegroundDisposition::NoSample;
+    }
+
+    if identity.unseen {
+        return ForegroundDisposition::ShellSurface;
     }
 
     // ShellHost is a Windows shell process under System32, outside SystemApps.
@@ -357,6 +365,7 @@ mod tests {
             is_system_app,
             is_system_shell: exe.eq_ignore_ascii_case("ShellHost.exe"),
             display_off: false,
+            unseen: false,
         }
     }
 
@@ -417,6 +426,20 @@ mod tests {
                 ForegroundDisposition::ShellSurface,
                 "{title}"
             );
+        }
+    }
+
+    #[test]
+    fn a_window_nobody_can_see_keeps_the_previous_one_but_never_hides_a_locked_or_dark_screen() {
+        let mut code = identity("Code.exe", "Chrome_WidgetWin_1", "main.rs", false);
+        code.unseen = true;
+        assert_eq!(classify_foreground_surface(&code), ForegroundDisposition::ShellSurface);
+        code.display_off = true;
+        assert_eq!(classify_foreground_surface(&code), ForegroundDisposition::NoSample);
+        for exe in ["LockApp.exe", "LogonUI.exe"] {
+            let mut lock = identity(exe, "Windows.UI.Core.CoreWindow", "", true);
+            lock.unseen = true;
+            assert_eq!(classify_foreground_surface(&lock), ForegroundDisposition::NoSample, "{exe}");
         }
     }
 
