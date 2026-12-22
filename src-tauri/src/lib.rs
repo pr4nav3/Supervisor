@@ -256,11 +256,6 @@ async fn dismiss_storage_notice(state: State<'_, AppState>) -> Result<SessionSna
     Ok(sessions.dismiss_storage_notice(now))
 }
 
-#[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Result<SessionSettings, String> {
-    Ok(sessions(&state).settings())
-}
-
 #[derive(serde::Serialize)]
 struct CaptureAccess {
     platform: &'static str,
@@ -996,7 +991,6 @@ pub fn run() {
             delete_all_history,
             get_history_size,
             dismiss_storage_notice,
-            get_settings,
             get_capture_access,
             open_accessibility_settings,
             open_problem_form,
