@@ -2,13 +2,13 @@ import "./styles.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  AppRule, CurrentSession, NudgeVoice, PhraseLibraryState, SessionSettings, SessionSnapshot,
+  AppRule, CurrentSession, NudgeVoice, PhraseLibraryState, SessionSnapshot,
   SessionSummary, StorageNotice, Strictness, Tab, WebcamFrame,
 } from "./core/types";
 import { app, appView, composing, errorText, escapeHtml, showFeedback } from "./core/dom";
 import {
   activeTab, clearLastError, draft, history, knownHistoryIds, lastError, setActiveTab, setAppNames,
-  setHistory, setLastError, setLastSessionId, setSettings, setSettingsView, setSiteNames,
+  setHistory, setLastError, setLastSessionId, setSettingsView, setSiteNames,
   setSnapshot, setTheme, settings, settingsView, snapshot, theme,
 } from "./core/state";
 import {
@@ -96,16 +96,14 @@ let paintedViewKey = "";
 /** History's data is loading after a tab switch; the poll leaves the page to that one draw. */
 let historyArriving = false;
 
-/** The main window's own startup reads: settings, history, rules and lines, and the practice
- *  or first run left over from last time. */
+/** The main window's own startup reads: history, rules and lines, and the practice or first run
+ *  left over from last time. Settings come with the first snapshot. */
 async function loadMainState(): Promise<void> {
-  const [loadedSettings, loadedHistory, loadedRules, loadedPhraseLibrary] = await Promise.all([
-    invoke<SessionSettings>("get_settings"),
+  const [loadedHistory, loadedRules, loadedPhraseLibrary] = await Promise.all([
     invoke<SessionSummary[]>("get_history"),
     invoke<AppRule[]>("get_rules"),
     invoke<PhraseLibraryState>("get_phrase_library"),
   ]);
-  setSettings(loadedSettings);
   setHistory(loadedHistory);
   setPermanentRules(loadedRules);
   // Only the chips read these; without them each rule shows under its own name.
@@ -132,8 +130,6 @@ async function loadMainState(): Promise<void> {
   void refreshCaptureAccess();
   // Coming back from System Settings is when a permission changes.
   window.addEventListener("focus", () => void refreshCaptureAccess());
-  draft.strictness = loadedSettings.default_strictness;
-  draft.voiceId = normalizeStoredVoiceId(loadedSettings.voice_profile);
   // A practice the app closed on: never offered as a report, ended and removed now.
   const stalePractice = Number(localStorage.getItem(PRACTICE_KEY) ?? "0");
   if (stalePractice) {
@@ -292,6 +288,11 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   // A session ending adds to History: read it before taking in the snapshot that shows the end.
   if (appView === "main" && snapshot?.current && snapshot.current.id !== next.current?.id) {
     await refreshHistory();
+  }
+  // The first snapshot brings the saved settings: the start screen begins from them.
+  if (appView === "main" && !snapshot) {
+    draft.strictness = next.settings.default_strictness;
+    draft.voiceId = normalizeStoredVoiceId(next.settings.voice_profile);
   }
   setSnapshot(next);
   if (next.current) {
