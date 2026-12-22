@@ -376,11 +376,12 @@ impl VoiceWorker {
         };
         let mut encoded = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
         encoded.push(b'\n');
+        // A closed pipe is a worker that died between jobs.
         worker
             .stdin
             .write_all(&encoded)
-            .map_err(|error| error.to_string())?;
-        worker.stdin.flush().map_err(|error| error.to_string())?;
+            .and_then(|()| worker.stdin.flush())
+            .map_err(|error| crate::plain(ENGINE_STOPPED, error))?;
 
         let mut stdout = worker
             .stdout
@@ -428,7 +429,7 @@ impl VoiceWorker {
                     break line;
                 }
                 Ok((Ok(_), _, _)) => worker_stopped(&stderr_tail),
-                Ok((Err(error), _, _)) => error.to_string(),
+                Ok((Err(error), _, _)) => crate::plain(ENGINE_STOPPED, error),
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => worker_stopped(&stderr_tail),
             };
@@ -525,7 +526,13 @@ fn spawn_serve_worker(root: &Path) -> Result<(LiveWorker, WorkerKiller), String>
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    // Most often antivirus quarantined the engine's program.
+    let mut child = command.spawn().map_err(|error| {
+        crate::plain(
+            "The voice engine could not start. If your antivirus blocked it, allow it there, or delete the voice engine and download it again.",
+            error,
+        )
+    })?;
     let stderr_tail = Arc::new(Mutex::new(Vec::new()));
     if let Some(mut stderr) = child.stderr.take() {
         let tail = Arc::clone(&stderr_tail);
@@ -849,6 +856,8 @@ fn engine_installed_at(root: &Path) -> bool {
 
 /// A poisoned lock: a background thread crashed holding it. Only a restart clears it.
 const RESTART_FOR_DOWNLOADS: &str = "Supervisor needs a restart before it can download the voice engine again.";
+/// The microphone thread is gone (it hit the length limit and exited, or crashed).
+const RECORDING_LOST: &str = "The recording stopped unexpectedly. Record again.";
 const RESTART_FOR_RECORDING: &str = "Supervisor needs a restart before it can record again.";
 
 const UPDATE_CHECK_FILE: &str = "last-update-check";
@@ -1042,7 +1051,7 @@ pub fn stop_recording(
             .lock()
             .map_err(|_| RESTART_FOR_RECORDING.to_string())?;
         recording.phase = VoiceRecordingPhase::Error;
-        recording.error = Some("Recording stream was not available.".to_string());
+        recording.error = Some(RECORDING_LOST.to_string());
         return Ok(recording_snapshot(&recording));
     };
 
@@ -1053,7 +1062,7 @@ pub fn stop_recording(
     let (result_tx, result_rx) = mpsc::channel();
     command
         .send(RecordingCommand::Stop(path, result_tx))
-        .map_err(|_| "Recording stream stopped unexpectedly.".to_string())?;
+        .map_err(|_| RECORDING_LOST.to_string())?;
     // A timeout is an error the dialog can show, not an early return that leaves the
     // phase on Recording with no stream behind it.
     let clip = result_rx
@@ -1906,7 +1915,8 @@ fn clean_id(value: &str) -> Result<String, String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
     {
-        return Err(crate::plain("That line's id is not valid.", value));
+        // Ids come from the app, never typed; a bad one is a line or voice that is not there.
+        return Err(crate::plain("That line or voice was not found. Try again.", value));
     }
     Ok(trimmed.to_string())
 }
@@ -2066,6 +2076,8 @@ impl Drop for ClearOnDrop<'_> {
     }
 }
 
+const ENGINE_STOPPED: &str = "The voice engine stopped. Try Generate again.";
+
 /// The person reads that the engine stopped; its last stderr line goes to the log, so a
 /// startup failure can still be traced.
 fn worker_stopped(tail: &Mutex<Vec<u8>>) -> String {
@@ -2074,8 +2086,8 @@ fn worker_stopped(tail: &Mutex<Vec<u8>>) -> String {
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default();
     match text.lines().rev().find(|line| !line.trim().is_empty()) {
-        Some(line) => crate::plain("The voice engine stopped.", line.trim().chars().take(200).collect::<String>()),
-        None => "The voice engine stopped.".to_string(),
+        Some(line) => crate::plain(ENGINE_STOPPED, line.trim().chars().take(200).collect::<String>()),
+        None => ENGINE_STOPPED.to_string(),
     }
 }
 
