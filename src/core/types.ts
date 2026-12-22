@@ -5,7 +5,7 @@ export type RuleTarget = "app" | "website";
 /** A browser's own pages (New Tab, settings, files) are "app": the browser itself. */
 type ActivityKind = "app" | "website" | "other_websites";
 export type Strictness = "gentle" | "normal" | "strict";
-type SessionStatus = "idle" | "active" | "paused" | "snoozed";
+type SessionStatus = "active" | "paused" | "snoozed";
 type FocusState = "focused" | "suspicious" | "distracted" | "idle";
 export type Tab = "session" | "settings" | "history";
 export type AppView = "main" | "overlay";
@@ -342,6 +342,7 @@ export interface VoiceDownloadSnapshot {
   eta_seconds: number | null;
   /** What a running download is doing: a bar that stops still says why. */
   step: "downloading" | "checking" | "unpacking";
+  /** A failed step's plain sentence; empty otherwise. */
   message: string;
   up_to_date: boolean;
   /** Check for updates could not reach the server; `message` says so. */
