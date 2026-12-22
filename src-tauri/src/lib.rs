@@ -1528,10 +1528,11 @@ fn set_status_window_size(
     let (width, height) = (size.width, size.height);
     // A card (centred) shows whether or not the session timer is on: with the timer off the
     // window is hidden the rest of the time, so it comes out for the card and goes back after.
-    let timer_shown = app
-        .try_state::<AppState>()
-        .map(|state| sessions(&state).status_window_enabled())
-        .unwrap_or(true);
+    let (timer_shown, pin) = {
+        let state = app.state::<AppState>();
+        let sessions = sessions(&state);
+        (sessions.status_window_enabled(), sessions.status_window_on_top())
+    };
     // Hidden before it shrinks: resized first, the card was seen collapsing into the corner.
     if !center && !timer_shown {
         let _ = window.hide();
@@ -1548,14 +1549,7 @@ fn set_status_window_size(
         bring_card_forward(&window);
         let _ = window.show();
     } else if timer_shown {
-        if let Some(state) = app.try_state::<AppState>() {
-            let pin = state
-                .sessions
-                .lock()
-                .map(|sessions| sessions.status_window_on_top())
-                .unwrap_or(true);
-            let _ = window.set_always_on_top(pin);
-        }
+        let _ = window.set_always_on_top(pin);
     }
     Ok(())
 }
