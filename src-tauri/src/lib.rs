@@ -1654,8 +1654,9 @@ fn place_status_window(
                 })
                 .unwrap_or((OVERLAY_WIDTH, OVERLAY_HEIGHT))
         });
+        // Never above or left of the display: a card taller than a short screen keeps its top.
         let (x, y) = if center {
-            (area.x + (area.width - width) / 2.0, area.y + (area.height - height) / 2.0)
+            (area.x + ((area.width - width) / 2.0).max(0.0), area.y + ((area.height - height) / 2.0).max(0.0))
         } else {
             (area.x + area.width - width, area.y)
         };
@@ -1703,8 +1704,8 @@ fn place_status_window(
     let max_x = area.position.x + area.size.width as i32 - size.width as i32;
     let (x, y) = if center {
         (
-            area.position.x + (area.size.width as i32 - size.width as i32) / 2,
-            area.position.y + (area.size.height as i32 - size.height as i32) / 2,
+            centred(area.position.x, area.size.width, size.width as i32),
+            centred(area.position.y, area.size.height, size.height as i32),
         )
     } else {
         (max_x.max(min_x), area.position.y)
@@ -1753,8 +1754,8 @@ fn move_and_resize(
         .unwrap_or((0, 0));
     let (x, y) = if center {
         (
-            area.position.x + (area.size.width as i32 - outer_width) / 2,
-            area.position.y + (area.size.height as i32 - outer_height) / 2,
+            centred(area.position.x, area.size.width, outer_width),
+            centred(area.position.y, area.size.height, outer_height),
         )
     } else {
         (
@@ -1764,6 +1765,12 @@ fn move_and_resize(
     };
     unsafe { SetWindowPos(hwnd, None, x, y, outer_width, outer_height, SWP_NOZORDER | SWP_NOACTIVATE) }
         .map_err(|error| error.to_string())
+}
+
+/// Where a window `size` long starts, centred in `room` from `start`; never before `start`, so a
+/// card taller than a short screen (large Text size) keeps its title bar and top on it.
+fn centred(start: i32, room: u32, size: i32) -> i32 {
+    start + ((room as i32 - size) / 2).max(0)
 }
 
 struct FrameEdges {
