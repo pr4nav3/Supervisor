@@ -183,6 +183,11 @@ function historyWeekShown(): string {
   return historyWeek?.week_start || historyWeekStart || thisMondayKey();
 }
 
+/** How the empty notes name the week on screen. */
+function shownWeekWords(): string {
+  return historyWeekShown() === thisMondayKey() ? "this week" : "that week";
+}
+
 /** Everything under the toolbar: search results, or the week's charts and lists. */
 function renderHistoryBody(): string {
   if (historySearch.trim()) {
@@ -199,7 +204,7 @@ function renderHistoryBody(): string {
     historyChartsFor = weekStart;
   }
   const emptyWeek = historyWeek?.oldest_day
-    ? "No sessions this week."
+    ? `No sessions ${shownWeekWords()}.`
     : "Finish a session and its report shows up here. Nothing leaves this computer.";
   return `
     <div class="history-hero">
@@ -449,7 +454,7 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
         </div>
         <div class="week-hero-stats">
           ${flipStat("week-hero-stat", "Longest stretch", longest, empty ? "Longest run of work in one go, once there is one." : "Longest run of work without a distraction or stepping away.")}
-          ${flipStat("week-hero-stat", "Recovery", recovery, recovery === "None" ? "No distraction this week, so nothing to recover from." : "Typical time back to work after a distraction.")}
+          ${flipStat("week-hero-stat", "Recovery", recovery, recovery === "None" ? `No distraction ${current ? "this" : "that"} week, so nothing to recover from.` : "Typical time back to work after a distraction.")}
         </div>
       </div>
       <div class="recap-bars week-hero-bars ${animate ? "is-animated" : ""}" style="grid-template-columns: repeat(${buckets.length}, minmax(0, 1fr))">
@@ -622,7 +627,7 @@ const SEARCH_LIMIT = 100;
 
 function renderWeekAppsPane(recap: WeekRecap | null): string {
   if (!recap || recap.session_count === 0) {
-    return `<section class="panel history-list-panel"><p class="empty">No sessions this week, so there are no apps and sites to show yet.</p></section>`;
+    return `<section class="panel history-list-panel"><p class="empty">No sessions ${shownWeekWords()}, so there are no apps and sites to show yet.</p></section>`;
   }
   const work = recap.apps.filter((app) => app.group === "Work");
   const distractions = recap.apps.filter((app) => app.group === "Distractions");
@@ -676,14 +681,15 @@ export function renderAppColumns(apps: RecapApp[], sessionId: number | null, per
       </div>
     `;
   };
-  const awayLine = away.map((row) => `${row.label} ${formatHours(row.seconds)}`).join(" · ");
+  // Away rows carry the window that was in front, so the line has to say they were away time.
+  const awayLine = away.length ? `Away: ${away.map((row) => `${row.label} ${formatHours(row.seconds)}`).join(" · ")}` : "";
   const editable = apps.some((item) => editableApp(item));
   // With nothing in either column the time was all away (a locked screen, a sleeping Mac).
   const noWork = distractions.length ? "Every minute was on something from the distractions list." : "Nothing was recorded; this time counted as away.";
   return `
     <div class="week-app-cols">
       ${column("Work", work, noWork)}
-      ${column("Distractions", distractions, period === "week" ? "Nothing from the distractions list came up this week." : "Nothing from the distractions list came up.")}
+      ${column("Distractions", distractions, period === "week" ? `Nothing from the distractions list came up ${shownWeekWords()}.` : "Nothing from the distractions list came up.")}
     </div>
     ${awayLine || editable ? `<div class="week-app-foot">${awayLine ? `<span>${escapeHtml(awayLine)}</span>` : ""}${editable ? `<span>${APP_EDIT_HINT}</span>` : ""}</div>` : ""}
   `;
