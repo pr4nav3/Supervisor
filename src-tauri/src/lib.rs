@@ -1810,7 +1810,8 @@ fn start_voice_update_check(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(120));
         guarded("voice update check", || {
             let state = app.state::<AppState>();
-            let in_session = sessions(&state).should_poll_activity();
+            // Paused and on a break too: a session is still running.
+            let in_session = sessions(&state).has_current();
             if in_session
                 || state.voice_worker.is_busy()
                 || voice::download_active(&state.voice_download)
