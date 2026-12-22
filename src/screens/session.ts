@@ -271,7 +271,7 @@ export function groupAllowed(group: Distraction, exceptions: AppRule[]): boolean
 function renderSessionDistractions(exceptions: AppRule[]): string {
   const groups = distractions();
   if (groups.length === 0) {
-    return `<p class="session-rules-empty">Nothing on the list yet.</p>`;
+    return `<div class="chips session-rule-chips"><span class="no-session-rules">Nothing on the list yet.</span></div>`;
   }
   // Six fit the card, whatever the list holds; the rest are behind Edit distractions. Nothing here
   // moves when a chip is allowed or counted again; an allowed chip past the six is named in the
