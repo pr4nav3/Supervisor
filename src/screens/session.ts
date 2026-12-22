@@ -701,7 +701,6 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   const commands: Record<string, string> = {
     pause: "pause_session",
     resume: "resume_session",
-    snooze: "snooze_session",
     stop: "stop_session",
     "mark-distracting": "flag_current_distracting",
   };
