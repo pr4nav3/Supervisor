@@ -1051,11 +1051,8 @@ async function confirmHistoryAction(): Promise<void> {
     await runHistoryCommand("delete_session", { id }, "Session deleted", () => {
       knownHistoryIds.delete(id);
       practiceIds.delete(id);
+      animateOnArrival("history");
     });
-    historyView = "list";
-    sessionReport = null;
-    animateOnArrival("history");
-    await refreshHistoryWeek();
     return;
   }
   if (confirm.kind === "delete-all") {
@@ -1064,9 +1061,6 @@ async function confirmHistoryAction(): Promise<void> {
       practiceIds.clear();
       localStorage.setItem("review.lastOffered", "0");
     });
-    historyView = "list";
-    sessionReport = null;
-    await refreshHistoryWeek();
   }
 }
 
@@ -1079,13 +1073,16 @@ async function runHistoryCommand(
   try {
     await invoke(command, args ?? {});
     forget();
+    historyView = "list";
+    sessionReport = null;
     await refreshHistory();
     history.forEach((item) => knownHistoryIds.add(item.id));
     setLastError("");
     await refreshTrends(false);
-    await refreshHistoryWeek(false);
+    await refreshHistoryWeek();
     showFeedback(message);
   } catch (error) {
+    // The reason shows; a delete that failed leaves the report open.
     setLastError(errorText(error));
     render();
   }
