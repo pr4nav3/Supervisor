@@ -264,7 +264,7 @@ async function init(): Promise<void> {
   if (appView === "main") {
     // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
     // with its data. That is the first frame worth showing.
-    void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).then(() => {
+    void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).catch(showFailure).then(() => {
       render();
       windowPainted();
     });
@@ -649,6 +649,9 @@ function paintLive(current: CurrentSession | null): void {
     });
 }
 
+/** The timer window's last error already shown as a toast. */
+let toastedError = "";
+
 export function render(): void {
   const current = snapshot?.current ?? null;
   const ui = captureUiState();
@@ -657,6 +660,13 @@ export function render(): void {
     bindEvents();
     syncOverlayPlacement(current);
     restoreUiState(ui);
+    // This window has no banner: an error shows once as a toast.
+    if (lastError !== toastedError) {
+      toastedError = lastError;
+      if (lastError) {
+        showFeedback(lastError);
+      }
+    }
     paintedViewKey = viewKey();
     reconcilePolling();
     return;
@@ -812,7 +822,7 @@ document.addEventListener("click", (event) => {
     if (next === "history") {
       // Fresh data first, then one draw: a second draw mid-rise would snap the bars to full height.
       historyArriving = true;
-      void Promise.all([refreshTrends(false), refreshHistoryWeek(false)]).then(() => {
+      void Promise.all([refreshTrends(false), refreshHistoryWeek(false)]).catch(showFailure).then(() => {
         historyArriving = false;
         if (activeTab === "history") {
           render();
@@ -831,7 +841,7 @@ document.addEventListener("click", (event) => {
   }
   const rule = target.closest<HTMLButtonElement>("[data-rule-action]");
   if (rule) {
-    void handleRuleAction(rule);
+    void handleRuleAction(rule).catch(showFailure);
   }
   const flip = target.closest<HTMLButtonElement>("[data-stat-flip]");
   if (flip) {
@@ -1014,7 +1024,14 @@ export async function runAction(action: string, source?: HTMLElement): Promise<v
     historyAction(action, source),
     sessionAction(action, source),
     homeAction(action, source),
-  ]);
+  ]).catch(showFailure);
+}
+
+/** A handler that threw: the error banner says so (a toast in the timer window). */
+function showFailure(error: unknown): void {
+  console.error(error);
+  setLastError(errorText(error));
+  render();
 }
 
 function tabButton(tab: Tab, text: string): string {
