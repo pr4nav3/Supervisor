@@ -721,19 +721,18 @@ export function render(): void {
   reconcilePolling();
 }
 
-/** History storage trouble, in a sentence, with what it means for this session. */
+/** History storage trouble, in plain sentences, with what it means for this session. */
 function renderStorageNotice(notice: StorageNotice | null): string {
   if (!notice) {
     return "";
   }
   const text =
     notice.kind === "reset"
-      ? `Supervisor couldn't open its history, so it started a fresh one. The old file is kept at ${notice.moved_to}.`
+      ? `Supervisor couldn't open its history, so it started a fresh one; past sessions could not be kept. ${notice.kept ? "Your settings, rules, lines and personalities were kept." : "Your settings, rules, lines and personalities could not be recovered."} The old file is kept at ${notice.moved_to}.`
       : notice.kind === "off"
-        ? "History isn't being saved right now. Sessions still run; they just won't be kept."
-        : "Saving to history failed. The timer keeps running, but this session may be missing from History.";
-  // The database's own words on their own line, so the sentence reads well.
-  return `<section class="notice notice-storage"><span>${escapeHtml(text)}<br><small>${escapeHtml(notice.reason)}</small></span><button class="small-button" type="button" data-action="dismiss-storage-notice">Dismiss</button></section>`;
+        ? `History isn't being saved right now because ${notice.reason}. Sessions still run; they just won't be kept.`
+        : `Saving to history failed because ${notice.reason}. The timer keeps running, but this session may be missing from History.`;
+  return `<section class="notice notice-storage"><span>${escapeHtml(text)}</span><button class="small-button" type="button" data-action="dismiss-storage-notice">Dismiss</button></section>`;
 }
 window.addEventListener("resize", () =>
   requestAnimationFrame(() => {

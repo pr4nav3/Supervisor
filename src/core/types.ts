@@ -257,9 +257,11 @@ export interface HistoryConfirm {
   bytes?: number | null;
 }
 
-/** What the user must be told about history storage this run, until dismissed. */
+/** What the user must be told about history storage this run, until dismissed. `reason` is a
+ *  short lowercase clause ("the disk is full") that fits after "because". `kept`: settings, rules,
+ *  lines, personalities and names were copied from the damaged file. */
 export type StorageNotice =
-  | { kind: "reset"; reason: string; moved_to: string }
+  | { kind: "reset"; moved_to: string; kept: boolean }
   | { kind: "off"; reason: string }
   | { kind: "failed"; reason: string };
 
