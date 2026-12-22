@@ -1096,6 +1096,9 @@ pub fn run() {
 /// launch does not wait on it; a session starting builds it if that has not happened yet.
 /// Never from a sync command: building a webview there deadlocks on Windows.
 fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    // Launch and a session's start can both get here at once; one builds, the other waits.
+    static BUILDING: Mutex<()> = Mutex::new(());
+    let _building = BUILDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         return Ok(window);
     }
