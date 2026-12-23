@@ -56,7 +56,11 @@ page.createElement = () => {
 /** Answers `invoke`: a test puts its commands here by name. */
 export const backend = {};
 
+// A toast's timer must not keep a finished test run waiting.
+const later = globalThis.setTimeout;
+
 Object.assign(globalThis, {
+  setTimeout: (...args) => later(...args).unref(),
   window: globalThis,
   document: page,
   location: { search: "" },

@@ -49,3 +49,10 @@ test("an address typed over a guessed one stays on when the rule is renamed", as
   rules.ruleEditorInput({ id: "rule-name", value: "Shows" });
   assert.deepEqual([editor.site, editor.siteOn], ["netflix.com/browse", true]);
 });
+
+test("a refusal's toast is red, and the next good one is green again", () => {
+  dom.showProblem("Name the session");
+  assert.deepEqual(toast(), { text: "Name the session", problem: true });
+  dom.showFeedback("Line saved");
+  assert.deepEqual(toast(), { text: "Line saved", problem: false });
+});

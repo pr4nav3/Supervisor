@@ -1,5 +1,5 @@
 import type { AppRule, Strictness } from "../core/types";
-import { attr, composing, escapeHtml, modal, showFeedback } from "../core/dom";
+import { attr, composing, escapeHtml, modal, showProblem } from "../core/dom";
 import { clearLastError, draft, setActiveTab, setSettingsView, settings } from "../core/state";
 import { invokeSnapshot, paintSlot, render, runAction } from "../core/shell";
 import { renderAccessNotice } from "./firstRun";
@@ -268,7 +268,7 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
     const source = startSource;
     startSource = "start screen";
     if (!draft.goal.trim()) {
-      showFeedback("Name the session");
+      showProblem("Name the session");
       return;
     }
     preflightOpen = false;

@@ -5,7 +5,7 @@ import type {
   AppRule, CurrentSession, NudgeVoice, PhraseLibraryState, SessionSnapshot,
   SessionSummary, StorageNotice, Strictness, Tab, WebcamFrame,
 } from "./core/types";
-import { app, appView, composing, errorText, escapeHtml, showFeedback } from "./core/dom";
+import { app, appView, composing, errorText, escapeHtml, showFeedback, showProblem } from "./core/dom";
 import {
   activeTab, clearLastError, draft, history, knownHistoryIds, lastError, setActiveTab, setAppNames,
   setHistory, setLastError, setLastSessionId, setSettingsView, setSiteNames,
@@ -668,7 +668,7 @@ export function render(): void {
     if (lastError !== toastedError) {
       toastedError = lastError;
       if (lastError) {
-        showFeedback(lastError);
+        showProblem(lastError);
       }
     }
     paintedViewKey = viewKey();

@@ -8,7 +8,7 @@ import {
   formatWeekRange, formatWeekStart, mondayKey, monthKey, parseDayKey,
   smartBarHeight, thisMondayKey,
 } from "../core/format";
-import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
+import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import {
   activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
   setLastError, setSettingsView, setSiteNames, settingsView,
@@ -300,7 +300,7 @@ async function fetchShareMonth(): Promise<MonthRecap | null> {
   try {
     return await invoke<MonthRecap>("get_month_recap", { start: historyWeekStart });
   } catch (error) {
-    showFeedback(`Could not load the month: ${errorText(error)}`);
+    showProblem(`Could not load the month: ${errorText(error)}`);
     return null;
   }
 }

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CurrentSession, SessionSettings, WebcamFrame } from "../core/types";
-import { errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
+import { errorText, escapeHtml, showProblem, toggle } from "../core/dom";
 import { activeTab, setSettings, setSettingsView, settings, settingsView, snapshot } from "../core/state";
 import { render } from "../core/shell";
 import { captureAccess } from "./firstRun";
@@ -157,7 +157,7 @@ export async function setWebcamEnabled(enabled: boolean): Promise<void> {
     // A toast, not the error line: that line is hidden while the switch is off, which is
     // where a failed save to turn it on leaves it.
     settings.webcam_enabled = was;
-    showFeedback(`Couldn't save that: ${errorText(error)}`, 4000);
+    showProblem(`Couldn't save that: ${errorText(error)}`, 4000);
     const box = document.getElementById("webcam-phone-use") as HTMLInputElement | null;
     if (box) {
       box.checked = was;
@@ -243,7 +243,7 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
   if (frame.error) {
     if (frame.error.includes("GPU mode") && !webcamGpuFailed) {
       webcamGpuFailed = true;
-      showFeedback(GPU_FALLBACK_COPY, 5000);
+      showProblem(GPU_FALLBACK_COPY, 5000);
     }
     webcamError = frame.error.includes("GPU mode") ? GPU_FALLBACK_COPY : frame.error;
     if (!frame.jpeg) {
@@ -258,7 +258,7 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
         // A stopped worker restarts by itself and a GPU failure has its own toast.
         // The worker's message already names the camera; the toast stays as long as it takes to read.
         lastWebcamToast = webcamError;
-        showFeedback(/camera|webcam/i.test(webcamError) ? webcamError : `Webcam: ${webcamError}`);
+        showProblem(/camera|webcam/i.test(webcamError) ? webcamError : `Webcam: ${webcamError}`);
       }
       return;
     }

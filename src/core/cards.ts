@@ -3,7 +3,7 @@ import {
   addDaysKey, dayKey, formatHours, formatMinutes, formatWeekRange, monthLabel, parseDayKey, smartBarHeight,
   STREAK_DAY_SECONDS, streakLabel,
 } from "./format";
-import { showFeedback } from "./dom";
+import { showFeedback, showProblem } from "./dom";
 import { theme } from "./state";
 
 /** The app's eye, as on its icon and the site: each ring's radius as a share of the eye's
@@ -136,7 +136,7 @@ export async function copyCanvas(canvas: HTMLCanvasElement): Promise<void> {
     showFeedback("Card copied");
   } catch (error) {
     console.error(error);
-    showFeedback("Could not copy the card. Try again.");
+    showProblem("Could not copy the card. Try again.");
   }
 }
 

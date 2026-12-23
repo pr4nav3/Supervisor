@@ -64,6 +64,16 @@ export function afterPointer(paint: () => void): void {
 }
 
 export function showFeedback(message: string, durationMs = feedbackDuration(message)): void {
+  toast(message, durationMs, false);
+}
+
+/** The toast for something refused or failed: red, so it never reads as done. */
+export function showProblem(message: string, durationMs = feedbackDuration(message)): void {
+  toast(message, durationMs, true);
+}
+
+function toast(message: string, durationMs: number, problem: boolean): void {
+  feedbackToast.classList.toggle("is-problem", problem);
   feedbackToast.textContent = message;
 
   clearTimeout(feedbackTimer);

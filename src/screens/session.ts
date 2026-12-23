@@ -3,8 +3,8 @@ import type {
   AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp, RulesSaved,
   SessionReport, SessionSummary,
 } from "../core/types";
-import { formatDuration, formatHours, monthLabel, roundOverMuted } from "../core/format";
-import { attr, composing, confirmModal, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
+import { formatDuration, formatHours, formatSpan, monthLabel, roundOverMuted } from "../core/format";
+import { attr, composing, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import {
   clearLastError, draft, history, knownHistoryIds, lastSessionId, setAppNames, setSiteNames,
   snapshot,
@@ -363,7 +363,7 @@ async function saveSessionReview(): Promise<void> {
     await openHistoryReport(review.id);
   } catch (error) {
     review.saving = false;
-    showFeedback(errorText(error));
+    showProblem(errorText(error));
     paintReviewLayer();
   }
 }
@@ -711,7 +711,7 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
 
   const focus = snapshot?.current?.focus;
   if (action.startsWith("mark-") && focus && !focus.markable) {
-    showFeedback(
+    showProblem(
       focus.activity.kind === "app"
         ? "A browser can't be a distraction on its own. Mark the website instead."
         : `${focus.activity.label} can't be marked. Mark a website or an app.`,

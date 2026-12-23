@@ -172,6 +172,10 @@ h1 {
   pointer-events: none;
 }
 
+.feedback-toast.is-problem {
+  background: var(--sv-coral);
+}
+
 /* Stays in the page between messages (a live region), so empty it draws nothing. Not
    display: none, which would take it out of what screen readers watch. */
 .feedback-toast:empty {

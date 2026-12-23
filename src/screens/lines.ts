@@ -5,7 +5,7 @@ import type {
   VoiceProfileSummary, VoiceTone,
 } from "../core/types";
 import { formatQueueTime } from "../core/format";
-import { appView, attr, composing, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
+import { appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import { activeTab, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
@@ -532,7 +532,7 @@ async function saveLine(regenerate: boolean): Promise<void> {
   const tone = phraseToneOrder().find((item) => sameTone(item, editor.tone)) ?? editor.tone;
   const moment = editor.moment;
   if (!text) {
-    showFeedback("The line needs words");
+    showProblem("The line needs words");
     return;
   }
   const existing = editor.phraseId ? effectivePhrases().find((item) => item.id === editor.phraseId) : null;
@@ -606,7 +606,7 @@ async function createTone(): Promise<void> {
   const name = (newToneDraft ?? "").trim().slice(0, 80);
   const problem = toneNameProblem(name);
   if (problem) {
-    showFeedback(problem);
+    showProblem(problem);
     return;
   }
   const from = (document.getElementById("new-tone-from") as HTMLSelectElement | null)?.value ?? "";
@@ -662,7 +662,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
   const reference = profile?.reference_path;
   const lock = clipGenerateLockTitle(voice);
   if (lock || !profile || !reference) {
-    showFeedback(lock || "Pick one of your recorded voices first.");
+    showProblem(lock || "Pick one of your recorded voices first.");
     return false;
   }
   dismissVoiceInfo();
@@ -785,7 +785,7 @@ async function renameTone(): Promise<void> {
   }
   const problem = toneNameProblem(next);
   if (problem) {
-    showFeedback(problem);
+    showProblem(problem);
     return;
   }
   const saved = await editLibrary(() => {

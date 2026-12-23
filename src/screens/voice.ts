@@ -7,7 +7,7 @@ import type {
 } from "../core/types";
 import { formatBytes, formatDuration } from "../core/format";
 import {
-  afterPointer, appView, attr, confirmModal, errorText, escapeHtml, modal, showFeedback,
+  afterPointer, appView, attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem,
 } from "../core/dom";
 import { decodeClip, playVolume } from "../core/audio";
 import { activeTab, draft, setSettings, settingsView, theme } from "../core/state";
@@ -900,7 +900,7 @@ async function saveRecordedVoice(): Promise<void> {
   }
   const name = recording.name.trim();
   if (!name) {
-    showFeedback("Name the voice");
+    showProblem("Name the voice");
     return;
   }
   try {
@@ -1923,7 +1923,7 @@ export async function voiceAction(action: string, source?: HTMLElement): Promise
 
   if (action === "record-voice") {
     if (!modelInstalled()) {
-      showFeedback("Download the voice engine first");
+      showProblem("Download the voice engine first");
       return;
     }
     openRecordingDialog();
