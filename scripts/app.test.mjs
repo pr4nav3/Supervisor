@@ -1,6 +1,6 @@
 // What the screens do with typing, answers and data, run on the screens themselves
 // (load-screens.mjs stands in for the page and the backend).
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { backend, element, toast } from "./load-screens.mjs";
 
@@ -13,7 +13,10 @@ const report = await import("../src/screens/report.ts");
 const voice = await import("../src/screens/voice.ts");
 const lines = await import("../src/screens/lines.ts");
 const cards = await import("../src/core/cards.ts");
-const session = await import("../src/screens/session.ts");
+const webcam = await import("../src/screens/webcam.ts");
+const home = await import("../src/screens/home.ts");
+const trends = await import("../src/screens/trends.ts");
+const { addDaysKey, dayKey } = await import("../src/core/format.ts");
 
 const nothing = () => {};
 shell.wire({ applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, render: nothing, runAction: nothing });
@@ -116,4 +119,23 @@ test("picking a personality asks for Generate only when lines lack audio, and sa
   assert.equal(await pick(stern.length), "Elise speaks like Stern");
   assert.equal(await pick(stern.length - 1), "Elise speaks like Stern. 1 line has no audio yet. Generate it below.");
   assert.equal(await pick(stern.length - 3), "Elise speaks like Stern. 3 lines have no audio yet. Generate them below.");
+});
+
+test("History left on this week moves on when a new week starts", async () => {
+  const asked = [];
+  backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
+  backend.get_week_recap = ({ start }) => ({ ...week, start });
+  backend.get_app_names = () => ({});
+  mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 20, 18) }); // Sunday
+  try {
+    await history.historyAction("history-week-today");
+    mock.timers.setTime(new Date(2026, 11, 21, 9).getTime()); // Monday
+    await history.refreshHistoryWeek(false);
+    // A week the user went back to stays.
+    await history.historyAction("history-week-prev");
+    await history.refreshHistoryWeek(false);
+  } finally {
+    mock.timers.reset();
+  }
+  assert.deepEqual(asked, ["2026-12-14", "2026-12-21", "2026-12-14", "2026-12-14"]);
 });

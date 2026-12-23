@@ -16,6 +16,9 @@ registerHooks({
     }
   },
   load(url, context, next) {
+    if (url.endsWith(".css")) {
+      return { format: "module", source: "", shortCircuit: true };
+    }
     return url.endsWith(".json")
       ? { format: "module", source: `export default ${readFileSync(new URL(url), "utf8")}`, shortCircuit: true }
       : next(url, context);
@@ -56,17 +59,24 @@ page.createElement = () => {
 /** Answers `invoke`: a test puts its commands here by name. */
 export const backend = {};
 
-// A toast's timer must not keep a finished test run waiting.
-const later = globalThis.setTimeout;
+// A toast's timer or the page's polling must not keep a finished test run waiting.
+const { setTimeout: later, setInterval: every } = globalThis;
 
 Object.assign(globalThis, {
   setTimeout: (...args) => later(...args).unref(),
+  setInterval: (...args) => every(...args).unref(),
   window: globalThis,
   document: page,
   location: { search: "" },
   localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
   addEventListener() {},
   removeEventListener() {},
+  scrollTo() {},
+  requestAnimationFrame: (draw) => later(draw, 0).unref(),
+  HTMLElement: class {},
+  HTMLInputElement: class {},
+  HTMLSelectElement: class {},
+  HTMLTextAreaElement: class {},
   matchMedia: () => ({ matches: false, addEventListener() {} }),
   __TAURI_INTERNALS__: {
     invoke: async (command, args) => {
