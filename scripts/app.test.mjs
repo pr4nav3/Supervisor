@@ -267,3 +267,21 @@ test("a second press while a line is starting plays one voice and shows no error
   await Promise.race([Promise.all([press("c.wav"), press("d.wav")]), wait(500)]);
   assert.equal(playing.size, 1);
 });
+
+test("a voice recorded again under a deleted one's name plays the new recording", async () => {
+  slowAudio(0);
+  const saved = { profile_id: "voice_3", display_name: "Voice 3", profile_dir: "", reference_path: "voice_3/reference.wav", tone: null, clips: [] };
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "recordings/1.wav", bytes: 9, duration_seconds: 20, elapsed_seconds: 20, message: "" });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  backend.save_voice_reference_from_path = () => saved;
+  opened.length = 0;
+  for (let take = 0; take < 2; take += 1) {
+    await voicePage(); // the first take's voice was deleted
+    await voice.voiceAction("start-recording");
+    await voice.voiceAction("save-recorded-voice");
+    await press(saved.reference_path);
+    await press(saved.reference_path); // stops it
+    await wait(5);
+  }
+  assert.equal(new Set(opened).size, 2);
+});

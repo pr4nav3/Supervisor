@@ -910,6 +910,8 @@ async function saveRecordedVoice(): Promise<void> {
     if (!saved.reference_path) {
       throw new Error("The recording was not saved. Try recording again.");
     }
+    // A deleted voice of the same name had its recording at the same path.
+    bumpClipAsset(saved.reference_path);
     upsertProfile(saved);
     await refreshVoiceStatus(false);
     clipsVoiceId = voiceOptionId(saved.profile_id);
