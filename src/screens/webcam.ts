@@ -216,7 +216,8 @@ async function startWebcamPreview(): Promise<void> {
   }
   try {
     await invoke("start_webcam_preview");
-    if (settingsView !== "webcam" || activeTab !== "settings") {
+    // Left, or switched off, while the camera was starting.
+    if (settingsView !== "webcam" || activeTab !== "settings" || !settings.webcam_enabled) {
       await invoke("stop_webcam_preview");
       return;
     }

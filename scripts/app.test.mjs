@@ -342,3 +342,19 @@ test("Cancel as a line finishes makes no more lines", async () => {
   assert.equal(made, 1);
   assert.equal(lines.clipQueue, null);
 });
+
+test("switching the webcam off while it starts stops it", async () => {
+  const calls = [];
+  let started;
+  backend.start_webcam_preview = () => (calls.push("start"), new Promise((done) => (started = done)));
+  backend.stop_webcam_preview = () => void calls.push("stop");
+  backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+  state.settings.webcam_enabled = true;
+  void webcam.webcamAction("open-webcam-settings");
+  await new Promise((done) => setImmediate(done));
+  await webcam.setWebcamEnabled(false);
+  calls.length = 0;
+  started(); // the camera came on after the switch went off
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(calls, ["stop"]);
+});
