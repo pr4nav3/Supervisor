@@ -217,7 +217,7 @@ function renderHistoryBody(): string {
     <div class="history-seg-row">
       <div class="history-seg" role="group" aria-label="Show">
         <button type="button" class="${historyPane === "sessions" ? "is-on" : ""}" aria-pressed="${historyPane === "sessions"}" data-action="history-pane" data-pane="sessions">Sessions${weekArriving ? "" : ` · ${sessions.length}`}</button>
-        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${weekArriving ? "" : ` · ${recap?.apps.length ?? 0}`}</button>
+        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${weekArriving ? "" : ` · ${recap?.apps.filter((app) => app.group !== "Away").length ?? 0}`}</button>
       </div>
     </div>
     ${weekArriving ? `<section class="panel history-list-panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}

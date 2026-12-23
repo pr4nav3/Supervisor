@@ -153,3 +153,17 @@ test("the copied day card has the streak the card shows", async () => {
   const card = writtenOn(() => void home.homeAction("copy-card"));
   assert.equal(card[card.indexOf("STREAK") + 1], shown);
 });
+
+test("the Apps & sites count is the rows it lists", async () => {
+  const app = (group, key, seconds) => ({ group, kind: "app", key, label: key, seconds });
+  backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: weekStart, sessions: [row(1)] });
+  backend.get_week_recap = ({ start }) => ({
+    ...week, start,
+    apps: [app("Distractions", "steam", 300), app("Work", "code", 3000), app("Away", "code", 300), app("Away", "untracked", 180)],
+  });
+  await history.refreshHistoryWeek(false);
+  await history.historyAction("history-pane", { dataset: { pane: "apps" } });
+  const page = history.renderHistory();
+  await history.historyAction("history-pane", { dataset: { pane: "sessions" } });
+  assert.equal(Number(page.match(/Apps &amp; sites · (\d+)/)[1]), page.match(/class="recap-app-row/g).length);
+});
