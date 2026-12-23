@@ -16,6 +16,9 @@ const TREND_WEEK_COUNT: usize = 8;
 const PHRASE_LIBRARY_KEY: &str = "voice.phrase_library";
 /// Apps and sites the user said were work after a session, so they are never asked about again.
 const KNOWN_WORK_KEY: &str = "review.known_work";
+/// What a repair has to tell the user. Kept in the repaired file until they dismiss it, so an
+/// app that stops right after the repair still says so at the next launch.
+const RESET_KEY: &str = "storage.reset";
 
 /// How long a `session` row's timer actually ran. Sessions that never closed cleanly have no
 /// timer value; their tracked span time is the best record of how long they ran.
@@ -38,17 +41,24 @@ pub struct SessionStorage {
 
 /// What the user must be told about history storage for this run. Each `reason` is a short
 /// plain clause from `plain_failure`; SQLite's own text goes to the log only.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StorageNotice {
     /// The existing database was damaged; it was moved aside and a fresh one started. `kept`:
     /// the settings (lines and personalities among them) were copied over, with the rules and
-    /// names where those could be read. `sessions`: the past sessions were too.
-    Reset { moved_to: String, kept: bool, sessions: bool },
+    /// names where those could be read. `sessions`: how many of the past sessions were too.
+    Reset { moved_to: String, kept: bool, sessions: SessionsKept },
     /// No database could be opened or created; history is not saved this run.
     Off { reason: String },
     /// A save or read failed during this run.
     Failed { reason: String },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionsKept {
+    All,
+    None,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -96,31 +106,152 @@ pub fn open_or_reset(
         Ok(path) => path,
         Err(error) => return off("no place for the database", error),
     };
-    match open_with_retries(&path) {
-        Ok(opened) => return (Some(opened), None),
-        Err(error) if path.exists() && is_damage(&error) => {
-            eprintln!("supervisor storage: starting a fresh database: {error}");
+    // The last run stopped while it was swapping a repaired file in.
+    if beside(&path, REPAIRED).exists() {
+        if let Err(error) = swap_in(&path) {
+            return off("finish the repair", error.to_string());
         }
-        Err(error) => return off("open", error),
     }
-    let moved_to = match move_aside(&path) {
-        Ok(moved_to) => moved_to,
-        Err(error) => return off("move the damaged file aside", error.to_string()),
+    let opened = match open_with_retries(&path) {
+        Err(error) if path.exists() && is_damage(&error) => {
+            eprintln!("supervisor storage: repairing the database: {error}");
+            repair(&path).and_then(|()| open_with_retries(&path))
+        }
+        opened => opened,
     };
-    // A first open builds the fresh file; what the damaged one still holds of the user's own
-    // choices is copied in, and a second open reads the result.
-    let (kept, sessions) = match SessionStorage::open(&path) {
-        Ok((storage, _)) => storage.keep_from(&moved_to),
-        Err(error) => return off("open", error),
-    };
-    match SessionStorage::open(&path) {
-        Ok(opened) => (
-            Some(opened),
-            Some(StorageNotice::Reset { moved_to: moved_to.display().to_string(), kept, sessions }),
-        ),
+    match opened {
+        Ok((storage, state)) => {
+            let notice = storage.reset_notice();
+            (Some((storage, state)), notice)
+        }
         Err(error) => off("open", error),
     }
 }
+
+/// The repaired copy while it is being built, and once it is whole and checked.
+const REPAIRING: &str = "-repairing";
+const REPAIRED: &str = "-repaired";
+
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    PathBuf::from(format!("{}{suffix}", path.display()))
+}
+
+/// Builds a fresh database beside the damaged one from all that can be read, and swaps it in
+/// last. The damaged file stays where it is until the new one is whole and checked, so a repair
+/// that stops (the app killed, the disk full) starts again at the next launch.
+fn repair(path: &Path) -> Result<(), String> {
+    // Makes the next launch check the file, should this one stop before the swap.
+    let _ = std::fs::write(damage_mark(path), b"");
+    step();
+    let building = beside(path, REPAIRING);
+    let built = match build_repaired(path, &building, true) {
+        // Something copied over can't be read back after all: start with nothing kept.
+        Err(error) if is_damage(&error) => {
+            eprintln!("supervisor storage: the repaired file is no good: {error}");
+            build_repaired(path, &building, false)
+        }
+        built => built,
+    };
+    if let Err(error) = built {
+        let _ = remove_database(&building);
+        return Err(error);
+    }
+    rename(&building, &beside(path, REPAIRED)).map_err(|error| error.to_string())?;
+    step();
+    swap_in(path).map_err(|error| error.to_string())
+}
+
+fn build_repaired(damaged: &Path, building: &Path, keep: bool) -> Result<(), String> {
+    remove_database(building).map_err(|error| error.to_string())?;
+    let (storage, _) = SessionStorage::open(building)?;
+    step();
+    let (kept, sessions) = if keep {
+        storage.keep_from(damaged).map_err(|error| error.to_string())?
+    } else {
+        (false, SessionsKept::None)
+    };
+    let notice = StorageNotice::Reset { moved_to: aside_name(damaged).display().to_string(), kept, sessions };
+    storage.set_setting(RESET_KEY, &serde_json::to_string(&notice).map_err(|error| error.to_string())?)?;
+    step();
+    drop(storage);
+    // Read back as a launch would, with a full check.
+    let (storage, _) = SessionStorage::open_checked(building, true)?;
+    storage.checkpoint()?;
+    drop(storage);
+    step();
+    // The rename to come moves one file, so nothing may be left in the -wal.
+    match std::fs::metadata(beside(building, "-wal")) {
+        Ok(wal) if wal.len() > 0 => Err("the repaired file is locked".to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Moves the damaged database aside and the repaired one into its place. The repaired file is
+/// whole, so a swap that stops anywhere is finished by running this again.
+fn swap_in(path: &Path) -> std::io::Result<()> {
+    let repaired = beside(path, REPAIRED);
+    let aside = match told_in(&repaired) {
+        Some(StorageNotice::Reset { moved_to, .. }) => PathBuf::from(moved_to),
+        _ => aside_name(path),
+    };
+    // The -wal and -shm first: beside the new file, they would be replayed into it.
+    for suffix in ["-wal", "-shm", ""] {
+        let part = beside(path, suffix);
+        if part.exists() {
+            rename(&part, &beside(&aside, suffix))?;
+        }
+        step();
+    }
+    rename(&repaired, path)?;
+    step();
+    let _ = std::fs::remove_file(damage_mark(path));
+    step();
+    Ok(())
+}
+
+/// The notice stored in a repaired file. Read as immutable, which leaves no -wal or -shm.
+fn told_in(repaired: &Path) -> Option<StorageNotice> {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI;
+    let conn = Connection::open_with_flags(file_uri(repaired, "immutable=1"), flags).ok()?;
+    let value: String = conn.query_row("SELECT value FROM setting WHERE key = ?1", [RESET_KEY], |row| row.get(0)).ok()?;
+    serde_json::from_str(&value).ok()
+}
+
+fn file_uri(path: &Path, query: &str) -> String {
+    let path = path.to_string_lossy().replace('\\', "/").replace('%', "%25").replace('?', "%3f").replace('#', "%23");
+    format!("file:{}{path}?{query}", if path.starts_with('/') { "//" } else { "///" })
+}
+
+fn aside_name(path: &Path) -> PathBuf {
+    path.with_file_name(format!("sessions.broken-{}.db", time::OffsetDateTime::now_utc().unix_timestamp()))
+}
+
+/// An antivirus scan can hold a file for a moment, more so one just written.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    for _ in 0..4 {
+        if std::fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    std::fs::rename(from, to)
+}
+
+fn remove_database(path: &Path) -> std::io::Result<()> {
+    for suffix in ["-wal", "-shm", ""] {
+        match std::fs::remove_file(beside(path, suffix)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A point in a repair where the tests end the process.
+#[cfg(not(test))]
+fn step() {}
+#[cfg(test)]
+use tests::step;
 
 /// Whether an error means the file's contents are damaged, rather than out of reach.
 fn is_damage(error: &str) -> bool {
@@ -132,7 +263,19 @@ fn is_damage(error: &str) -> bool {
 
 /// Left beside a database found damaged: the next open checks it, and replaces it.
 fn damage_mark(path: &Path) -> PathBuf {
-    PathBuf::from(format!("{}-damaged", path.display()))
+    beside(path, "-damaged")
+}
+
+/// Whether an error says the disk is full or a file is held, not that what was read is damaged.
+fn is_passing(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::*;
+    // Reads that fail on a bad sector: read, short read, checksum, damaged file system.
+    const BAD_READS: [i32; 4] = [266, 522, 8202, 8458];
+    error.sqlite_error().is_some_and(|error| match error.code {
+        DiskFull | DatabaseBusy | DatabaseLocked | OutOfMemory | CannotOpen | ReadOnly | PermissionDenied => true,
+        SystemIoFailure => !BAD_READS.contains(&error.extended_code),
+        _ => false,
+    })
 }
 
 /// Looks for damage a clean exit hid, on a connection and thread of its own: too slow with
@@ -192,27 +335,12 @@ fn plain_failure(what: &str, error: &str) -> &'static str {
     }
 }
 
-fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
-    let stamp = time::OffsetDateTime::now_utc().unix_timestamp();
-    let moved = path.with_file_name(format!("sessions.broken-{stamp}.db"));
-    std::fs::rename(path, &moved)?;
-    // A leftover -wal/-shm next to a fresh database would be replayed into it.
-    for suffix in ["-wal", "-shm"] {
-        let sidecar = PathBuf::from(format!("{}{suffix}", path.display()));
-        if sidecar.exists() {
-            std::fs::rename(&sidecar, format!("{}{suffix}", moved.display()))
-                .or_else(|_| std::fs::remove_file(&sidecar))?;
-        }
-    }
-    let _ = std::fs::remove_file(damage_mark(path));
-    Ok(moved)
-}
-
 /// The rest of Delete all history, on a connection of its own so the sessions lock is free and
 /// no window waits. The history is already gone; a failure here is only logged.
 pub fn finish_deleting_history(path: &Path) {
     // Copies moved aside by earlier resets hold old history too.
     let folder = path.parent().unwrap_or(Path::new("."));
+    let _ = remove_database(&beside(path, REPAIRING));
     match std::fs::read_dir(folder) {
         Ok(entries) => {
             for entry in entries.flatten() {
@@ -416,11 +544,17 @@ impl SessionStorage {
         // killed or lost power. Then, or when the last run found damage, the file is checked.
         let unclean = std::fs::metadata(format!("{}-wal", path.display())).is_ok_and(|meta| meta.len() > 0)
             || damage_mark(path).exists();
+        Self::open_checked(path, unclean)
+    }
+
+    fn open_checked(path: &Path, check: bool) -> Result<(Self, StoredState), String> {
         let conn = Connection::open(path).map_err(|error| error.to_string())?;
+        #[cfg(test)]
+        tests::limit_pages(&conn);
         // Waits out a short hold by another program before the first PRAGMA fails on it.
         conn.busy_timeout(std::time::Duration::from_secs(1))
             .map_err(|error| error.to_string())?;
-        let storage = Self::from_connection(conn, unclean)?;
+        let storage = Self::from_connection(conn, check)?;
         storage.recover_orphans()?;
         let state = StoredState {
             settings: storage.load_settings()?,
@@ -1653,49 +1787,54 @@ impl SessionStorage {
         Ok(self.conn.path().filter(|path| !path.is_empty()).map(PathBuf::from))
     }
 
-    /// After a reset: copies the user's own choices (settings, which hold the lines and
-    /// personalities, rules and names) and the past sessions from the damaged file moved aside
-    /// to `old`, each table whole or not at all. A session whose timeline can't be read comes
-    /// without it; its totals are its own. Whether the settings and the sessions came over.
-    fn keep_from(&self, old: &Path) -> (bool, bool) {
-        // Read-only, so the damaged copy stays as it was.
-        let path = old.to_string_lossy().replace('\\', "/").replace('%', "%25").replace('?', "%3f").replace('#', "%23");
-        let uri = format!("file:{}{path}?mode=ro", if path.starts_with('/') { "//" } else { "///" });
-        if let Err(error) = self.conn.execute("ATTACH DATABASE ?1 AS old", [uri]) {
+    fn reset_notice(&self) -> Option<StorageNotice> {
+        serde_json::from_str(&self.setting(RESET_KEY).ok()??).ok()
+    }
+
+    pub fn forget_reset(&self) -> Result<(), String> {
+        self.conn.execute("DELETE FROM setting WHERE key = ?1", [RESET_KEY]).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// In a repair: copies the user's own choices (settings, which hold the lines and
+    /// personalities, rules and names) and the past sessions from the damaged file, all that
+    /// can be read. A session whose timeline can't be read comes without it; its totals are
+    /// its own. Whether the settings and the sessions came over; an error only when nothing
+    /// could be written or the file was held, which another try may get past.
+    fn keep_from(&self, damaged: &Path) -> rusqlite::Result<(bool, SessionsKept)> {
+        // Read-only, so the damaged file stays as it was.
+        if let Err(error) = self.conn.execute("ATTACH DATABASE ?1 AS old", [file_uri(damaged, "mode=ro")]) {
+            if is_passing(&error) {
+                return Err(error);
+            }
             eprintln!("supervisor storage: read the damaged file: {error}");
-            return (false, false);
+            return Ok((false, SessionsKept::None));
         }
-        let keep = |table: &str, rows: &str| {
-            let copied = self.copy_readable(table, rows);
-            if let Err(error) = &copied {
-                eprintln!("supervisor storage: keep {table} from the damaged file: {error}");
-            }
-            copied.is_ok()
-        };
-        let settings = keep("setting", "1");
+        let settings = self.copy_readable("setting", "1")?;
         for table in ["rule", "site_name", "app_name", "app_identity"] {
-            keep(table, "1");
+            self.copy_readable(table, "1")?;
         }
-        let sessions = keep("session", "1");
-        if sessions {
-            for id in self.session_ids().unwrap_or_default() {
-                keep("span", &format!("session_id = {id}"));
-                keep("event", &format!("session_id = {id}"));
+        step();
+        let sessions = if self.copy_readable("session", "1")? { SessionsKept::All } else { SessionsKept::None };
+        step();
+        for id in self.session_ids()? {
+            for table in ["span", "event"] {
+                self.copy_readable(table, &format!("session_id = {id}"))?;
             }
         }
-        if let Err(error) = self.conn.execute_batch("DETACH DATABASE old") {
-            eprintln!("supervisor storage: close the damaged file: {error}");
-        }
-        (settings, sessions)
+        step();
+        self.conn.execute_batch("DETACH DATABASE old")?;
+        Ok((settings, sessions))
     }
 
     fn session_ids(&self) -> rusqlite::Result<Vec<i64>> {
         self.conn.prepare("SELECT id FROM main.session")?.query_map([], |row| row.get(0))?.collect()
     }
 
-    /// Replaces the matching rows of a table with the old file's, unless one can't be read or
-    /// holds a value of the wrong type: that would make every later read of the table fail.
-    fn copy_readable(&self, table: &str, rows: &str) -> Result<(), String> {
+    /// Replaces the matching rows of a table with the damaged file's. False, and nothing
+    /// changed, when one can't be read or holds a value of the wrong type: that would make
+    /// every later read of the table fail.
+    fn copy_readable(&self, table: &str, rows: &str) -> rusqlite::Result<bool> {
         let copy = || -> rusqlite::Result<bool> {
             let tx = self.conn.unchecked_transaction()?;
             tx.execute_batch(&format!(
@@ -1724,9 +1863,12 @@ impl SessionStorage {
             Ok(true)
         };
         match copy() {
-            Ok(true) => Ok(()),
-            Ok(false) => Err("a value is damaged".to_string()),
-            Err(error) => Err(error.to_string()),
+            Err(error) if is_passing(&error) => Err(error),
+            Err(error) => {
+                eprintln!("supervisor storage: {table} from the damaged file: {error}");
+                Ok(false)
+            }
+            copied => Ok(copied.unwrap_or(false)),
         }
     }
 
@@ -3031,7 +3173,7 @@ mod tests {
         let (opened, notice) = open_or_reset(Ok(path.clone()));
 
         // Nothing in garbage can be read, so nothing is kept.
-        let Some(StorageNotice::Reset { moved_to, kept: false, sessions: false }) = notice else {
+        let Some(StorageNotice::Reset { moved_to, kept: false, sessions: SessionsKept::None }) = notice else {
             panic!("expected a reset notice, got {notice:?}");
         };
         assert!(std::path::Path::new(&moved_to).exists());
@@ -3622,13 +3764,14 @@ mod tests {
         drop(opened);
         let (opened, notice) = open_or_reset(Ok(path.clone()));
 
-        assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, sessions: true, .. })), "{notice:?}");
+        assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, sessions: SessionsKept::All, .. })), "{notice:?}");
         let (storage, state) = opened.unwrap();
         assert_eq!(state.history.iter().map(|row| row.focus_seconds).collect::<Vec<_>>(), [600, 600]);
         assert_eq!(state.rules, [AppRule::app("Steam")]);
         assert!(storage.get_session_report(1).is_ok());
-        // Healed: the launch after that has nothing to say.
+        // Healed: once the user has dismissed it, the launch after has nothing to say.
         look_for_damage(&path);
+        storage.forget_reset().unwrap();
         drop(storage);
         assert!(open_or_reset(Ok(path)).1.is_none());
         let _ = std::fs::remove_dir_all(&dir);
@@ -3642,8 +3785,145 @@ mod tests {
 
         let (opened, notice) = open_or_reset(Ok(path));
 
-        assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, sessions: true, .. })), "{notice:?}");
+        assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, sessions: SessionsKept::All, .. })), "{notice:?}");
         assert_eq!(opened.unwrap().1.history.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    thread_local! {
+        static PAGE_LIMIT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Stands in for a full disk: SQLite gives the same error at a page limit.
+    pub fn limit_pages(conn: &Connection) {
+        if let Some(pages) = PAGE_LIMIT.get() {
+            conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(())).unwrap();
+        }
+    }
+
+    const STOP_AT: &str = "SUPERVISOR_TEST_STOP_AT";
+    const STOP_PATH: &str = "SUPERVISOR_TEST_STOP_PATH";
+
+    /// Ends the process at the numbered step, as a kill would: nothing is closed or tidied.
+    pub fn step() {
+        static STEPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+        if let Ok(stop) = std::env::var(STOP_AT) {
+            if stop == STEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string() {
+                std::process::exit(9);
+            }
+        }
+    }
+
+    fn damage_a_name(path: &Path) {
+        Connection::open(path).unwrap()
+            .execute_batch("INSERT INTO app_name (key, name) VALUES ('code', CAST(x'ff41' AS TEXT))").unwrap();
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    fn all_kept(notice: &Option<StorageNotice>) -> bool {
+        matches!(notice, Some(StorageNotice::Reset { kept: true, sessions: SessionsKept::All, .. }))
+    }
+
+    #[test]
+    fn a_repair_stopped_at_any_step_is_finished_at_the_next_launch() {
+        if let Ok(path) = std::env::var(STOP_PATH) {
+            let _ = open_or_reset(Ok(PathBuf::from(path)));
+            std::process::exit(0);
+        }
+        let mut stop = 1;
+        loop {
+            let (dir, path) = two_sessions(&format!("stop-{stop}"));
+            damage_a_name(&path);
+            let ended = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "storage::tests::a_repair_stopped_at_any_step_is_finished_at_the_next_launch"])
+                .env(STOP_AT, stop.to_string())
+                .env(STOP_PATH, &path)
+                .output().unwrap().status.code();
+
+            let (opened, notice) = open_or_reset(Ok(path.clone()));
+
+            assert!(all_kept(&notice), "stopped at step {stop}: {notice:?}");
+            let (storage, state) = opened.unwrap();
+            assert_eq!(state.history.len(), 2, "stopped at step {stop}");
+            assert_eq!(state.rules, [AppRule::app("Steam")]);
+            assert_eq!(storage.load_spans_for_session(1).unwrap().len(), 1);
+            drop(storage);
+            // One whole copy of the damaged file, and no half-made one.
+            let Some(StorageNotice::Reset { moved_to, .. }) = notice else { unreachable!() };
+            let kept: i64 = Connection::open(&moved_to).unwrap()
+                .query_row("SELECT COUNT(*) FROM span", [], |row| row.get(0)).unwrap();
+            assert_eq!(kept, 2, "stopped at step {stop}");
+            let names = files_in(&dir);
+            assert_eq!(names.iter().filter(|name| name.ends_with(".db")).count(), 2, "stopped at step {stop}: {names:?}");
+            assert!(!names.iter().any(|name| name.contains("-repair")), "stopped at step {stop}: {names:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+            if ended == Some(0) {
+                break;
+            }
+            assert_eq!(ended, Some(9));
+            stop += 1;
+        }
+        assert!(stop > 12, "only {stop} steps");
+    }
+
+    #[test]
+    fn a_repair_on_a_full_disk_leaves_the_file_for_the_next_launch() {
+        let mut full = 0;
+        for pages in 1.. {
+            let (dir, path) = two_sessions(&format!("full-{pages}"));
+            {
+                let storage = SessionStorage::open(&path).unwrap().0;
+                for at in 600..900 {
+                    storage.insert_span(1, &app("Code"), "focused", at, 1).unwrap();
+                }
+            }
+            damage_a_name(&path);
+            let before = std::fs::read(&path).unwrap();
+
+            PAGE_LIMIT.set(Some(pages));
+            let (opened, notice) = open_or_reset(Ok(path.clone()));
+            PAGE_LIMIT.set(None);
+
+            let fits = opened.is_some();
+            drop(opened);
+            if !fits {
+                full += 1;
+                assert_eq!(notice, Some(StorageNotice::Off { reason: "the disk is full".to_string() }), "{pages} pages");
+                assert!(std::fs::read(&path).unwrap() == before, "{pages} pages: the damaged file changed");
+                assert!(!files_in(&dir).iter().any(|name| name.contains("-repair")));
+            }
+            let (opened, notice) = open_or_reset(Ok(path));
+            assert!(all_kept(&notice), "{pages} pages: {notice:?}");
+            assert_eq!(opened.unwrap().0.load_spans_for_session(1).unwrap().len(), 301);
+            let _ = std::fs::remove_dir_all(&dir);
+            if fits {
+                break;
+            }
+        }
+        assert!(full > 10, "{full}");
+    }
+
+    #[test]
+    fn the_wal_and_shm_move_aside_with_their_database() {
+        let (dir, path) = two_sessions("sidecars");
+        std::fs::copy(&path, beside(&path, REPAIRED)).unwrap();
+        for suffix in ["", "-wal", "-shm"] {
+            std::fs::write(beside(&path, suffix), format!("old{suffix}")).unwrap();
+        }
+        swap_in(&path).unwrap();
+        let names = files_in(&dir);
+        let aside = dir.join(names.iter().find(|name| name.ends_with(".db") && name.contains("broken")).unwrap());
+        for suffix in ["", "-wal", "-shm"] {
+            assert_eq!(std::fs::read_to_string(beside(&aside, suffix)).unwrap(), format!("old{suffix}"));
+        }
+        assert_eq!(names.len(), 4, "{names:?}");
+        assert_eq!(SessionStorage::open(&path).unwrap().1.history.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

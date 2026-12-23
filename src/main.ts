@@ -745,6 +745,11 @@ export function render(): void {
   reconcilePolling();
 }
 
+const KEPT_SESSIONS = {
+  all: "Your past sessions were kept, though some may be missing their timeline.",
+  none: "Past sessions could not be kept.",
+};
+
 /** History storage trouble, in plain sentences, with what it means for this session. */
 function renderStorageNotice(notice: StorageNotice | null): string {
   if (!notice) {
@@ -752,7 +757,7 @@ function renderStorageNotice(notice: StorageNotice | null): string {
   }
   const text =
     notice.kind === "reset"
-      ? `Supervisor's history file was damaged, so it started a fresh one. ${notice.sessions ? "Your past sessions were kept, though some may be missing their timeline." : "Past sessions could not be kept."} ${notice.kept ? "Your settings, rules, lines and personalities were kept." : "Your settings, rules, lines and personalities could not be recovered."} The old file is kept at ${notice.moved_to}.`
+      ? `Supervisor's history file was damaged, so it started a fresh one. ${KEPT_SESSIONS[notice.sessions]} ${notice.kept ? "Your settings, rules, lines and personalities were kept." : "Your settings, rules, lines and personalities could not be recovered."} The old file is kept at ${notice.moved_to}.`
       : notice.kind === "off"
         ? `History isn't being saved right now because ${notice.reason}. Sessions still run; they just won't be kept.`
         : `Saving to history failed because ${notice.reason}. The timer keeps running, but this session may be missing from History.`;

@@ -124,6 +124,8 @@ impl SessionManager {
     pub fn dismiss_storage_notice(&mut self, now: Duration) -> SessionSnapshot {
         if matches!(self.startup_notice, Some(StorageNotice::Reset { .. })) {
             self.startup_notice = None;
+            // Not forgotten on a full disk: it shows again at the next launch, no harm done.
+            let _ = self.storage().and_then(SessionStorage::forget_reset);
         }
         if let Some(storage) = self.storage.as_ref() {
             storage.clear_failure();
@@ -3304,7 +3306,7 @@ mod tests {
         let notice = StorageNotice::Reset {
             moved_to: "sessions.broken-1.db".to_string(),
             kept: true,
-            sessions: true,
+            sessions: crate::storage::SessionsKept::All,
         };
         let mut manager = SessionManager {
             startup_notice: Some(notice),
