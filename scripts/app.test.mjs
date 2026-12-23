@@ -285,3 +285,11 @@ test("a voice recorded again under a deleted one's name plays the new recording"
   }
   assert.equal(new Set(opened).size, 2);
 });
+
+test("a program's name with a dot is an app, not a website", async () => {
+  state.setAppNames({ discord: "Discord", "battle.net": "Battle.net" });
+  for (const name of ["Discord.exe", "Battle.net"]) {
+    const { site, siteOn, app, appOn } = await typeName(...typed(name));
+    assert.deepEqual({ site, siteOn, app, appOn }, { site: "", siteOn: false, app: name, appOn: true });
+  }
+});

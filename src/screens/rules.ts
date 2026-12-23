@@ -107,6 +107,13 @@ function seenApp(lower: string): boolean {
   return Object.hasOwn(appNames, lower) || Object.values(appNames).some((app) => app.toLowerCase() === lower);
 }
 
+/** Discord.exe, or an app already seen whose name has a dot (Battle.net): an app, not an address. */
+function isProgram(lower: string): boolean {
+  return lower.endsWith(".exe") || seenApp(lower);
+}
+
+const isAddress = (name: string) => looksLikeAddress(name) && !isProgram(name.trim().toLowerCase());
+
 /** Typing the name fills what Supervisor can guess. Each box follows the name until the user types
  *  in it; each part is turned on or off until the user clicks its button. A known site's name or an
  *  address turns Website on, and an address stays when the name then changes to words; App is on
@@ -114,12 +121,16 @@ function seenApp(lower: string): boolean {
 function fillFromName(editor: RuleEditor, before: string): void {
   const name = editor.name.trim();
   const lower = name.toLowerCase();
-  const address = looksLikeAddress(name);
+  const address = isAddress(name);
   // Backspacing over reddit.com passes reddit.co, which nobody meant: the address is what stood
   // before the deleting began.
   const backspaced = before.startsWith(editor.name) && before.length - editor.name.length === 1;
-  if (!backspaced && (address || looksLikeAddress(before))) {
+  if (!backspaced && (address || isAddress(before))) {
     editor.typedAddress = address ? name : before.trim();
+  }
+  // Discord.exe was Discord.ex a letter ago.
+  if (isProgram(lower)) {
+    editor.typedAddress = undefined;
   }
   const knownSite = Object.keys(siteNames).find((key) => siteNames[key].toLowerCase() === lower);
   const site = address ? name : knownSite ?? editor.typedAddress ?? "";
