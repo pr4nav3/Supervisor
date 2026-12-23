@@ -764,9 +764,16 @@ fn current_runtime_dir(root: &Path) -> PathBuf {
     runtime_root(root).join(CURRENT_DIR)
 }
 
+/// Written beside the old file, then put in its place: a crash or a full disk midway leaves the
+/// old one whole.
 pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
-    fs::write(path, bytes).map_err(|error| error.to_string())
+    let part = path.with_extension("json.part");
+    let written = File::create(&part).and_then(|mut file| {
+        file.write_all(&bytes)?;
+        file.sync_all()
+    });
+    written.and_then(|()| fs::rename(&part, path)).map_err(|error| error.to_string())
 }
 
 /// A gigabyte takes seconds to hash, so a cancel must be able to interrupt it.
@@ -1143,5 +1150,20 @@ new bytes!"
             "supervisor-runtime-{name}-{}-{millis}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn a_json_file_is_replaced_whole_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("supervisor-json-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("profile.json");
+        write_json(&path, &"old").unwrap();
+        // A second name for the same file sees a write in place, not a replacement.
+        fs::hard_link(&path, dir.join("kept.json")).unwrap();
+        write_json(&path, &"new").unwrap();
+        assert_eq!(fs::read_to_string(dir.join("kept.json")).unwrap(), "\"old\"");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "\"new\"");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
