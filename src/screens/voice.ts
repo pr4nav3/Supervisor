@@ -1473,8 +1473,12 @@ async function loadWaveformPeaks(path: string, bars: number): Promise<number[]> 
     }
     peaks.push(peak);
   }
-  waveformPeaks.set(key, peaks);
-  return peaks;
+  // Scaled to the loudest bar: speech peaking at a quarter of full scale otherwise draws as a
+  // flat dashed line that reads as silence.
+  const loudest = Math.max(...peaks, 1e-6);
+  const scaled = peaks.map((peak) => peak / loudest);
+  waveformPeaks.set(key, scaled);
+  return scaled;
 }
 
 function sizeWaveformCanvas(canvas: HTMLCanvasElement): void {
