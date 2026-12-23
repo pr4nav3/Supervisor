@@ -333,6 +333,14 @@ impl AppRule {
         Self { target: RuleTarget::App, value: value.trim().to_string() }
     }
 
+    /// An app known only by its typed name. Typed in lower case it would read as an app's key
+    /// (see `names_by_label`) and never match the name, so it gets a capital.
+    fn unseen_app(name: &str) -> Self {
+        let mut chars = name.chars();
+        let first = chars.next().into_iter().flat_map(char::to_uppercase);
+        Self::app(&first.chain(chars.clone()).collect::<String>())
+    }
+
     pub fn website(key: &str) -> Self {
         Self { target: RuleTarget::Website, value: key.trim().to_lowercase() }
     }
@@ -347,7 +355,7 @@ impl AppRule {
         if let Some(key) = website::website_from_input(text) {
             return Some(Self::website(&key));
         }
-        is_plain_name(text).then(|| Self::app(text))
+        is_plain_name(text).then(|| Self::unseen_app(text))
     }
 
     /// Like `from_input`, but a known app's key or name becomes a rule on that app's key. A
@@ -379,7 +387,7 @@ impl AppRule {
             return Err("That's a website address. Put it in the Website box.".to_string());
         }
         (!text.is_empty() && is_plain_name(text))
-            .then(|| Self::app(text))
+            .then(|| Self::unseen_app(text))
             .ok_or_else(|| "Type the app's name, like Spotify.".to_string())
     }
 
@@ -818,5 +826,15 @@ mod tests {
             browser: None,
         };
         engine.record_sample(&sample, activity, Duration::from_secs(at))
+    }
+
+    #[test]
+    fn an_unseen_app_typed_in_lower_case_is_caught_by_its_name() {
+        let mut whatsapp = Activity::app("WhatsApp");
+        whatsapp.app_id = "whatsapp.root".into();
+        whatsapp.key = "whatsapp.root".into();
+        let none = Default::default();
+        assert!(AppRule::app_from_input_with_apps("whatsapp", &none).unwrap().matches(&whatsapp));
+        assert!(AppRule::from_input_with_apps("whatsapp", &none).unwrap().matches(&whatsapp));
     }
 }
