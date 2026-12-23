@@ -7,7 +7,7 @@
   python verifier.py probe [OPTS]       logistic heads on the frozen features, picked on validation; OPTS:
                                         everyday=0 synthetic=1 (pools left out or put in)
   python verifier.py tune NAME [OPTS]   fine-tunes the last BLOCKS of DINOv2 and a head (runs/verifier/NAME);
-                                        OPTS: size= scale= blocks= epochs= lr= everyday= synthetic= seed= drop_kinds= held= train=
+                                        OPTS: size= scale= blocks= epochs= lr= everyday= synthetic= seed= drop_kinds= held= train= workers=
   python verifier.py export NAME        runs/verifier/phone_verifier-fp32.onnx and -int8.onnx from a tuned run;
                                         checks them against torch and the crop against the conventions' crop
                                         on 50 real crops, and picks each one's fusion on validation
@@ -22,6 +22,8 @@
   python verifier.py four-cands NAME ONNX   a detector's candidates on clean validation and the proctoring frames
   python verifier.py train-rows ONNX DATASET OUT   a detector's training candidates on a dataset's train split
   python verifier.py four DET[+VERIFIER.onnx]...    set-ups side by side on clean validation + proctoring frames
+  python verifier.py seeds NAME [OPTS]  the tune recipe with seeds 0, 1, 2, then rule 3 on each (the spread)
+  python verifier.py rule3 RUN...      rule 3 on clean validation, held-out object sources and proctoring frames
   python verifier.py final NAME [CONFIG]         the pick on every test set against the detector alone, once; writes
                                         data/results/held-verifierNAME.json for `evaluate.py replay`
 
@@ -604,7 +606,8 @@ def tune(name: str, args: list[str]) -> None:
     best, step, bad = None, 0, 0
     for epoch in range(epochs):
         model.train()
-        loader = torch.utils.data.DataLoader(RowCrops(rows, tr, scale, size, True, epoch, weights, seed), batch_size=batch, num_workers=3,
+        loader = torch.utils.data.DataLoader(RowCrops(rows, tr, scale, size, True, epoch, weights, seed), batch_size=batch,
+                                             num_workers=int(o.get("workers", 3)),
                                              shuffle=True, drop_last=True, collate_fn=to_tensor, persistent_workers=False,
                                              generator=torch.Generator().manual_seed(seed * 100 + epoch))
         start, total = time.time(), 0.0
@@ -837,22 +840,30 @@ def path_cost(paths: list[str]) -> None:
     sys.path.insert(0, str(HERE.parent))
     from detectors import UltralyticsYoloDetector
 
+    device = "gpu" if "gpu" in paths else "cpu"  # gpu: DirectML for both, as the worker runs them
+    paths = [p for p in paths if p != "gpu"]
     config = json.loads((RUNS / "config.json").read_text())
-    det = UltralyticsYoloDetector(HERE.parent / "models" / "yolo26s.onnx", phone_score=0.02, person_score=0.35, threads=2, device="cpu")
+    det = UltralyticsYoloDetector(HERE.parent / "models" / "yolo26s.onnx", phone_score=0.02, person_score=0.35, threads=2, device=device)
     counts = Counter(r["image"] for r in read(VERIFY / "train-held5.csv") if r["source"] == "proctoring" and r["det"])
     frame = cv2.imread(next(im for im, c in sorted(counts.items()) if c == 3))
     boxes = sorted((b for b in det.detect(frame) if b.class_id == 67), key=lambda b: -b.score)[:3]
-    print(f"onnxruntime {onnxruntime.__version__}, frame {frame.shape[1]}x{frame.shape[0]}, {len(boxes)} candidates; "
+    print(f"onnxruntime {onnxruntime.__version__} on {det.provider}, frame {frame.shape[1]}x{frame.shape[0]}, {len(boxes)} candidates; "
           "medians of 50 rounds after 5")
     for path in paths:
-        sess = session(Path(path), 2)
+        if device == "gpu":
+            sess = onnxruntime.InferenceSession(path, providers=["DmlExecutionProvider", "CPUExecutionProvider"])
+        else:
+            sess = session(Path(path), 2)
         size = sess.get_inputs()[0].shape[2]
         w, floor, t = config["weight"], config["floor"], config["threshold"]
 
-        def verify(bs):
+        def verify(bs, one_at_a_time=False):
             x = np.stack([crop(frame, (b.x, b.y, b.x + b.w, b.y + b.h), config["scale"], size)[:, :, ::-1].transpose(2, 0, 1)
                           for b in bs]).astype(np.float32)
-            v = sess.run(["logit"], {"crop": x})[0]
+            if one_at_a_time:
+                v = np.concatenate([sess.run(["logit"], {"crop": c[None]})[0] for c in x])
+            else:
+                v = sess.run(["logit"], {"crop": x})[0]
             d = np.clip(np.array([b.score for b in bs]), 1e-6, 1 - 1e-6)
             p = 1 / (1 + np.exp(-(np.log(d / (1 - d)) + w * v) / (1 + w)))
             return bool((p[d >= floor] >= t).any())
@@ -862,16 +873,17 @@ def path_cost(paths: list[str]) -> None:
             s0 = time.perf_counter()
             det.detect(frame)
             d = (time.perf_counter() - s0) * 1000
-            for n in (1, 3):
+            for n in (1, 3, "3 one at a time"):
                 s0 = time.perf_counter()
-                verify(boxes[:n])
+                verify(boxes[:3] if n != 1 else boxes[:1], n == "3 one at a time")
                 if r >= 5:
                     times[n].append((time.perf_counter() - s0) * 1000)
             if r >= 5:
                 times["det"].append(d)
         md = np.median(times["det"])
         print(f"{Path(path).name} ({Path(path).stat().st_size / 1e6:.1f} MB): detector {md:.0f} ms; "
-              + "; ".join(f"{n} candidate{'s' if n > 1 else ''}: {np.median(times[n]):.1f} ms ({np.median(times[n]) / md:.3f} x detector)" for n in (1, 3)),
+              + "; ".join(f"{n} candidate{'s' if n != 1 else ''}: {np.median(times[n]):.1f} ms ({np.median(times[n]) / md:.3f} x detector)"
+                          for n in (1, 3, "3 one at a time")),
               flush=True)
 
 
@@ -1194,6 +1206,110 @@ def four(setups: list[str]) -> None:
             line(f"{det_name} + {Path(ver).stem}, {rule}", d, scores(d, w, floor), t, f"(w {w}, floor {floor}) ")
 
 
+def rule3_sets(det_name: str = "heldB", objects: str = "") -> dict:
+    """Validation for the third rule: clean groups and the held-out object sources (look-alikes), and the
+    proctoring frames; candidate rows and pictures (index lists) of each."""
+    sets = {}
+    files = {"clean": f"four-{det_name}-clean.csv", "proctval": f"four-{det_name}-proctval.csv"}
+    if objects is not None:
+        files["objects"] = f"val-objects{'-' + objects if objects else ''}.csv"
+    for k, f in files.items():
+        if not (VERIFY / f).is_file():
+            log(f"  {f} missing: left out")
+            continue
+        rows = read(VERIFY / f)
+        by = {}
+        for i, r in enumerate(rows):
+            e = by.setdefault(r["image"], [int(r["label"]), r["kind"], []])
+            if r["det"]:
+                e[2].append(i)
+        sets[k] = (rows, [tuple(e) for e in by.values()])
+    return sets
+
+
+def run_val_logits(name: str, sets: dict) -> dict:
+    """A tuned run's logits on the rule-3 validation rows, cached in its folder."""
+    cache = RUNS / name / "rule3-logits.npz"
+    if cache.is_file():
+        z = np.load(cache)
+        if all(k in z and len(z[k]) == len(sets[k][0]) for k in sets):
+            return {k: z[k] for k in sets}
+    import torch
+
+    ck = torch.load(RUNS / name / "best.pt", weights_only=False)
+    model = verifier_module(ck["size"], ck["blocks"])
+    model.load_state_dict(ck["state"])
+    model = model.cuda().eval()
+    out = {k: run_logits(model, rows, [i for _, _, m in pics for i in m], ck["scale"], ck["size"]) for k, (rows, pics) in sets.items()}
+    np.savez(cache, **out)
+    return out
+
+
+def rule3(names: list[str], objects: str = "") -> list[dict]:
+    """The third rule, per run: among w in {0.5, 1, 2, 4}, floor in {0.02, 0.05} and every T, the points
+    catching at least the detector alone's validation phones (clean + proctoring) with no more proctoring
+    false alarms than it (the detector alone at the lowest threshold with proctoring false alarms <= 16);
+    of those the smallest look-alike false-alarm share (clean + held-out objects) plus missed-phone share;
+    ties to the higher T."""
+    sets = rule3_sets(objects=objects)
+    def scores(k, w, floor, ver):
+        rows, pics = sets[k]
+        det = np.array([float(r["det"]) if r["det"] else 0.0 for r in rows])
+        return picture_scores(pics, fused(det, ver[k] if ver else None, w, floor))
+    lab = {k: np.array([l for l, _, _ in sets[k][1]]) for k in sets}
+    look = [k for k in sets if k != "proctval"]
+    n_phone = sum(int(lab[k].sum()) for k in sets)
+    n_look = sum(int((lab[k] == 0).sum()) for k in look)
+
+    def counts(sc, t):
+        phones = sum(int(((sc[k] >= t) & (lab[k] == 1)).sum()) for k in sets)
+        look_fa = sum(int(((sc[k] >= t) & (lab[k] == 0)).sum()) for k in look)
+        proct_fa = int(((sc["proctval"] >= t) & (lab["proctval"] == 0)).sum())
+        return phones, look_fa, proct_fa
+
+    base_sc = {k: scores(k, 1, 0, None) for k in sets}
+    t_det = next(float(t) for t in THRESHOLDS if counts(base_sc, t)[2] <= PROCT_FA)
+    bp, bl, bpf = counts(base_sc, t_det)
+    print(f"rule 3 validation: {n_phone} phone pictures, {n_look} look-alike pictures ({', '.join(f'{k} {len(sets[k][1])}' for k in sets)}); "
+          f"detector alone at {t_det}: phones {bp}, look-alike FA {bl}, proctoring FA {bpf}, objective {bl / n_look + (n_phone - bp) / n_phone:.4f}")
+    out = []
+    for name in names:
+        ver = run_val_logits(name, sets)
+        best = None
+        for w in (0.5, 1, 2, 4):
+            for floor in (0.02, 0.05):
+                sc = {k: scores(k, w, floor, ver) for k in sets}
+                for t in THRESHOLDS:
+                    p, l, pf = counts(sc, t)
+                    if p < bp or pf > bpf:
+                        continue
+                    obj = l / n_look + (n_phone - p) / n_phone
+                    if best is None or (obj, -t) < (best["objective"], -best["t"]):
+                        best = {"run": name, "w": w, "floor": floor, "t": float(t), "phones": p, "look_fa": l, "proct_fa": pf, "objective": obj}
+        out.append(best)
+        print(f"  {name}: " + (f"w {best['w']}, floor {best['floor']}, T {best['t']}: phones {best['phones']}/{n_phone}, look-alike FA "
+              f"{best['look_fa']}/{n_look}, proctoring FA {best['proct_fa']}, objective {best['objective']:.4f}" if best else "no point meets the rule"))
+    got = [b for b in out if b]
+    if len(got) > 1:
+        for key in ("phones", "look_fa", "proct_fa", "objective"):
+            v = [b[key] for b in got]
+            print(f"  spread of {key}: {min(v)} .. {max(v)} (mean {np.mean(v):.3f}, sd {np.std(v, ddof=1):.3f})")
+    return out
+
+
+def seeds(name: str, args: list[str]) -> None:
+    """The same recipe with seeds 0, 1 and 2 (runs/verifier/NAME-s0..s2; a finished run is kept), then rule 3."""
+    import subprocess
+
+    runs = []
+    for seed in (0, 1, 2):
+        run = f"{name}-s{seed}"
+        runs.append(run)
+        if not (RUNS / run / "best.pt").is_file():
+            subprocess.run([sys.executable, "-W", "ignore", __file__, "tune", run, f"seed={seed}", *args], check=True)
+    rule3(runs, opts(args).get("objects", ""))
+
+
 def compare(names: list[str]) -> None:
     """Tuned runs side by side on validation, at both operating points: totals, phones by source, false
     alarms by kind."""
@@ -1275,6 +1391,10 @@ def main() -> int:
         four(args)
     elif cmd == "clean":
         clean()
+    elif cmd == "rule3":
+        rule3(args)
+    elif cmd == "seeds":
+        seeds(args[0], args[1:])
     elif cmd == "compare":
         compare(args)
     elif cmd == "quiet":

@@ -9,6 +9,13 @@
   python verifier_extra.py syn-make      inpaints the phone in training pictures of a phone in a hand into
                                           another thing (earbuds case, wallet...), into data/verify/synthetic
   python verifier_extra.py syn-sheets    contact sheets of the inpainted pictures, for the eye check
+  python verifier_extra.py objects-pick [PER]   Roboflow object sets (data/raw/objects-rf, candidates.csv): earbuds
+                                          cases, wallets, power banks, remotes... capped per source and kind, one
+                                          copy per original, none near a test picture (data/verify/objects-pick.csv);
+                                          PER caps every source and kind (a sample run)
+  python verifier_extra.py objects-index ONNX [TAG]  the picked pictures through a detector (the worker's decode;
+                                          re-run it for each new detector): data/verify/train-objects[-TAG].csv
+                                          and val-objects[-TAG].csv (airpods-practice and toby-hvtsk, held out)
   python verifier_extra.py syn-index     the kept ones (data/verify/synthetic/review.txt: the eye check) through
                                           the detector, into data/verify/train-synthetic.csv
 
@@ -557,14 +564,104 @@ def syn_index() -> None:
     print("\n".join(lines))
 
 
+# ---------------------------------------------------------------- Roboflow object sets
+
+OBJECTS = RAW / "objects-rf"
+OBJECTS_VAL = {"airpods-practice", "toby-hvtsk"}  # held out whole, for validation
+OBJECTS_SKIP = {"powerbanks", "airpods_dataset"}  # not in candidates.csv: not used
+PER_SOURCE, PER_KIND, INDOORS = 300, 150, 12  # pictures; indoors_3 films one object of each kind
+
+
+def objects_pick(per: int = 0) -> None:
+    """Every candidates.csv box (kinds "earbuds case?" wait for the eye check), one copy per original picture
+    (Roboflow exports several augmented copies), capped per source and per kind, nothing within 6 bits of
+    ahash of a test picture. Licences: SOURCES.md in data/raw/objects-rf (all CC BY 4.0)."""
+    import re
+
+    boxes = defaultdict(list)
+    for r in csv.DictReader((OBJECTS / "candidates.csv").open(encoding="utf-8")):
+        if r["source"] in OBJECTS_SKIP or r["kind"].endswith("?"):
+            continue
+        boxes[r["image"]].append(r)
+    originals = {}
+    for image, rs in sorted(boxes.items()):
+        original = re.sub(r"\.rf\.[0-9a-f]+$", "", Path(image).stem)
+        originals.setdefault((rs[0]["source"], original), image)
+    rng = random.Random(0)
+    keys = sorted(originals)
+    rng.shuffle(keys)
+    tests = test_hashes()
+    per_source, per_kind, picked = Counter(), Counter(), []
+    for source, original in keys:
+        image = originals[(source, original)]
+        kinds = {r["kind"] for r in boxes[image]}
+        cap_kind = per or (INDOORS if source == "indoors_3" else PER_KIND)
+        if per_source[source] >= (per or PER_SOURCE) or any(per_kind[(source, k)] >= cap_kind for k in kinds):
+            continue
+        h = ahash(Path(image))
+        if h is None or any(bin(h ^ t).count("1") <= 6 for t in tests):
+            continue
+        per_source[source] += 1
+        for k in kinds:
+            per_kind[(source, k)] += 1
+        picked.append({"image": image, "source": source, "group": f"{source}:{original}", "boxes": boxes[image]})
+    with (VERIFY / "objects-pick.csv").open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["image", "source", "group", "kind", "cx", "cy", "w", "h"])
+        for p in picked:
+            for r in p["boxes"]:
+                w.writerow([p["image"], p["source"], p["group"], r["kind"], r["cx"], r["cy"], r["w"], r["h"]])
+    print(f"{len(picked)} pictures; per source and kind: " + ", ".join(f"{s}/{k} {n}" for (s, k), n in sorted(per_kind.items())))
+
+
+def objects_index(onnx: str, tag: str = "") -> None:
+    """Rows of every picked picture: each labelled object (origin gt, label 0), and the detector's candidates
+    (phone 0.02, top 3, the worker's decode on the CPU, 3 threads) with the kind of the object they sit on."""
+    import cv2
+
+    sys.path.insert(0, str(DETECTOR.parent.parent))
+    from detectors import CELL_PHONE_CLASS, UltralyticsYoloDetector
+
+    det = UltralyticsYoloDetector(Path(onnx), phone_score=CAND_SCORE, person_score=1.1, threads=3, device="cpu")
+    by = defaultdict(list)
+    for r in csv.DictReader((VERIFY / "objects-pick.csv").open(encoding="utf-8")):
+        by[r["image"]].append(r)
+    out = {"train": [], "val": []}
+    for n, (image, rs) in enumerate(by.items()):
+        if n % 200 == 0:
+            log(f"  objects {n}/{len(by)}")
+        img = cv2.imread(image)  # one picture at a time: nothing kept in memory
+        h, w = img.shape[:2]
+        part = "val" if rs[0]["source"] in OBJECTS_VAL else "train"
+        base = {"image": image, "label": 0, "source": rs[0]["source"], "group": rs[0]["group"]}
+        objs = []
+        for r in rs:
+            cx, cy, bw, bh = (float(r[k]) for k in ("cx", "cy", "w", "h"))
+            b = [(cx - bw / 2) * w, (cy - bh / 2) * h, (cx + bw / 2) * w, (cy + bh / 2) * h]
+            objs.append((r["kind"], b))
+            out[part].append({**base, "x1": f"{b[0]:.1f}", "y1": f"{b[1]:.1f}", "x2": f"{b[2]:.1f}", "y2": f"{b[3]:.1f}",
+                              "kind": r["kind"], "det": "", "origin": "gt"})
+        found = sorted((b for b in det.detect(img) if b.class_id == CELL_PHONE_CLASS), key=lambda b: -b.score)[:CAND_TOP]
+        for b in found:
+            box = [b.x, b.y, b.x + b.w, b.y + b.h]
+            out[part].append({**base, "x1": f"{box[0]:.1f}", "y1": f"{box[1]:.1f}", "x2": f"{box[2]:.1f}", "y2": f"{box[3]:.1f}",
+                              "kind": kind_of(box, objs), "det": f"{b.score:.4f}", "origin": "detector"})
+    suffix = f"-{tag}" if tag else ""
+    for part, rows in out.items():
+        write_index(VERIFY / f"{part}-objects{suffix}.csv", rows)
+        c = Counter((r["origin"], r["kind"]) for r in rows)
+        print(f"{part}-objects{suffix}.csv: {len(rows)} rows on {len({r['image'] for r in rows})} pictures; " +
+              ", ".join(f"{o} {k} {v}" for (o, k), v in sorted(c.items())))
+
+
 def main() -> int:
-    cmds = {"real-pick": real_pick, "real-fetch": real_fetch, "real-index": real_index,
-            "syn-make": syn_make, "syn-sheets": syn_sheets, "syn-index": syn_index}
+    cmds = {"real-pick": real_pick, "real-fetch": real_fetch, "real-index": real_index, "syn-make": syn_make,
+            "syn-sheets": syn_sheets, "syn-index": syn_index, "objects-pick": objects_pick, "objects-index": objects_index}
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd not in cmds:
         print(__doc__)
         return 1
-    cmds[cmd](*map(int, sys.argv[2:]))
+    cmds[cmd](*(int(a) if a.isdigit() else a for a in sys.argv[2:]))
     return 0
 
 
