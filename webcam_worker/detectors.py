@@ -1,9 +1,10 @@
-"""Ultralytics YOLO ONNX detector for phone (COCO cell phone) and person, on CPU or GPU."""
+"""Ultralytics YOLO ONNX detector for phone (COCO cell phone) and person, plus the phone check
+that looks closer at each likely phone, on CPU or GPU."""
 
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -138,3 +139,57 @@ class UltralyticsYoloDetector:
                 continue
             boxes.append(Box(x1, y1, x2 - x1, y2 - y1, box.score, box.class_id))
         return nms_per_class(boxes)
+
+
+def crop(bgr: np.ndarray, box: Box, scale: float, size: int) -> np.ndarray:
+    """Square around the box centre, side max(w, h, 24 px) * scale, resized to size x size.
+    The phone check was trained on exactly this crop (train/verifier conventions)."""
+    cx, cy = box.x + box.w / 2, box.y + box.h / 2
+    side = max(box.w, box.h, 24) * scale
+    m = np.float32([[size / side, 0, size / 2 - cx * size / side], [0, size / side, size / 2 - cy * size / side]])
+    flags = cv2.INTER_AREA if side > size else cv2.INTER_CUBIC
+    return cv2.warpAffine(bgr, m, (size, size), flags=flags, borderValue=(114, 114, 114))
+
+
+def fuse(det: np.ndarray, logit: np.ndarray, weight: float) -> np.ndarray:
+    """Detector score and phone check logit, averaged in logit space with the check weighted."""
+    det = np.clip(det, 1e-6, 1 - 1e-6)
+    return 1 / (1 + np.exp(-(np.log(det / (1 - det)) + weight * logit) / (1 + weight)))
+
+
+class PhoneVerifier:
+    """Second look at the detector's likely phones. A small ONNX model scores a crop around each
+    (input "crop" float32 [N,3,S,S], RGB 0..255; output "logit" [N]). Runs only when the
+    detector has a phone box at or above floor, so frames without one cost nothing. It looks at
+    the TOP likeliest boxes, one crop at a time."""
+
+    TOP = 2
+
+    def __init__(
+        self,
+        onnx_path: Path,
+        size: int,
+        scale: float,
+        weight: float,
+        floor: float,
+        threshold: float,
+        threads: int,
+        device: str,
+    ):
+        self._session = create_session(onnx_path, device, threads)
+        self.provider = self._session.get_providers()[0]
+        self.size, self.scale, self.weight = size, scale, weight
+        self.floor, self.threshold = floor, threshold
+
+    def logits(self, crops: np.ndarray) -> np.ndarray:
+        # One crop a call: DirectML takes about 6 times as long for a batch of 2 as for one.
+        return np.concatenate([self._session.run(["logit"], {"crop": c[None]})[0] for c in crops])
+
+    def check(self, bgr: np.ndarray, phones: List[Box]) -> List[Box]:
+        """The phone boxes that pass, each carrying its fused score."""
+        candidates = sorted((b for b in phones if b.score >= self.floor), key=lambda b: -b.score)[: self.TOP]
+        if not candidates:
+            return []
+        crops = np.stack([crop(bgr, b, self.scale, self.size)[:, :, ::-1].transpose(2, 0, 1) for b in candidates])
+        scores = fuse(np.array([b.score for b in candidates]), self.logits(crops.astype(np.float32)), self.weight)
+        return [replace(b, score=float(p)) for b, p in zip(candidates, scores) if p >= self.threshold]

@@ -13,20 +13,26 @@ from typing import Dict
 MODELS_DIR = Path(__file__).resolve().parent / "models"
 
 FACE_MODEL = "face_detection_yunet_2023mar.onnx"
-DETECTOR = "yolo26s.onnx"
+DETECTOR = "phone_detector.onnx"
+VERIFIER = "phone_check.onnx"
 
-# Shipped with the app, but not in git (the root .gitignore ignores it). The YOLO file is
-# the phone detector fine-tuned in train/ (YOLO26s, exported once with `train.py export`)
-# and pinned here, so every build ships exactly the model that was judged. See README.md
-# for where to get it.
+# Shipped with the app, but not in git (the root .gitignore ignores them). Both are trained in
+# train/ and pinned here, so every build ships exactly the models that were judged; README.md
+# says where to get them. The detector is YOLO26s fine-tuned (train/runs/heldI round 1); the
+# phone check is DINOv2 ViT-S/14 fine-tuned to look closer at each likely phone (fp16 export of
+# train/runs/verifier/ft168v2-avg).
 REQUIRED = {
     FACE_MODEL: {
         "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
         "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
     },
     DETECTOR: {
-        # train/runs/heldB round 1, exported 2026-12-22 (train/README.md).
-        "sha256": "c43ce2bdc94bc8ed8c4feccf4d3dee953838aff98ef877894963d624e22fb5ed",
+        # train/runs/heldI/epoch0.onnx, exported 2026-12-23 (train/README.md).
+        "sha256": "1b1f8b43d1ad34a39e0853a249e4ec0df4d92a8c1c252cf3bfd323013382b159",
+    },
+    VERIFIER: {
+        # train/runs/verifier/v2/phone_verifier-fp16.onnx, exported 2026-12-23 (train/README.md).
+        "sha256": "43c85dcda1542dace8f5e7d1fa1b1bec0e3be7365690b153153641048e482e51",
     },
 }
 

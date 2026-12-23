@@ -3,7 +3,8 @@
 
 Output (gitignored): build/webcam/
   worker/   PyInstaller folder, run supervisor-webcam-worker
-  models/   the two ONNX files the worker checks by hash
+  models/   the ONNX files the worker checks by hash (face, phone detector, phone check), and the
+            phone check's Apache-2.0 licence (LICENSE-DINOv2)
 
 Run this on the OS you ship. PyInstaller cannot build for another OS.
 From the webcam venv:  python scripts/build_webcam_runtime.py
@@ -68,6 +69,7 @@ def main() -> int:
     models_dir.mkdir()
     for name in REQUIRED:
         shutil.copy2(models[name], models_dir / name)
+    shutil.copy2(WORKER_DIR / "LICENSE-DINOv2", models_dir / "LICENSE-DINOv2")
 
     exe = worker_dir / (WORKER_NAME + (".exe" if platform.system() == "Windows" else ""))
     for device in ("cpu", "gpu"):
