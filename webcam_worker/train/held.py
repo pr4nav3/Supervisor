@@ -105,6 +105,10 @@ KINDS = {"pen": "pen", "pencil": "pencil", "marker": "marker", "wallet": "wallet
          "earbud": "earbuds", "earbud case": "earbuds", "earphone": "earbuds", "mouse": "other:mouse",
          "id card": "other:ID card", "holding bottle": "other:bottle", "smoking": "other:cigarette",
          "cheat_paper": "other:paper"}
+# Phone labels whose box is not the phone but a region with one in it, so they give no phone box: looked
+# at on 2026-12-23, "holding phone" (hold-oghj8) and "use_phone" (exam_cheating) outline the hand and the
+# phone, "phone_in_hand" (phoneinhand) the head on a call. The teacher's phone must sit inside each one.
+PHONE_REGIONS = {"holding phone", "use_phone", "phone_in_hand"}
 # Source label -> COCO class (0-79), for the boxes the training pool keeps.
 COCO_OF = {"phone": PHONE, "cell phone": PHONE, "mobile phone": PHONE, "book": 73,
            "laptop": 63, "mouse": 64, "remote control": 65, "mug": 41, "coffee cup": 41, "toothbrush": 79,
@@ -486,10 +490,13 @@ def build_train() -> None:
     for it in train:
         boxes = [[COCO_OF[b[0]], *b[1:5]] for b in it.get("boxes", []) if b[0] in COCO_OF]
         boxes += [list(b) for b in it.get("coco_boxes", [])]
+        regions = [list(b[1:5]) for b in it.get("boxes", []) if b[0] in PHONE_REGIONS]
+        if it["phone"] and not regions and not any(b[0] == PHONE for b in boxes):  # it would be taught as no phone
+            raise ValueError(f"{it['origin']}: a phone picture with no phone box, labels {sorted({b[0] for b in it.get('boxes', [])})}")
         items.append({"path": str(Path(it["path"]).resolve()), "phone": it["phone"], "kind": it["kind"].split(":")[0],
                       "source": it["source"], "licence": LICENCE[it["source"]], "group": it["group"],
                       "origin": it["origin"], "held_checked": it.get("held_checked", True), "teacher": it.get("teacher"),
-                      "boxes": boxes})
+                      "boxes": boxes, "phone_regions": regions})
     HELDTRAIN.mkdir(parents=True, exist_ok=True)
     (HELDTRAIN / "items.json").write_text(json.dumps(items, indent=0))
     write_sources(HELDTRAIN, [(it["source"], it["kind"]) for it in items])

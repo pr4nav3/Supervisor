@@ -8,6 +8,7 @@
                                  SURE raises the teacher's phone cut (frames between 0.05 and it are left out);
                                  clear keeps desk frames with no human phone as negatives when the teacher is unsure;
                                  phones keeps the phones people drew on desk frames where the teacher sees none
+  python dataset.py fix NAME FIXES.csv       box fixes from an eye check (data/verify/labelfix.csv), before repeat
   python dataset.py repeat NAME MODEL.onnx   repeats held negatives in data/NAME, the ones MODEL gets wrong most
 
 Every picture carries all 80 COCO classes, in COCO numbering so the app's detector is
@@ -395,7 +396,8 @@ def held_items() -> list[dict]:
         return []
     return [{"path": Path(it["path"]), "boxes": [tuple(b) for b in it["boxes"]], "phone": bool(it["phone"]),
              "original": it["path"], "group": f"held:{it['group']}", "source": f"held-{it['source']}"[:24],
-             "labelled": {b[0] for b in it["boxes"]} | (set() if it["phone"] else {PHONE})}
+             "labelled": {b[0] for b in it["boxes"]} | (set() if it["phone"] else {PHONE}),
+             "regions": [tuple(r) for r in it.get("phone_regions", [])]}
             for it in json.loads(file.read_text()) if Path(it["path"]).is_file() and (it["phone"] or it["teacher"] < DOUBTED)]
 
 
@@ -442,7 +444,11 @@ def teacher_phones(items: list[dict], sure: float = SURE, human_clear: bool = Fa
     negatives of the app's own view, which leaving them out had removed from training (2026-12-22).
     With human_phones, a desk-webcam frame keeps the phones its labellers drew even where the teacher
     sees none: of 40 such frames looked at, 33 held a real phone (at the ear, edge-on, held low), the
-    hard desk phones the teacher misses. Those frames learn from their labels alone (no distillation)."""
+    hard desk phones the teacher misses. Those frames learn from their labels alone (no distillation).
+    Some sources draw a region with a phone in it (a hand and phone, a head on a call) rather than the
+    phone: a sure teacher phone must sit inside each region. A picture its labellers call a phone picture
+    is never kept as one without a phone (until 2026-12-23 those with region labels were, and repeated as
+    hard negatives)."""
     boxes = teacher_boxes([it["path"] for it in items])
     kept, dropped = [], defaultdict(lambda: [0, 0, 0])
     for it in items:
@@ -451,6 +457,9 @@ def teacher_phones(items: list[dict], sure: float = SURE, human_clear: bool = Fa
             confirmed = [b for b, c in seen if c >= sure]
             unsure = any(c < sure and all(box_iou(b, x) <= 0.3 for x in confirmed) for b, c in seen)
             unmatched = any(all(box_iou(h[1:], x) <= 0.3 for x in confirmed) for h in it["boxes"] if h[0] == PHONE)
+            unmatched |= any(not any(abs(x[0] - r[0]) <= r[2] / 2 and abs(x[1] - r[1]) <= r[3] / 2 for x in confirmed)
+                             for r in it.get("regions", ()))
+            unmatched |= it["phone"] and not confirmed
             if human_clear and unsure and not confirmed and not it["phone"] and it["source"] in STRETCHED:
                 unsure = False
             if human_phones and unmatched and it["source"] in STRETCHED:
@@ -461,6 +470,8 @@ def teacher_phones(items: list[dict], sure: float = SURE, human_clear: bool = Fa
             dropped[it["source"]][2] += unmatched and not unsure
             if unsure or unmatched:
                 continue
+            if it["phone"] and not confirmed:
+                raise ValueError(f"{it['path']}: labelled as a phone picture but would be kept with no phone box")
             it["boxes"] = [b for b in it["boxes"] if b[0] != PHONE] + [(PHONE, *x) for x in confirmed]
             it["phone"] = bool(confirmed)
             it["labelled"] = it["labelled"] | {PHONE}
@@ -702,6 +713,61 @@ def repeat_held(name: str, model: Path, every: int = 2, hard: int = 5, hard_scor
     log(f"{name}: held negatives repeated, {counts['hard']} hard x{hard}, {counts['easy']} easy x{every}")
 
 
+def apply_fixes(name: str, fixes: Path) -> None:
+    """Box fixes from an eye check (data/verify/labelfix.csv: image,x1,y1,x2,y2,action,new_label,reason, the box
+    in pixels on any hard link of the picture) applied to data/NAME before `repeat`. relabel 1 makes the box a
+    phone, on a picture taught from its labels alone ("nodistil-": the teacher missed that phone), and puts
+    back a picture the build left out, with its old labels; relabel 0 and drop take the phone box there away.
+    A fix that takes a picture's last phone (the rest of it was not looked at), or a drop or relabel 0 that is
+    not on a labelled phone (something unclear on a picture taught as having no phone), takes the picture out."""
+    root = DATA / name
+    here = {os.stat(p).st_ino: p for p in (root / "images").glob("*/*")}
+    rows = defaultdict(list)
+    for r in csv.DictReader(fixes.open(encoding="utf-8")):
+        rows[Path(r["image"])].append(r)
+    counts = defaultdict(int)
+    for src, fx in rows.items():
+        img = here.get(os.stat(src).st_ino)
+        if img is None and not any(r["action"] == "relabel" and r["new_label"] == "1" for r in fx):
+            counts["picture not in the set"] += len(fx)
+            continue
+        lbl_src = src.parents[2] / "labels" / src.parent.name / (src.stem + ".txt")
+        if img is None:  # left out by the build: back in, from the fixed set's own labels
+            img = root / "images" / "train" / f"fixed-{src.name}"
+            os.link(src, img)
+            shutil.copy2(lbl_src, root / "labels" / "train" / (img.stem + ".txt"))
+            counts["picture put back"] += 1
+        label = root / "labels" / img.parent.name / (img.stem + ".txt")
+        h, w = cv2.imread(str(img)).shape[:2]
+        boxes = [(int(v[0]), *map(float, v[1:])) for v in (line.split() for line in label.read_text().splitlines())]
+        had_phone, out = any(b[0] == PHONE for b in boxes), False
+        for r in fx:
+            x1, y1, x2, y2 = (float(r[k]) for k in ("x1", "y1", "x2", "y2"))
+            box = ((x1 + x2) / 2 / w, (y1 + y2) / 2 / h, (x2 - x1) / w, (y2 - y1) / h)
+            on = [b for b in boxes if b[0] == PHONE and box_iou(b[1:], box) > 0.5]
+            if r["action"] == "relabel" and r["new_label"] == "1":
+                if not on:
+                    boxes.append((PHONE, *box))
+                counts["made a phone" if not on else "already a phone"] += 1
+            elif on:
+                boxes = [b for b in boxes if b not in on]
+                counts[f"phone box taken away ({r['action']})"] += 1
+                out |= not any(b[0] == PHONE for b in boxes)
+            else:
+                out = True
+                counts[f"{r['action']} not on a labelled phone"] += 1
+        if out:
+            img.unlink()
+            label.unlink()
+            counts["picture taken out"] += 1
+            continue
+        label.write_text("".join(f"{c} {x:.6f} {y:.6f} {bw:.6f} {bh:.6f}\n" for c, x, y, bw, bh in boxes))
+        if not had_phone and any(b[0] == PHONE for b in boxes) and not img.name.startswith("nodistil-"):
+            img.rename(img.with_name("nodistil-" + img.name))
+            label.rename(label.with_name("nodistil-" + label.name))
+    log(f"{name}: fixes from {fixes.name}: {dict(counts)}")
+
+
 def write_image_set(root: Path, rows: list[tuple[Path, int, str]]) -> None:
     (root / "images").mkdir(parents=True, exist_ok=True)
     with (root / "labels.csv").open("w", newline="") as fh:
@@ -739,6 +805,9 @@ def main() -> int:
         os.chdir(DATA)
         items = [it for ws, project, role in ROBOFLOW if role == "train" for it in unstretch(roboflow_items(project))] + oi_items()
         teacher_boxes([it["path"] for it in dedupe(items)])
+        return 0
+    if len(sys.argv) == 4 and sys.argv[1] == "fix":
+        apply_fixes(sys.argv[2], Path(sys.argv[3]))
         return 0
     if len(sys.argv) == 4 and sys.argv[1] == "repeat":
         repeat_held(sys.argv[2], Path(sys.argv[3]))
