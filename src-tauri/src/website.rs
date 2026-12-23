@@ -139,7 +139,9 @@ pub fn is_new_tab_title(title: &str) -> bool {
 
 pub fn classify_address(text: &str) -> Address {
     let text = text.trim();
-    if text.is_empty() || text.chars().any(char::is_whitespace) {
+    // Only the host tells search words from an address: Firefox shows a %20 after it as a space.
+    let host = text.split_once("://").map_or(text, |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
+    if text.is_empty() || host.chars().any(char::is_whitespace) {
         return Address::NotAddress;
     }
     // Address bars often hide the scheme ("github.com/openai"). `localhost:3000` must not be
@@ -403,5 +405,16 @@ mod tests {
         assert_eq!(website_from_input("https://www.reddit.com/r/rust").as_deref(), Some("reddit.com"));
         assert_eq!(website_from_input("Spotify"), None);
         assert_eq!(website_from_input("spotify.com").as_deref(), Some("spotify.com"));
+    }
+
+    #[test]
+    fn a_space_after_the_host_is_still_an_address() {
+        // Firefox shows a single %20 as a space.
+        let site = |key: &str| Address::Website(key.to_string());
+        assert_eq!(classify_address("x.com/search?q=funny cats&src=typed_query"), site("x.com"));
+        assert_eq!(classify_address("https://www.tiktok.com/search?q=funny cats"), site("tiktok.com"));
+        assert_eq!(classify_address("file:///C:/My notes/a.html"), Address::Local);
+        assert_eq!(classify_address("how to/center a div"), Address::NotAddress);
+        assert_eq!(classify_address("reddit.com best memes"), Address::NotAddress);
     }
 }
