@@ -1603,11 +1603,13 @@ impl Session {
         // nobody's distraction, and there is nobody to remind.
         let phone = phone && present;
         // Nothing has been in front yet but the desktop: that time is nobody's, not the phone's.
-        let unclaimed = now.as_secs().saturating_sub(self.last_accounted_at.as_secs());
+        // A sleep past the end, or past the round's, counts only up to there.
+        let until = self.capped_at_round_end(now);
+        let unclaimed = until.as_secs().saturating_sub(self.last_accounted_at.as_secs());
         if phone && self.open_span.is_none()
             && (unclaimed > LOST_TIME_AFTER.as_secs() || (unclaimed > 0 && self.last_closed.is_none()))
         {
-            self.record_lost_time(self.last_accounted_at, now, storage);
+            self.record_lost_time(self.last_accounted_at, until, storage);
             self.camera.last_frame_at = Some(now);
         }
         // The first frame after a sleep can come before the ticker has recorded the sleep, and
@@ -4049,5 +4051,20 @@ mod tests {
         manager.stop(seconds(3625));
         let report = manager.session_report(id).unwrap();
         assert_eq!((report.phone_seconds, report.seconds_in(AWAY)), (20, 3605));
+    }
+
+    #[test]
+    fn a_sleep_past_the_end_with_only_the_desktop_in_front_stops_at_the_end() {
+        let mut manager = webcam_manager();
+        manager.start(input_minutes("Phone", Strictness::Normal, 25), seconds(0));
+        let id = manager.snapshot(seconds(0)).current.unwrap().id;
+        let desktop = ActivitySample { shell_surface: true, ..sample("Explorer", "Desktop", 0.0) };
+        record(&mut manager, desktop, seconds(5));
+        // Asleep from 5 to 3605, past the end at 1500; the frame lands before the ticker.
+        manager.record_webcam(true, true, seconds(3605));
+        manager.record_lost_time(seconds(5), seconds(3605));
+        manager.tick(seconds(3605));
+        let report = manager.session_report(id).unwrap();
+        assert_eq!((report.duration_seconds, report.phone_seconds, report.seconds_in(AWAY)), (1500, 0, 1500));
     }
 }
