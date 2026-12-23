@@ -290,6 +290,8 @@ export interface RuleEditor {
   siteOn: boolean;
   siteTouched: boolean;
   siteOnTouched: boolean;
+  /** The address the name was, kept as the website when the name then changes to words. */
+  typedAddress?: string;
   app: string;
   appOn: boolean;
   appTouched: boolean;

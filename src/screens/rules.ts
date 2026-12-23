@@ -102,21 +102,27 @@ function looksLikeAddress(text: string): boolean {
   return /^(https?:\/\/)?[^\s/]+\.[a-z]{2,}(\/\S*)?$/i.test(text.trim());
 }
 
-/** Typing the name fills what Supervisor can guess. Each box follows the name until the user types
- *  in it; each part is turned on or off until the user clicks its button. A known site's name or an
- *  address turns Website on; App is on for a name that isn't a known site, or for an app already
- *  seen on this computer. */
 /** Whether an app by this lowercased name has been seen on this computer. */
 function seenApp(lower: string): boolean {
   return Object.hasOwn(appNames, lower) || Object.values(appNames).some((app) => app.toLowerCase() === lower);
 }
 
-function fillFromName(editor: RuleEditor): void {
+/** Typing the name fills what Supervisor can guess. Each box follows the name until the user types
+ *  in it; each part is turned on or off until the user clicks its button. A known site's name or an
+ *  address turns Website on, and an address stays when the name then changes to words; App is on
+ *  for a name that isn't a known site, or for an app already seen on this computer. */
+function fillFromName(editor: RuleEditor, before: string): void {
   const name = editor.name.trim();
   const lower = name.toLowerCase();
   const address = looksLikeAddress(name);
+  // Backspacing over reddit.com passes reddit.co, which nobody meant: the address is what stood
+  // before the deleting began.
+  const backspaced = before.startsWith(editor.name) && before.length - editor.name.length === 1;
+  if (!backspaced && (address || looksLikeAddress(before))) {
+    editor.typedAddress = address ? name : before.trim();
+  }
   const knownSite = Object.keys(siteNames).find((key) => siteNames[key].toLowerCase() === lower);
-  const site = address ? name : knownSite ?? "";
+  const site = address ? name : knownSite ?? editor.typedAddress ?? "";
   if (!editor.siteTouched) {
     editor.site = site;
   }
@@ -127,7 +133,7 @@ function fillFromName(editor: RuleEditor): void {
     editor.app = address ? "" : name;
   }
   if (!editor.appOnTouched) {
-    editor.appOn = Boolean(name) && !address && (!knownSite || seenApp(lower));
+    editor.appOn = Boolean(name) && !address && (!site || seenApp(lower));
   }
 }
 
@@ -198,15 +204,18 @@ export function ruleEditorInput(input: HTMLInputElement): void {
   }
   editor.error = "";
   if (input.id === "rule-name") {
+    const before = editor.name;
     editor.name = input.value;
-    fillFromName(editor);
+    fillFromName(editor, before);
     paintRuleEditorLive();
   } else if (input.id === "rule-site") {
     editor.site = input.value;
     editor.siteTouched = true;
+    editor.siteOnTouched = true;
   } else if (input.id === "rule-app") {
     editor.app = input.value;
     editor.appTouched = true;
+    editor.appOnTouched = true;
     const hint = document.getElementById("rule-app-hint");
     if (hint) {
       hint.textContent = appHint(editor);
