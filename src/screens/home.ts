@@ -228,15 +228,16 @@ function dayFocusMap(): Map<string, number> {
 
 /** The current streak: consecutive days with 25 focused minutes, ending today or yesterday.
  *  Today doesn't break it while there is still time to count. */
-export function streakDays(asOf = dayKey(new Date())): number {
+export function streakDays(): number {
   const focus = dayFocusMap();
-  const cursor = parseDayKey(asOf);
+  const today = dayKey(new Date());
+  const cursor = parseDayKey(today);
   let days = 0;
   for (let step = 0; step < 400; step += 1) {
     const key = dayKey(cursor);
     if ((focus.get(key) ?? 0) >= STREAK_DAY_SECONDS) {
       days += 1;
-    } else if (!(step === 0 && key === dayKey(new Date()))) {
+    } else if (!(step === 0 && key === today)) {
       break;
     }
     cursor.setDate(cursor.getDate() - 1);
@@ -481,7 +482,7 @@ async function copyCard(): Promise<void> {
     return;
   }
   const summary = summarizeDay(dayCard);
-  const streak = streakDays(summary.day);
+  const streak = streakDays();
   const width = CARD_WIDTH;
   const tileH = 84;
   const tilesY = 176;

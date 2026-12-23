@@ -139,3 +139,17 @@ test("History left on this week moves on when a new week starts", async () => {
   }
   assert.deepEqual(asked, ["2026-12-14", "2026-12-21", "2026-12-14", "2026-12-14"]);
 });
+
+test("the copied day card has the streak the card shows", async () => {
+  const ago = (days) => addDaysKey(dayKey(new Date()), -days);
+  const started_at = new Date(`${ago(3)}T12:00:00`).toISOString();
+  backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [5, 4, 3].map((days) => ({ date: ago(days), focus_seconds: 3000 })) });
+  backend.get_history = () => [{ ...row(1), started_at }];
+  backend.get_session_report = () => ({ ...row(1), started_at, focused_seconds: 3000, spans: [], events: [], apps: [] });
+  await trends.refreshTrends(false);
+  await shell.refreshHistory();
+  await home.ensureDayCard();
+  const shown = home.renderDayCard(home.streakDays()).match(/Streak<\/small><strong>([^<]*)</)[1];
+  const card = writtenOn(() => void home.homeAction("copy-card"));
+  assert.equal(card[card.indexOf("STREAK") + 1], shown);
+});
