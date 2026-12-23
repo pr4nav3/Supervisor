@@ -1121,6 +1121,8 @@ impl SessionStorage {
             rows.collect::<Result<Vec<_>, _>>()
                 .map_err(|error| error.to_string())?
         };
+        // All or nothing: a session marked ended without its totals would never get them.
+        let tx = self.conn.unchecked_transaction().map_err(|error| error.to_string())?;
         for id in ids {
             self.conn
                 .execute(
@@ -1131,7 +1133,7 @@ impl SessionStorage {
             self.fill_span_holes(id as u64)?;
             self.recompute_session_metrics(id as u64)?;
         }
-        Ok(())
+        tx.commit().map_err(|error| error.to_string())
     }
 
     /// Safety net: a session's spans must tile it. Any hole left by a recorder bug becomes
@@ -3480,5 +3482,20 @@ mod tests {
         assert!(opened.is_some());
         drop(opened);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recovery_that_fails_halfway_is_finished_next_time() {
+        let storage = SessionStorage::open_in_memory().unwrap();
+        let id = storage.insert_session("Crashed", Strictness::Normal, "2026-09-22T12:00:00Z", 1500).unwrap();
+        storage.insert_span(id, &app("Code"), "focused", 0, 600).unwrap();
+        storage.conn.execute_batch(
+            "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF focused_seconds ON session
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+        ).unwrap();
+        assert!(storage.recover_orphans().is_err());
+        storage.conn.execute_batch("DROP TRIGGER refuse").unwrap();
+        storage.recover_orphans().unwrap();
+        assert_eq!(storage.list_history(10).unwrap()[0].focus_seconds, 600);
     }
 }
