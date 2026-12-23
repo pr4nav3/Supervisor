@@ -1578,13 +1578,13 @@ impl Session {
         // A phone counts only with someone in view: a phone on the desk of an empty chair is
         // nobody's distraction, and there is nobody to remind.
         let phone = phone && present;
-        self.camera.present = present;
-        if self.camera.present {
         // The first frame after a sleep can come before the ticker has recorded the sleep, and
         // would make all of it phone time.
         if (phone || self.phone_active()) && now.saturating_sub(self.last_accounted_at) > LOST_TIME_AFTER {
             return;
         }
+        self.camera.present = present;
+        if self.camera.present {
             self.camera.absent_since = None;
             self.seen_at = self.seen_at.max(now);
         } else {
@@ -3857,20 +3857,23 @@ mod tests {
 
     #[test]
     fn a_frame_that_beats_the_ticker_after_a_sleep_does_not_make_it_phone_time() {
-        let mut manager = webcam_manager();
-        manager.start(input_minutes("Phone", Strictness::Normal, 90), seconds(0));
-        let id = manager.snapshot(seconds(0)).current.unwrap().id;
-        for t in 0..=10 {
-            manager.record_webcam(t >= 5, true, seconds(t));
-            record(&mut manager, sample("Code", "x", 0.0), seconds(t));
+        // Whether the frame shows them still there or gone.
+        for present in [true, false] {
+            let mut manager = webcam_manager();
+            manager.start(input_minutes("Phone", Strictness::Normal, 90), seconds(0));
+            let id = manager.snapshot(seconds(0)).current.unwrap().id;
+            for t in 0..=10 {
+                manager.record_webcam(t >= 5, true, seconds(t));
+                record(&mut manager, sample("Code", "x", 0.0), seconds(t));
+            }
+            // Asleep from 10 to 3610; a frame lands before the ticker's first turn.
+            manager.record_webcam(false, present, seconds(3610));
+            manager.record_lost_time(seconds(10), seconds(3610));
+            record(&mut manager, sample("Code", "x", 0.0), seconds(3610));
+            manager.stop(seconds(3620));
+            let report = manager.session_report(id).unwrap();
+            assert_eq!((report.phone_seconds, report.seconds_in(AWAY)), (5, 3600));
         }
-        // Asleep from 10 to 3610; a frame lands before the ticker's first turn.
-        manager.record_webcam(false, true, seconds(3610));
-        manager.record_lost_time(seconds(10), seconds(3610));
-        record(&mut manager, sample("Code", "x", 0.0), seconds(3610));
-        manager.stop(seconds(3620));
-        let report = manager.session_report(id).unwrap();
-        assert_eq!((report.phone_seconds, report.seconds_in(AWAY)), (5, 3600));
     }
 
     #[test]
