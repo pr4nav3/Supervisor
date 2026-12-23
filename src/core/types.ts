@@ -266,7 +266,7 @@ export interface HistoryConfirm {
  *  short lowercase clause ("the disk is full") that fits after "because". `kept`: settings, rules,
  *  lines, personalities and names were copied from the damaged file; `sessions`: how many past sessions were. */
 export type StorageNotice =
-  | { kind: "reset"; moved_to: string; kept: boolean; sessions: "all" | "none" }
+  | { kind: "reset"; moved_to: string; kept: boolean; sessions: "all" | "some" | "none" }
   | { kind: "off"; reason: string }
   | { kind: "failed"; reason: string };
 

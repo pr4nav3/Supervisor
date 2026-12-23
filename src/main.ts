@@ -747,6 +747,7 @@ export function render(): void {
 
 const KEPT_SESSIONS = {
   all: "Your past sessions were kept, though some may be missing their timeline.",
+  some: "Some past sessions couldn't be read. The others were kept, though some may be missing their timeline.",
   none: "Past sessions could not be kept.",
 };
 

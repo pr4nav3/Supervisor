@@ -58,6 +58,8 @@ pub enum StorageNotice {
 #[serde(rename_all = "snake_case")]
 pub enum SessionsKept {
     All,
+    /// Those that could be read.
+    Some,
     None,
 }
 
@@ -1815,7 +1817,7 @@ impl SessionStorage {
             self.copy_readable(table, "1")?;
         }
         step();
-        let sessions = if self.copy_readable("session", "1")? { SessionsKept::All } else { SessionsKept::None };
+        let sessions = if self.copy_readable("session", "1")? { SessionsKept::All } else { self.copy_each_session()? };
         step();
         for id in self.session_ids()? {
             for table in ["span", "event"] {
@@ -1825,6 +1827,27 @@ impl SessionStorage {
         step();
         self.conn.execute_batch("DETACH DATABASE old")?;
         Ok((settings, sessions))
+    }
+
+    /// The sessions one at a time, for a table that can't be copied whole.
+    fn copy_each_session(&self) -> rusqlite::Result<SessionsKept> {
+        // A damaged page ends a read, so the ids come from both ends of the table, and from
+        // the timelines for those in between.
+        let mut ids = std::collections::BTreeSet::new();
+        for query in [
+            "SELECT id FROM old.session NOT INDEXED ORDER BY id",
+            "SELECT id FROM old.session NOT INDEXED ORDER BY id DESC",
+            "SELECT session_id FROM old.event",
+            "SELECT session_id FROM old.span",
+        ] {
+            if let Ok(mut stmt) = self.conn.prepare(query) {
+                ids.extend(stmt.query_map([], |row| row.get::<_, i64>(0))?.flatten());
+            }
+        }
+        for id in ids {
+            self.copy_readable("session", &format!("id = {id}"))?;
+        }
+        Ok(if self.session_ids()?.is_empty() { SessionsKept::None } else { SessionsKept::Some })
     }
 
     fn session_ids(&self) -> rusqlite::Result<Vec<i64>> {
@@ -3924,6 +3947,20 @@ mod tests {
         }
         assert_eq!(names.len(), 4, "{names:?}");
         assert_eq!(SessionStorage::open(&path).unwrap().1.history.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_unreadable_session_does_not_take_the_others_with_it() {
+        let (dir, path) = two_sessions("bad-goal");
+        Connection::open(&path).unwrap()
+            .execute_batch("UPDATE session SET goal = CAST(x'ff41' AS TEXT) WHERE id = 1").unwrap();
+        let (opened, notice) = open_or_reset(Ok(path));
+        assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, sessions: SessionsKept::Some, .. })), "{notice:?}");
+        let (storage, state) = opened.unwrap();
+        assert_eq!(state.history.iter().map(|row| row.goal.as_str()).collect::<Vec<_>>(), ["Two"]);
+        assert_eq!(storage.load_spans_for_session(2).unwrap().len(), 1);
+        drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
