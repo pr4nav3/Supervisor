@@ -993,7 +993,7 @@ pub fn save_reference_from_path(
     let display_name = clean_display_name(input.display_name.as_deref(), &profile_id);
     let dir = profile_dir(&root, &profile_id);
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    fs::copy(&reference, dir.join("reference.wav")).map_err(|error| error.to_string())?;
+    copy_whole(&reference, &dir.join("reference.wav")).map_err(|error| error.to_string())?;
 
     let metadata = VoiceProfileMetadata {
         profile_id: profile_id.clone(),
@@ -1236,7 +1236,7 @@ pub fn generate_clips(
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let reference_copy = dir.join("reference.wav");
     if !same_path(&reference, &reference_copy) {
-        fs::copy(&reference, &reference_copy).map_err(|error| error.to_string())?;
+        copy_whole(&reference, &reference_copy).map_err(|error| error.to_string())?;
     }
 
     let staging = generation_staging_dir(&dir);
@@ -1467,6 +1467,16 @@ fn download_model_files(
     Ok(fetched)
 }
 
+const LINE_NOT_SAVED: &str = "The line could not be saved. Check that the disk isn't full, then try again.";
+
+/// Copies a file whole or not at all: a full disk or a crash midway leaves what was there.
+fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    let part = to.with_extension("part");
+    fs::copy(from, &part).and_then(|_| fs::rename(&part, to)).inspect_err(|_| {
+        let _ = fs::remove_file(&part);
+    })
+}
+
 fn merge_generated_clips(profile_dir: &Path, staging_dir: &Path) -> Result<(), String> {
     let staged_clips = staging_dir.join("clips");
     if !staged_clips.is_dir() {
@@ -1489,16 +1499,18 @@ fn merge_generated_clips(profile_dir: &Path, staging_dir: &Path) -> Result<(), S
             .and_then(|value| value.to_str())
             .map(clip_phrase_id)
             .unwrap_or_default();
+        let target = clips_dir.join(file_name);
+        // The new take is in place before the old one goes: a full disk keeps what there was.
+        fs::rename(&staged_path, &target).map_err(|error| crate::plain(LINE_NOT_SAVED, error))?;
         if !phrase_id.is_empty() {
             let existing = fs::read_dir(&clips_dir).map_err(|error| error.to_string())?;
             for old in existing {
                 let old_path = old.map_err(|error| error.to_string())?.path();
-                if clip_path_matches(&old_path, phrase_id) {
+                if old_path != target && clip_path_matches(&old_path, phrase_id) {
                     fs::remove_file(&old_path).map_err(|error| error.to_string())?;
                 }
             }
         }
-        fs::copy(&staged_path, clips_dir.join(file_name)).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -2433,7 +2445,7 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
         }
         let have = existing.iter().any(|clip| clip_path_matches(clip, phrase));
         // A failed copy is not marked, so it is tried again next time.
-        if have || fs::copy(&path, clips.join(name)).is_ok() {
+        if have || copy_whole(&path, &clips.join(name)).is_ok() {
             offered.insert(phrase.to_string());
         }
     }
@@ -2466,7 +2478,7 @@ fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>) {
         // lines made from an older recording.
         let fresh = seeded != bundled;
         let re_recorded = fresh && seeded.is_some();
-        if fresh && fs::copy(&src, &dest).is_err() {
+        if fresh && copy_whole(&src, &dest).is_err() {
             continue;
         }
         // The voice's hello, played from its card. Not a line, so it lives beside the recording
@@ -2475,7 +2487,7 @@ fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>) {
             let dest = dir.join("intro.wav");
             let same = fs::metadata(&dest).and_then(|have| fs::metadata(&intro).map(|want| have.len() == want.len()));
             if !same.unwrap_or(false) {
-                let _ = fs::copy(&intro, &dest);
+                let _ = copy_whole(&intro, &dest);
             }
         }
         seed_starter_clips(&dir, id, re_recorded, app);
@@ -2866,6 +2878,39 @@ mod tests {
         assert_eq!(fetched, Ok(false));
         assert_eq!(reports.last().map(|report| report.downloaded_bytes), Some(9), "the bar reaches the end");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_line_that_cannot_be_saved_keeps_its_old_audio() {
+        let root = test_dir("merge-fails");
+        let clips = root.join("clips");
+        let staged = root.join(".generation-test").join("clips");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("01_hello.wav"), b"new").unwrap();
+        // A folder in the way stands in for a disk that refuses the write.
+        fs::create_dir_all(clips.join("01_hello.wav").join("x")).unwrap();
+        fs::write(clips.join("03_hello.wav"), b"old").unwrap();
+
+        assert!(merge_generated_clips(&root, &root.join(".generation-test")).is_err());
+
+        assert_eq!(fs::read(clips.join("03_hello.wav")).unwrap(), b"old");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_copy_that_fails_leaves_the_file_that_was_there() {
+        let root = test_dir("copy-whole");
+        fs::create_dir_all(&root).unwrap();
+        let to = root.join("reference.wav");
+        fs::write(root.join("new.wav"), b"new").unwrap();
+        fs::write(&to, b"old").unwrap();
+        fs::create_dir_all(root.join("reference.part").join("x")).unwrap();
+        assert!(copy_whole(&root.join("new.wav"), &to).is_err());
+        assert_eq!(fs::read(&to).unwrap(), b"old");
+        fs::remove_dir_all(root.join("reference.part")).unwrap();
+        copy_whole(&root.join("new.wav"), &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"new");
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
