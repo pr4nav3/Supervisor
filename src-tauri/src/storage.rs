@@ -1814,6 +1814,14 @@ impl SessionStorage {
     /// its own. Whether the settings and the sessions came over; an error only when nothing
     /// could be written or the file was held, which another try may get past.
     fn keep_from(&self, damaged: &Path) -> rusqlite::Result<(bool, SessionsKept)> {
+        // Without this, one damaged line in the file's table list makes SQLite refuse all of it.
+        self.conn.execute_batch("PRAGMA writable_schema = ON")?;
+        let kept = self.copy_from(damaged);
+        self.conn.execute_batch("PRAGMA writable_schema = OFF")?;
+        kept
+    }
+
+    fn copy_from(&self, damaged: &Path) -> rusqlite::Result<(bool, SessionsKept)> {
         // Read-only, so the damaged file stays as it was.
         if let Err(error) = self.conn.execute("ATTACH DATABASE ?1 AS old", [file_uri(damaged, "mode=ro")]) {
             if is_passing(&error) {
@@ -3998,6 +4006,28 @@ mod tests {
             for id in [1, 2] {
                 assert_eq!(storage.load_spans_for_session(id).unwrap().len(), 1, "{index}");
             }
+            drop(storage);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_damaged_line_in_the_table_list_does_not_take_the_sessions_with_it() {
+        for name in ["app_name", "rule", "event", "span", "span_session", "event_session"] {
+            let (dir, path) = two_sessions(&format!("table-list-{name}"));
+            Connection::open(&path).unwrap()
+                .execute_batch(&format!("PRAGMA writable_schema = ON; UPDATE sqlite_master SET sql = 'CREATE (' WHERE name = '{name}';")).unwrap();
+            let before = std::fs::read(&path).unwrap();
+
+            let (opened, notice) = open_or_reset(Ok(path));
+
+            assert!(all_kept(&notice), "{name}: {notice:?}");
+            let (storage, state) = opened.unwrap();
+            assert_eq!(state.history.len(), 2, "{name}");
+            let check: String = storage.conn.query_row("PRAGMA integrity_check", [], |row| row.get(0)).unwrap();
+            assert_eq!(check, "ok", "{name}");
+            let Some(StorageNotice::Reset { moved_to, .. }) = notice else { unreachable!() };
+            assert!(std::fs::read(moved_to).unwrap() == before, "{name}: the damaged file was written to");
             drop(storage);
             let _ = std::fs::remove_dir_all(&dir);
         }
