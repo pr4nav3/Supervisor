@@ -204,3 +204,17 @@ test("a new line never picks up the audio of a deleted one", async () => {
   const added = await addLine("Положи телефон");
   assert.equal(voice.clipForPhrase(voice.clipsVoice(), added), null, "the old line's audio plays under the new words");
 });
+
+test("the camera preview comes back on the processor when the GPU can't run the models", async () => {
+  const calls = [];
+  backend.start_webcam_preview = () => void calls.push("start");
+  backend.stop_webcam_preview = () => void calls.push("stop");
+  backend.list_cameras = () => ["Camera"];
+  state.settings.webcam_enabled = true;
+  state.settings.webcam_gpu = true;
+  await webcam.webcamAction("open-webcam-settings");
+  webcam.applyWebcamFrame({ error: "GPU mode: DmlExecutionProvider could not start", jpeg: "", face_in_frame: false, phone_in_frame: false, detected: true });
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(calls, ["start", "stop", "start"]);
+  await webcam.stopWebcamPreview();
+});

@@ -248,6 +248,10 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
     webcamError = frame.error.includes("GPU mode") ? GPU_FALLBACK_COPY : frame.error;
     if (!frame.jpeg) {
       webcamHitStreak = 0;
+      if (frame.error.includes("GPU mode") && webcamPreviewStarted) {
+        // That worker has exited; the next one starts on the processor.
+        void stopWebcamPreview().then(startWebcamPreview);
+      }
       // The last picture is stale now; the stage says what happened instead.
       webcamFrame = null;
       const onWebcamPage = settingsView === "webcam" && activeTab === "settings";
