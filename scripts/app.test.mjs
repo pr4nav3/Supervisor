@@ -167,3 +167,40 @@ test("the Apps & sites count is the rows it lists", async () => {
   await history.historyAction("history-pane", { dataset: { pane: "sessions" } });
   assert.equal(Number(page.match(/Apps &amp; sites · (\d+)/)[1]), page.match(/class="recap-app-row/g).length);
 });
+
+/** The Voice page on Elise as Stern, with `clips` on disk. */
+async function voicePage(clips = []) {
+  const profile = { profile_id: "elise", display_name: "Elise", profile_dir: "", reference_path: "r.wav", tone: "stern", clips };
+  backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [profile] });
+  backend.update_phrase_library = ({ library }) => library;
+  await voice.refreshVoiceStatus(false);
+}
+
+/** Adds a line without generating it; the line as saved. */
+async function addLine(text) {
+  lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text });
+  await lines.linesAction("save-line");
+  return lines.effectivePhrases().at(-1);
+}
+
+test("a long line's id comes back from the voice engine unchanged", async () => {
+  await voicePage();
+  // chatterbox_nano_worker.py slugify(): what the engine names the line's file.
+  const engineName = (id) => id.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const { id } = await addLine("You told yourself you would finish this chapter before dinner, so finish it.");
+  assert.equal(engineName(id), id);
+  const again = await addLine("You told yourself you would finish this chapter before dinner, now go.");
+  assert.equal(engineName(again.id), again.id);
+  assert.notEqual(again.id, id);
+});
+
+test("a new line never picks up the audio of a deleted one", async () => {
+  lines.setCustomPhrases([]);
+  await voicePage();
+  const old = await addLine("Вернись к работе");
+  await voicePage([{ clip_id: `01_${old.id}`, phrase_id: old.id, path: `01_${old.id}.wav` }]);
+  lines.setPhraseEditor({ phraseId: old.id, tone: "stern", moment: "nudge", text: old.text, confirmDelete: true });
+  await lines.linesAction("delete-phrase", { dataset: { phraseId: old.id } });
+  const added = await addLine("Положи телефон");
+  assert.equal(voice.clipForPhrase(voice.clipsVoice(), added), null, "the old line's audio plays under the new words");
+});

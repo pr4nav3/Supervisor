@@ -873,8 +873,11 @@ export function effectivePhrases(): PhraseDefinition[] {
 }
 
 function uniqueCustomPhraseId(text: string): string {
-  const base = cleanSlug(text).slice(0, 48) || "phrase";
-  const existing = new Set(effectivePhrases().map((phrase) => phrase.id));
+  const base = cleanSlug(cleanSlug(text).slice(0, 48)) || "phrase";
+  const existing = new Set([
+    ...effectivePhrases().map((phrase) => phrase.id),
+    ...(voiceBackend?.profiles ?? []).flatMap((profile) => profile.clips.map((clip) => clip.phrase_id)),
+  ]);
   let candidate = `custom_${base}`;
   let suffix = 2;
   while (existing.has(candidate)) {
