@@ -1758,10 +1758,20 @@ impl SessionStorage {
             .map_err(|error| error.to_string())
     }
 
-    /// Deletes every finished session, all at once or not at all. Returns the database file
-    /// for `finish_deleting_history`, which the caller runs once the sessions lock is free.
-    pub fn delete_all_history(&self) -> Result<Option<PathBuf>, String> {
+    /// Deletes a session that ended but whose end could not be saved.
+    pub fn delete_waiting(&self, id: u64) -> Result<(), String> {
+        self.conn.execute("DELETE FROM session WHERE id = ?1", [id]).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// Deletes every finished session, all at once or not at all; `waiting` are those whose
+    /// end is not saved yet. Returns the database file for `finish_deleting_history`, which
+    /// the caller runs once the sessions lock is free.
+    pub fn delete_all_history(&self, waiting: &[u64]) -> Result<Option<PathBuf>, String> {
         let tx = self.conn.unchecked_transaction().map_err(|error| error.to_string())?;
+        for id in waiting {
+            self.delete_waiting(*id)?;
+        }
         // What the review learned belongs to that history. So do the names of every app and
         // site seen, except those a rule still points at (a rule's key must keep naming the
         // same app; app rules keep the case they were typed in, keys are lower case) and those
@@ -1769,7 +1779,7 @@ impl SessionStorage {
         // give an app a second key mid-session.
         tx.execute_batch(&format!(
             "DELETE FROM session WHERE ended_at IS NOT NULL;
-             DELETE FROM setting WHERE key = '{KNOWN_WORK_KEY}';
+             DELETE FROM setting WHERE key IN ('{KNOWN_WORK_KEY}', '{RESET_KEY}');
              DELETE FROM app_name WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
                                     AND key NOT IN (SELECT activity_key FROM span);
              DELETE FROM app_identity WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
@@ -2461,7 +2471,7 @@ mod tests {
                 .sum()
         };
         let full = on_disk();
-        let path = storage.delete_all_history().unwrap().expect("a file");
+        let path = storage.delete_all_history(&[]).unwrap().expect("a file");
         finish_deleting_history(&path);
         let after = on_disk();
         assert!(after * 2 < full, "{full} bytes before, {after} after");
@@ -2643,7 +2653,7 @@ mod tests {
         storage
             .replace_rules(&[AppRule { target: RuleTarget::Website, value: "youtube.com".to_string() }])
             .expect("rules");
-        storage.delete_all_history().expect("delete");
+        storage.delete_all_history(&[]).expect("delete");
         assert_eq!(storage.site_names().get("youtube.com").map(String::as_str), Some("Videos"));
         assert!(!storage.site_names().contains_key("nytimes.com"));
         assert_eq!(storage.app_label("code", "code"), "Editor", "a name on the live session's timeline stays");
@@ -2660,7 +2670,7 @@ mod tests {
         let key = storage.app_key("path:c:/windows/notepad.exe", "notepad", "Notepad");
         storage.set_app_name(&key, "Scratch pad").expect("name");
         storage.replace_rules(&[AppRule::app("Notepad")]).expect("rules");
-        storage.delete_all_history().expect("delete");
+        storage.delete_all_history(&[]).expect("delete");
         assert_eq!(storage.app_label(&key, "notepad"), "Scratch pad");
         assert_eq!(storage.app_keys.borrow().get("path:c:/windows/notepad.exe"), Some(key.as_str()));
     }
@@ -2675,7 +2685,7 @@ mod tests {
         storage.conn.execute_batch(
             "CREATE TEMP TRIGGER refuse BEFORE DELETE ON site_name BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         ).unwrap();
-        assert!(storage.delete_all_history().is_err());
+        assert!(storage.delete_all_history(&[]).is_err());
         assert_eq!(storage.list_history(10).unwrap().len(), 1, "the sessions are still there");
     }
 
@@ -2688,7 +2698,7 @@ mod tests {
         for name in ["sessions.broken-1.db", "sessions.broken-1.db-wal", "sessions.broken-1.db-shm", "sessions.broken-2.db", "notes.txt"] {
             std::fs::write(dir.join(name), b"old").unwrap();
         }
-        let path = storage.delete_all_history().expect("delete").expect("a file");
+        let path = storage.delete_all_history(&[]).expect("delete").expect("a file");
         finish_deleting_history(&path);
         let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())

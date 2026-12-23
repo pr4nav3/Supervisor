@@ -100,6 +100,13 @@ impl SessionManager {
     }
 
     pub fn delete_session(&mut self, id: u64) -> Result<(), String> {
+        let waiting = |ended: &EndedSession| id > 0 && (ended.session.id == id || ended.session.row == id);
+        if let Some(ended) = self.unfinished.iter_mut().find(|ended| waiting(ended)) {
+            // Its row goes now, or with the next try once writes work again.
+            ended.deleted = true;
+            self.retry_unfinished();
+            return Ok(());
+        }
         self.storage()?.delete_session(id)?;
         self.refresh_history();
         Ok(())
@@ -108,8 +115,14 @@ impl SessionManager {
     /// Deletes every finished session. Returns the database file for
     /// `storage::finish_deleting_history`, to run once the sessions lock is released.
     pub fn delete_all_history(&mut self) -> Result<Option<PathBuf>, String> {
-        let path = self.storage()?.delete_all_history()
+        let waiting: Vec<u64> = self.unfinished.iter().map(|ended| ended.session.row).collect();
+        let path = self.storage()?.delete_all_history(&waiting)
             .map_err(|error| crate::plain("Supervisor couldn't delete the history. Nothing was deleted.", error))?;
+        self.unfinished.clear();
+        // The damaged file it names goes too.
+        if matches!(self.startup_notice, Some(StorageNotice::Reset { .. })) {
+            self.startup_notice = None;
+        }
         self.refresh_history();
         Ok(path)
     }
@@ -576,7 +589,7 @@ impl SessionManager {
         let now = session.capped_at_end(now);
         session.finish(now, self.storage.as_ref());
         let elapsed_seconds = session.timer_elapsed_seconds(now);
-        let mut ended = EndedSession { session, ended_at: utc_now(), reason: reason.to_string(), elapsed_seconds };
+        let mut ended = EndedSession { session, ended_at: utc_now(), reason: reason.to_string(), elapsed_seconds, deleted: false };
         if self.storage.as_ref().is_some_and(|storage| !ended.save(storage)) {
             self.unfinished.push(ended);
             self.unfinished_tried_at = now;
@@ -586,13 +599,16 @@ impl SessionManager {
 
     /// Tries again to save the sessions that ended while nothing could be saved.
     fn save_unfinished(&mut self, now: Duration) {
-        let Some(storage) = self.storage.as_ref().filter(|_| !self.unfinished.is_empty()) else {
+        if !self.unfinished.is_empty() && now.saturating_sub(self.unfinished_tried_at) >= SAVE_EVERY {
+            self.unfinished_tried_at = now;
+            self.retry_unfinished();
+        }
+    }
+
+    fn retry_unfinished(&mut self) {
+        let Some(storage) = self.storage.as_ref() else {
             return;
         };
-        if now.saturating_sub(self.unfinished_tried_at) < SAVE_EVERY {
-            return;
-        }
-        self.unfinished_tried_at = now;
         let before = self.unfinished.len();
         self.unfinished.retain_mut(|ended| !ended.save(storage));
         if self.unfinished.len() < before {
@@ -646,10 +662,16 @@ struct EndedSession {
     ended_at: String,
     reason: String,
     elapsed_seconds: u64,
+    /// The user deleted it while it waited: its row, if it has one, is all that is left to go.
+    deleted: bool,
 }
 
 impl EndedSession {
     fn save(&mut self, storage: &SessionStorage) -> bool {
+        if self.deleted {
+            return self.session.row == 0
+                || save(Some(storage), "delete session", |storage| storage.delete_waiting(self.session.row));
+        }
         // A practice is thrown away when it ends; one that never reached the database is gone.
         if self.session.row == 0 && self.session.practice {
             return true;
@@ -3927,6 +3949,60 @@ mod tests {
         // In the middle, from before the start, and past the end.
         for (from, to) in [(100, 400), (0, 60), (1400, 1510), (0, 1510)] {
             assert_eq!(saved(&session_with_a_full_disk(from, to)), whole, "full from {from} to {to}");
+        }
+    }
+
+    /// Ran 100 s and was stopped on a disk full since `from`; there is room again now.
+    fn ended_on_a_full_disk(from: u64, source: Option<&str>) -> (SessionManager, u64) {
+        let mut manager = test_manager();
+        if from == 0 {
+            manager.storage().unwrap().refuse_writes(true);
+        }
+        let mut start = input("Secret", Strictness::Normal);
+        start.source = source.map(str::to_string);
+        manager.start(start, seconds(0));
+        let id = manager.snapshot(seconds(0)).current.unwrap().id;
+        for t in 0..=100 {
+            if t == from {
+                manager.storage().unwrap().refuse_writes(true);
+            }
+            record(&mut manager, sample("Code", "x", 0.0), seconds(t));
+        }
+        manager.stop(seconds(100));
+        (manager, id)
+    }
+
+    /// Nothing comes back, this run or at the next launch.
+    fn assert_gone(mut manager: SessionManager, what: &str) {
+        manager.storage().unwrap().refuse_writes(false);
+        manager.tick(seconds(130));
+        assert!(manager.history().is_empty(), "{what}");
+        manager.storage().unwrap().recover_orphans().unwrap();
+        manager.refresh_history();
+        assert!(manager.history().is_empty(), "{what}, at the next launch");
+    }
+
+    #[test]
+    fn delete_all_history_takes_a_session_waiting_to_be_saved() {
+        for from in [0, 50] {
+            let (mut manager, _) = ended_on_a_full_disk(from, None);
+            assert!(manager.delete_all_history().is_err(), "the disk is still full");
+            manager.storage().unwrap().refuse_writes(false);
+            manager.delete_all_history().unwrap();
+            assert_gone(manager, &format!("full from {from}"));
+        }
+    }
+
+    #[test]
+    fn a_session_deleted_while_its_end_waits_stays_gone() {
+        for source in [Some(PRACTICE_SOURCE), None] {
+            // Deleted while the disk is full, and once there is room again.
+            for room in [false, true] {
+                let (mut manager, id) = ended_on_a_full_disk(50, source);
+                manager.storage().unwrap().refuse_writes(!room);
+                assert_eq!(manager.delete_session(id), Ok(()));
+                assert_gone(manager, &format!("{source:?}, room {room}"));
+            }
         }
     }
 }
