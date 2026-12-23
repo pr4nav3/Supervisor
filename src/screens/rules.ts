@@ -383,7 +383,9 @@ export async function saveRuleForm(): Promise<void> {
         showEditorError(editor, "Type the app's name, like Spotify.");
         return;
       }
-      app = await invoke<AppRule>("resolve_app_input", { text });
+      // An app left as it was is still that app, even when another one shares its name.
+      const own = editor.group ? groupParts(editor.group).app : undefined;
+      app = own && (appNames[own.value.toLowerCase()] ?? own.value) === text ? own : await invoke<AppRule>("resolve_app_input", { text });
     }
   } catch (error) {
     showEditorError(editor, errorText(error));

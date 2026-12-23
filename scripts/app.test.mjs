@@ -309,3 +309,21 @@ test("Counts as Work takes an app off the list when its rule was typed by name",
   // "code" is another app's own key, which only shares the name.
   assert.deepEqual(await work(["code", "code_fork"], "code_fork", "Code"), ["code"]);
 });
+
+test("a distraction whose app shares its name can still be renamed", async () => {
+  const teams = { target: "app", value: "ms-teams" };
+  state.setAppNames({ teams: "Microsoft Teams", "ms-teams": "Microsoft Teams" });
+  rules.setPermanentRules([teams]);
+  rules.setRuleNames({});
+  backend.resolve_app_input = () => {
+    throw "More than one app is called Microsoft Teams. Rename one of them from a session report first.";
+  };
+  backend.get_rules = () => [teams];
+  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  let named = null;
+  backend.set_rule_names = ({ names }) => (named = names);
+  await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
+  rules.ruleEditorInput({ id: "rule-name", value: "Work chat" });
+  await rules.saveRuleForm();
+  assert.deepEqual(named, { "app:ms-teams": "Work chat" });
+});
