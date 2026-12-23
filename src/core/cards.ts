@@ -1,6 +1,6 @@
 import type { MonthRecap, WeekRecap } from "./types";
 import {
-  addDaysKey, dayKey, formatHours, formatMinutes, formatWeekRange, monthLabel, parseDayKey, smartBarHeight,
+  addDaysKey, dayKey, formatHours, formatSpan, formatWeekRange, monthLabel, parseDayKey, smartBarHeight,
   STREAK_DAY_SECONDS, streakLabel,
 } from "./format";
 import { showFeedback, showProblem } from "./dom";
@@ -229,7 +229,7 @@ function drawCardTiles(ctx: CanvasRenderingContext2D, y: number, sessions: numbe
   const tileH = CARD_TILE_H;
   const tiles: [string, string][] = [
     ["SESSIONS", String(sessions)],
-    ["LONGEST", formatMinutes(longestSeconds)],
+    ["LONGEST", formatSpan(longestSeconds)],
     ["BEST STREAK", streakLabel(bestStreak)],
   ];
   tiles.forEach(([label, value], index) => drawCardTile(ctx, CARD_PAD + index * (tileW + gap), y, tileW, tileH, label, value));

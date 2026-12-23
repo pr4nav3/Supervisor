@@ -50,6 +50,51 @@ test("an address typed over a guessed one stays on when the rule is renamed", as
   assert.deepEqual([editor.site, editor.siteOn], ["netflix.com/browse", true]);
 });
 
+/** Everything a canvas was asked to write. */
+function writtenOn(draw) {
+  const words = [];
+  const context = element();
+  context.fillText = (text) => words.push(text);
+  context.measureText = () => ({ width: 10 });
+  const createElement = document.createElement;
+  document.createElement = () => Object.assign(element(), { getContext: () => context });
+  try {
+    draw();
+  } finally {
+    document.createElement = createElement;
+  }
+  return words;
+}
+
+const week = {
+  start: "2026-12-21", focus_seconds: 684, session_count: 2, longest_stretch_seconds: 342, recovery_median_seconds: null, apps: [],
+  buckets: ["2026-12-21", "2026-12-22"].map((label) => ({ label, focus_seconds: 342 })),
+};
+const row = (id) => ({ id, goal: `Session ${id}`, started_at: "2026-12-21T10:00:00Z", duration_seconds: 342, focus_seconds: 342, nudges: 0, top_hints: [], segments: [] });
+
+test("a session's row never shows more focused time than the session ran", async () => {
+  backend.get_history_week = () => ({ week_start: week.start, oldest_day: week.start, sessions: [row(1), row(2)] });
+  backend.get_week_recap = () => week;
+  backend.get_app_names = () => ({});
+  await history.refreshHistoryWeek(false);
+  const page = history.renderHistory();
+  const figures = (name) => [...page.matchAll(new RegExp(`<dt>${name}</dt><dd>([^<]*)</dd>`, "g"))].map((match) => match[1]);
+  assert.deepEqual(figures("Duration"), ["5m 42s", "5m 42s"]);
+  assert.deepEqual(figures("Focused"), ["5m 42s", "5m 42s"]);
+  // The day's total, from the seconds the rows show: 11m 24s.
+  assert.match(page, /11m focused · 2 sessions/);
+});
+
+test("the longest stretch reads the same in the report, the week and the share card",  () => {
+  assert.match(history.renderHistory(), /Longest stretch<\/span><strong>5m 42s</);
+  assert.match(
+    report.renderSessionReport({ ...row(1), strictness: "normal", focus_percent: 100, nudge_count: 0, phone_seconds: 0, longest_stretch_seconds: 342, spans: [], events: [], apps: [] }),
+    /Longest stretch<\/span><strong>5m 42s</,
+  );
+  const card = writtenOn(() => cards.drawWeekCard(week));
+  assert.equal(card[card.indexOf("LONGEST") + 1], "5m 42s");
+});
+
 test("a refusal's toast is red, and the next good one is green again", () => {
   dom.showProblem("Name the session");
   assert.deepEqual(toast(), { text: "Name the session", problem: true });

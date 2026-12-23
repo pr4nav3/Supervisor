@@ -1,5 +1,5 @@
 import type { ReportSpan, SessionReport } from "../core/types";
-import { formatDuration, formatHours, formatMinutes, formatSpan } from "../core/format";
+import { formatDuration, formatHours, formatSpan } from "../core/format";
 import { attr, escapeHtml, label } from "../core/dom";
 import { allowedInReport, renderAppColumns } from "./history";
 
@@ -25,7 +25,7 @@ export function renderSessionReport(report: SessionReport): string {
       <section class="report-stats" aria-label="Session stats">
           ${flipStat("report-stat", "Duration", formatSpan(report.duration_seconds), "How long the session ran. Paused time isn't counted.")}
         ${flipStat("report-stat", "Focused", `${report.focus_percent}%`, "Of your time at the desk, the share you were on work. Away does not count.")}
-        ${flipStat("report-stat", "Longest stretch", formatMinutes(report.longest_stretch_seconds), "Your longest run of work without a distraction or stepping away.")}
+        ${flipStat("report-stat", "Longest stretch", formatSpan(report.longest_stretch_seconds), "Your longest run of work without a distraction or stepping away.")}
         ${flipStat("report-stat", "Reminders", String(report.nudge_count), "How many reminders you got.")}
         ${pomodoroStat(report)}
         ${report.phone_seconds > 0 ? flipStat("report-stat", "Phone or watch", formatSpan(report.phone_seconds), "How long the webcam saw a phone or watch out.") : ""}

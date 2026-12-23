@@ -437,7 +437,7 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
   const buckets = recap?.buckets ?? WEEKDAY_LABELS.map((label) => ({ label, focus_seconds: 0 }));
   const max = Math.max(...buckets.map((bucket) => bucket.focus_seconds), 1);
   const todayIndex = current ? (new Date().getDay() + 6) % 7 : -1;
-  const longest = recap?.longest_stretch_seconds ? formatHours(recap.longest_stretch_seconds) : "—";
+  const longest = recap?.longest_stretch_seconds ? formatSpan(recap.longest_stretch_seconds) : "—";
   const recovery =
     recap?.recovery_median_seconds != null
       ? formatSpan(recap.recovery_median_seconds)
@@ -648,7 +648,7 @@ function renderHistoryItem(item: SessionSummary): string {
       </div>
       <div class="history-item-stats">
         <dl>
-          <div title="Time on work: not on a distraction, your phone or watch, or away"><dt>Focused</dt><dd>${escapeHtml(formatHours(item.focus_seconds))}</dd></div>
+          <div title="Time on work: not on a distraction, your phone or watch, or away"><dt>Focused</dt><dd>${formatSpan(item.focus_seconds)}</dd></div>
           <div title="How long the session ran"><dt>Duration</dt><dd>${formatSpan(item.duration_seconds)}</dd></div>
           <div title="Times Supervisor spoke up about a distraction"><dt>Reminders</dt><dd>${item.nudges}</dd></div>
         </dl>
