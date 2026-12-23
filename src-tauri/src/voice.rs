@@ -742,6 +742,11 @@ fn prepare_voice_folder(root: &Path, app: Option<&AppHandle>) {
     PREPARED.call_once(|| {
         remove_generation_leftovers(root);
         seed_starter_profiles(root, app);
+        // The asset scope was built at launch; on a first launch this folder did not exist
+        // yet, and its lines were refused (403) until a restart.
+        if let Some(app) = app {
+            let _ = app.asset_protocol_scope().allow_directory(root, true);
+        }
     });
 }
 
