@@ -1102,11 +1102,11 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     nudgeAudio = audio;
     audio.preload = "auto";
     audio.volume = await playVolume(url);
-    // Only the current line reports; one replaced mid-word stays quiet.
-    const ended = () => {
     if (nudgeAudio !== audio) {
       return false; // another line was started meanwhile
     }
+    // Only the current line reports; one replaced mid-word stays quiet.
+    const ended = () => {
       if (nudgeAudio === audio) {
         announceNudge(false);
       }
@@ -1207,11 +1207,11 @@ async function playClip(path: string): Promise<void> {
     nudgeAudio = audio;
     audio.preload = "auto";
     audio.volume = await playVolume(url);
-    const done = () => {
-      if (playingClipPath === path && nudgeAudio === audio) {
     if (nudgeAudio !== audio) {
       return; // another line was started meanwhile
     }
+    const done = () => {
+      if (playingClipPath === path && nudgeAudio === audio) {
         playingClipPath = null;
         paintPlayingClip();
       }
@@ -1223,12 +1223,12 @@ async function playClip(path: string): Promise<void> {
     paintPlayingClip();
     voiceError = "";
   } catch (error) {
-    voiceError = "Could not play the line.";
-    console.error(error);
     // Another line cut this one off before it began: not a failure.
     if (error instanceof DOMException && error.name === "AbortError") {
       return;
     }
+    voiceError = "Could not play the line.";
+    console.error(error);
     render();
   }
 }

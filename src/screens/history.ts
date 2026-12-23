@@ -929,18 +929,18 @@ export function paintWeekPicker(): void {
   label?.setAttribute("aria-expanded", String(weekPickerOpen));
 }
 
+/** The current week at the last read: History left on it moves on when the next week starts. */
+let currentWeekStart = "";
+
 export async function refreshHistoryWeek(shouldRender = true): Promise<void> {
   const monday = thisMondayKey();
   if (!historyWeekStart || historyWeekStart === currentWeekStart) {
     historyWeekStart = monday;
-/** The current week at the last read: History left on it moves on when the next week starts. */
-let currentWeekStart = "";
-
   }
+  currentWeekStart = monday;
   const request = ++historyWeekRequest;
   try {
     const [week, recap, names] = await Promise.all([
-  currentWeekStart = monday;
       invoke<HistoryWeek>("get_history_week", { weekStart: historyWeekStart }),
       invoke<WeekRecap>("get_week_recap", { start: historyWeekStart }),
       invoke<Record<string, string>>("get_app_names"),

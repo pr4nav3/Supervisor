@@ -878,6 +878,9 @@ export function effectivePhrases(): PhraseDefinition[] {
   ];
 }
 
+/** The voice engine names a line's audio file by its id, cleaned: an id it would change (one cut
+ *  to end in "_") never finds its audio. A deleted line's audio stays on disk, so its id is not
+ *  used again, or the new line would speak the old words. */
 function uniqueCustomPhraseId(text: string): string {
   const base = cleanSlug(cleanSlug(text).slice(0, 48)) || "phrase";
   const existing = new Set([
