@@ -1602,6 +1602,14 @@ impl Session {
         // A phone counts only with someone in view: a phone on the desk of an empty chair is
         // nobody's distraction, and there is nobody to remind.
         let phone = phone && present;
+        // Nothing has been in front yet but the desktop: that time is nobody's, not the phone's.
+        let unclaimed = now.as_secs().saturating_sub(self.last_accounted_at.as_secs());
+        if phone && self.open_span.is_none()
+            && (unclaimed > LOST_TIME_AFTER.as_secs() || (unclaimed > 0 && self.last_closed.is_none()))
+        {
+            self.record_lost_time(self.last_accounted_at, now, storage);
+            self.camera.last_frame_at = Some(now);
+        }
         // The first frame after a sleep can come before the ticker has recorded the sleep, and
         // would make all of it phone time.
         if (phone || self.phone_active()) && now.saturating_sub(self.last_accounted_at) > LOST_TIME_AFTER {
@@ -4004,5 +4012,42 @@ mod tests {
                 assert_gone(manager, &format!("{source:?}, room {room}"));
             }
         }
+    }
+
+    #[test]
+    fn a_phone_counts_from_when_it_is_seen_with_only_the_desktop_in_front() {
+        // Seen soon after the start, and past the wait for lost time.
+        for seen in [10, 20] {
+            let mut manager = webcam_manager();
+            manager.start(input_minutes("Phone", Strictness::Normal, 90), seconds(0));
+            let id = manager.snapshot(seconds(0)).current.unwrap().id;
+            for t in 0..=60 {
+                manager.record_webcam(t >= seen, true, seconds(t));
+                record(&mut manager, ActivitySample { shell_surface: true, ..sample("Explorer", "Desktop", 0.0) }, seconds(t));
+            }
+            assert!(manager.snapshot(seconds(60)).current.unwrap().camera.live);
+            manager.stop(seconds(60));
+            let report = manager.session_report(id).unwrap();
+            assert_eq!((report.phone_seconds, report.seconds_in(AWAY)), (60 - seen, seen));
+        }
+    }
+
+    #[test]
+    fn a_sleep_with_only_the_desktop_in_front_is_never_phone_time() {
+        let mut manager = webcam_manager();
+        manager.start(input_minutes("Phone", Strictness::Normal, 90), seconds(0));
+        let id = manager.snapshot(seconds(0)).current.unwrap().id;
+        let desktop = || ActivitySample { shell_surface: true, ..sample("Explorer", "Desktop", 0.0) };
+        record(&mut manager, desktop(), seconds(5));
+        // Asleep from 5 to 3605; a frame with a phone lands before the ticker's first turn.
+        manager.record_webcam(true, true, seconds(3605));
+        manager.record_lost_time(seconds(5), seconds(3605));
+        for t in 3605..=3625 {
+            manager.record_webcam(true, true, seconds(t));
+            record(&mut manager, desktop(), seconds(t));
+        }
+        manager.stop(seconds(3625));
+        let report = manager.session_report(id).unwrap();
+        assert_eq!((report.phone_seconds, report.seconds_in(AWAY)), (20, 3605));
     }
 }
