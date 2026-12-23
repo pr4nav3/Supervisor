@@ -2,7 +2,7 @@ use crate::activity::{ActivitySample, Bounds, BrowserRead, CapturePermissions};
 use crate::app_identity::{file_stem, host_script, host_script_label, is_shared_host, windows_identity, VersionNames};
 use crate::website::is_browser;
 use super::activity_normalize::{
-    app_label, app_name_from_process_path, classify_foreground_surface, is_inside_dir,
+    app_label, app_name_from_process_path, classify_foreground_surface, is_inside_dir, main_program,
     normalize_title_for_browser, ForegroundDisposition,
     RawForegroundIdentity,
 };
@@ -254,6 +254,7 @@ fn build_sample(
     raw_title: String,
     shell_surface: bool,
 ) -> ActivitySample {
+    let process_path = main_program(&process_path);
     let app_name = app_name_from_process_path(&process_path, &window_class);
     let window_title = normalize_title_for_browser(&exe_name, &raw_title);
     let browser = (!shell_surface && is_browser(&app_name.to_lowercase())).then(|| {

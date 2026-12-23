@@ -240,6 +240,15 @@ fn strip_profile_browser_suffix(title: &str, browser_key: &str) -> Option<String
     None
 }
 
+/// The program a window belongs to as the user knows it: Steam draws its store and library from
+/// a helper of its own, "Steam Client WebHelper", which a rule for Steam would never catch.
+pub fn main_program(path: &str) -> String {
+    match path.to_ascii_lowercase().find(r"\bin\cef\") {
+        Some(at) if file_stem(path).eq_ignore_ascii_case("steamwebhelper") => format!(r"{}\steam.exe", &path[..at]),
+        _ => path.to_owned(),
+    }
+}
+
 pub fn app_name_from_process_path(path: &str, fallback_class: &str) -> String {
     let stem = file_stem(path.trim());
     if !stem.is_empty() {
@@ -504,5 +513,14 @@ mod tests {
         assert_eq!(app_label("cmd", Some("Windows Command Processor")), "Terminal");
         assert_eq!(app_label("Thorium", Some("  ")), "Thorium");
         assert_eq!(app_label("opera.exe", Some("Opera Internet Browser")), "Opera");
+    }
+
+    #[test]
+    fn steams_window_is_steam_not_its_web_helper() {
+        assert_eq!(
+            main_program(r"C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe"),
+            r"C:\Program Files (x86)\Steam\steam.exe"
+        );
+        assert_eq!(main_program(r"C:\Apps\bin\cef\Code.exe"), r"C:\Apps\bin\cef\Code.exe");
     }
 }
