@@ -92,3 +92,21 @@ test("a session that ends while a dialog is open opens its report once the dialo
     mock.timers.reset();
   }
 });
+
+test("Home is drawn again when the day turns over", async () => {
+  mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 20, 23, 59) });
+  try {
+    state.setActiveTab("session");
+    const { app: page } = await import("../src/core/dom.ts");
+    main.render();
+    await main.refreshSnapshotNow();
+    page.innerHTML = "as drawn";
+    await main.refreshSnapshotNow();
+    assert.equal(page.innerHTML, "as drawn");
+    mock.timers.setTime(new Date(2026, 11, 21, 0, 1).getTime());
+    await main.refreshSnapshotNow();
+    assert.notEqual(page.innerHTML, "as drawn");
+  } finally {
+    mock.timers.reset();
+  }
+});

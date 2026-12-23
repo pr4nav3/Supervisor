@@ -5,6 +5,7 @@ import type {
   AppRule, CurrentSession, NudgeVoice, PhraseLibraryState, SessionSnapshot,
   SessionSummary, StorageNotice, Strictness, Tab, WebcamFrame,
 } from "./core/types";
+import { dayKey } from "./core/format";
 import { app, appView, composing, errorText, escapeHtml, showFeedback, showProblem } from "./core/dom";
 import {
   activeTab, clearLastError, draft, history, knownHistoryIds, lastError, setActiveTab, setAppNames,
@@ -128,7 +129,13 @@ async function loadMainState(): Promise<void> {
   });
   void refreshCaptureAccess();
   // Coming back from System Settings is when a permission changes.
-  window.addEventListener("focus", () => void refreshCaptureAccess());
+  window.addEventListener("focus", () => {
+    void refreshCaptureAccess();
+    // Idle, nothing polls: a window left open overnight still shows yesterday.
+    if (!editorIsOpen() && !typingInField() && viewKey() !== paintedViewKey) {
+      render();
+    }
+  });
   // A practice the app closed on: never offered as a report, ended and removed now.
   const stalePractice = Number(localStorage.getItem(PRACTICE_KEY) ?? "0");
   if (stalePractice) {
@@ -294,6 +301,11 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
     draft.strictness = next.settings.default_strictness;
     draft.voiceId = normalizeStoredVoiceId(next.settings.voice_profile);
   }
+  // SQLite can hand a deleted id (the practice's) to a new session, whose report must still open.
+  if (next.current && snapshot && next.current.id !== snapshot.current?.id) {
+    knownHistoryIds.delete(next.current.id);
+    practiceIds.delete(next.current.id);
+  }
   setSnapshot(next);
   if (next.current) {
     setLastSessionId(next.current.id);
@@ -301,11 +313,6 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   if (!next.current && sessionRulesOpen) {
     setSessionRulesOpen(false);
     setRuleEditor(null);
-  // SQLite can hand a deleted id (the practice's) to a new session, whose report must still open.
-  if (next.current && snapshot && next.current.id !== snapshot.current?.id) {
-    knownHistoryIds.delete(next.current.id);
-    practiceIds.delete(next.current.id);
-  }
   }
   // The session ended on its own while Quit was asking: there is nothing left to end.
   if (!next.current) {
@@ -582,6 +589,8 @@ function viewKey(): string {
   const current = snapshot?.current ?? null;
   return [
     appView,
+    // Home's date, note and calendar turn over at midnight.
+    dayKey(new Date()),
     activeTab,
     settingsView,
     historyView,
