@@ -1019,7 +1019,6 @@ export function noteNewHistory(items: SessionSummary[]): number | null {
 export async function openHistoryReport(id: number, review = false): Promise<void> {
   // Seen from the start: the stop reply and the session-end push both find a new session, and
   // the second must not open the report (and its review) again.
-  const known = knownHistoryIds.has(id);
   knownHistoryIds.add(id);
   if (sessionReport?.id !== id) {
     flippedStats.clear();
@@ -1047,9 +1046,6 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
       localStorage.setItem("review.lastOffered", String(id));
     }
   } catch (error) {
-    if (!known) {
-      knownHistoryIds.delete(id);
-    }
     setLastError(errorText(error));
     historyView = "list";
     sessionReport = null;

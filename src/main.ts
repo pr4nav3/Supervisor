@@ -351,11 +351,6 @@ export async function refreshSnapshotNow(): Promise<void> {
     }
     if (appView === "main") {
       ensureSelectedVoice();
-      if (activeTab === "history" && history[0] && !knownHistoryIds.has(history[0].id)) {
-        knownHistoryIds.add(history[0].id);
-        void refreshTrends(false);
-        void refreshHistoryWeek();
-      }
     }
     historyHydrated = true;
     setLastError("");

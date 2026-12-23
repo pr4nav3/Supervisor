@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SessionSnapshot, SessionSummary } from "./types";
 import { errorText } from "./dom";
 import { pollsSnapshot } from "./format";
-import { setHistory, setLastError, snapshot } from "./state";
+import { history, knownHistoryIds, setHistory, setLastError, snapshot } from "./state";
 import type * as Main from "../main";
 
 /** What lives in main.ts but other modules call: main hands these over once, at load. */
@@ -147,7 +147,9 @@ export async function refreshHistory(): Promise<void> {
 }
 
 export function reconcilePolling(): void {
-  const shouldPoll = pollsSnapshot(snapshot);
+  // A session that ended while a dialog was open still has its report to open once it closes.
+  const reportWaits = history.some((item) => !knownHistoryIds.has(item.id));
+  const shouldPoll = pollsSnapshot(snapshot) || reportWaits;
   if (shouldPoll && pollId === null) {
     pollId = window.setInterval(refreshSnapshot, 1000);
   } else if (!shouldPoll && pollId !== null) {

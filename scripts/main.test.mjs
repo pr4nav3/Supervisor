@@ -70,3 +70,25 @@ test("the first session after the practice opens its report, though it has the p
   await settle();
   assert.equal(history.sessionReport?.id, 2);
 });
+
+test("a session that ends while a dialog is open opens its report once the dialog closes", async () => {
+  // On History too, where the pending report used to be dropped.
+  mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    state.setActiveTab("history");
+    history.setSessionReport(null);
+    await runSession(3);
+    history.setHistoryConfirm({ kind: "delete-session", id: 1 });
+    await main.refreshSnapshotNow();
+    await settle();
+    assert.equal(history.sessionReport, null, "not over the dialog");
+    history.setHistoryConfirm(null);
+    for (let second = 0; second < 2; second += 1) {
+      mock.timers.tick(1000);
+      await settle();
+    }
+    assert.equal(history.sessionReport?.id, 3);
+  } finally {
+    mock.timers.reset();
+  }
+});
