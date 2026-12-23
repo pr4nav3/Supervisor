@@ -1819,12 +1819,15 @@ impl SessionStorage {
         step();
         let sessions = if self.copy_readable("session", "1")? { SessionsKept::All } else { self.copy_each_session()? };
         step();
-        for id in self.session_ids()? {
-            for table in ["span", "event"] {
-                self.copy_readable(table, &format!("session_id = {id}"))?;
+        for table in ["span", "event"] {
+            // The + keeps the damaged file's index out of it, which may be what is damaged.
+            if !self.copy_readable(table, "+session_id IN (SELECT id FROM main.session)")? {
+                for id in self.session_ids()? {
+                    self.copy_readable(table, &format!("session_id = {id}"))?;
+                }
             }
+            step();
         }
-        step();
         self.conn.execute_batch("DETACH DATABASE old")?;
         Ok((settings, sessions))
     }
@@ -3962,5 +3965,31 @@ mod tests {
         assert_eq!(storage.load_spans_for_session(2).unwrap().len(), 1);
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn zero_page_of(path: &Path, name: &str) {
+        let (page, size): (usize, usize) = Connection::open(path).unwrap()
+            .query_row("SELECT rootpage, (SELECT page_size FROM pragma_page_size) FROM sqlite_master WHERE name = ?1",
+                [name], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        let mut bytes = std::fs::read(path).unwrap();
+        bytes[(page - 1) * size..page * size].fill(0);
+        std::fs::write(path, bytes).unwrap();
+        std::fs::write(damage_mark(path), b"").unwrap();
+    }
+
+    #[test]
+    fn a_damaged_index_does_not_take_the_timelines_with_it() {
+        for index in ["span_session", "event_session", "span_app_latest"] {
+            let (dir, path) = two_sessions(index);
+            zero_page_of(&path, index);
+            let (opened, notice) = open_or_reset(Ok(path));
+            assert!(all_kept(&notice), "{index}: {notice:?}");
+            let storage = opened.unwrap().0;
+            for id in [1, 2] {
+                assert_eq!(storage.load_spans_for_session(id).unwrap().len(), 1, "{index}");
+            }
+            drop(storage);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
