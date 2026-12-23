@@ -1064,6 +1064,8 @@ impl Session {
             return;
         };
         let detail = allowed_detail(&rule);
+        // The rule that caught it, which may be a typed name: its chip is what takes this back.
+        let rule = focus.matched_rule.clone().unwrap_or(rule);
         if !self.exceptions.iter().any(|exception| same_rule(exception, &rule)) {
             self.exceptions.push(rule);
         }
@@ -3781,5 +3783,18 @@ mod tests {
         manager.stop(seconds(3620));
         let report = manager.session_report(id).unwrap();
         assert_eq!((report.phone_seconds, report.seconds_in(AWAY)), (5, 3600));
+    }
+
+    #[test]
+    fn an_allowance_for_an_app_typed_by_name_can_be_taken_back() {
+        let mut manager = test_manager();
+        manager.update_rules(vec![AppRule::app("WhatsApp")], seconds(0)).unwrap();
+        manager.start(input("A", Strictness::Strict), seconds(0));
+        let chat = || ActivitySample { app_label: "WhatsApp".into(), ..sample("WhatsApp.Root", "x", 0.0) };
+        assert!(record(&mut manager, chat(), seconds(1)).current.unwrap().focus.unwrap().distracting);
+        manager.allow_current_for_session(Some(AppRule::app("WhatsApp")), seconds(2));
+        let back = manager.set_session_exception(AppRule::app("WhatsApp"), false, seconds(3));
+        assert_eq!(back.current.unwrap().exceptions, vec![]);
+        assert!(record(&mut manager, chat(), seconds(4)).current.unwrap().focus.unwrap().distracting);
     }
 }
