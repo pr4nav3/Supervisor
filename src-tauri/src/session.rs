@@ -1146,6 +1146,8 @@ impl Session {
             self.camera = Camera::default();
         }
         self.account_open_gap(now);
+            // Time nobody saw doesn't count toward the reminder of the site left in front.
+            self.engine.hold(from);
         self.checkpoint_open_span(now, storage);
     }
 
@@ -3722,5 +3724,18 @@ mod tests {
 
     fn status(snapshot: &SessionSnapshot) -> Option<SessionStatus> {
         snapshot.current.as_ref().map(|current| current.status)
+    }
+
+    #[test]
+    fn time_asleep_does_not_count_toward_the_reminder() {
+        let mut manager = test_manager();
+        manager.start(input("Sleep", Strictness::Normal), seconds(0));
+        for t in 0..=5 {
+            record(&mut manager, site("youtube.com", 0.0), seconds(t));
+        }
+        manager.record_lost_time(seconds(5), seconds(605));
+        let focus = record(&mut manager, site("youtube.com", 0.0), seconds(605)).current.unwrap().focus.unwrap();
+        assert!(!focus.should_nudge && !focus.interrupt, "5 s on YouTube, not 605");
+        assert_eq!(focus.state, FocusState::Suspicious);
     }
 }
