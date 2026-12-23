@@ -100,6 +100,7 @@ pub fn open_or_reset(
         Ok(opened) => return (Some(opened), None),
         Err(error) if path.exists() && (matches!(error.as_str(),
             "file is not a database" | "database disk image is malformed")
+            || error.starts_with("malformed database schema")
             || error.starts_with("database is damaged")) => {
             eprintln!("supervisor storage: starting a fresh database: {error}");
         }
@@ -3461,5 +3462,23 @@ mod tests {
             let found: Vec<String> = storage.search_sessions(query).unwrap().into_iter().map(|item| item.goal).collect();
             assert_eq!(found, [goal], "{query}");
         }
+    }
+
+    #[test]
+    fn a_damaged_schema_is_moved_aside_too() {
+        let dir = std::env::temp_dir().join(format!("supervisor-storage-schema-{}", std::process::id()));
+        let path = dir.join("sessions.db");
+        let _ = std::fs::remove_dir_all(&dir);
+        drop(SessionStorage::open(&path).expect("open db"));
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "PRAGMA writable_schema = ON; UPDATE sqlite_master SET sql = 'CREATE TABLE span (' WHERE name = 'span';",
+        ).unwrap();
+        drop(conn);
+        let (opened, notice) = open_or_reset(Ok(path.clone()));
+        assert!(matches!(notice, Some(StorageNotice::Reset { .. })), "history stayed off");
+        assert!(opened.is_some());
+        drop(opened);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
