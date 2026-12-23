@@ -301,6 +301,11 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   if (!next.current && sessionRulesOpen) {
     setSessionRulesOpen(false);
     setRuleEditor(null);
+  // SQLite can hand a deleted id (the practice's) to a new session, whose report must still open.
+  if (next.current && snapshot && next.current.id !== snapshot.current?.id) {
+    knownHistoryIds.delete(next.current.id);
+    practiceIds.delete(next.current.id);
+  }
   }
   // The session ended on its own while Quit was asking: there is nothing left to end.
   if (!next.current) {
