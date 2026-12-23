@@ -186,4 +186,72 @@ blended back toward stock (gives the pen fix back with the forgetting), a pull t
 after every step (`pull=`, L2-SP; person accuracy unchanged, so the loss comes from the labels, not from how
 far the weights move) and the head alone (`freeze=23`; person still drops a point).
 
+**A labelling slip (found 2026-12-23).** Three training sources box a region with a phone in it, not the
+phone: hold-oghj8's "Holding Phone" and exam_cheating's "Use_phone" the hand and phone, phoneinhand's
+"phone_in_hand" the head on a call. Those boxes were dropped, so the 84 of their phone pictures the teacher
+saw no phone in (71, 10, 3) went into held2 and held5 as pictures with no phone, and held-B saw them about 250
+times as held negatives, most of them phones held up close to the camera. Now a sure teacher phone must sit
+inside each such region or the picture is left out, both builds stop if a phone picture would be kept with
+no phone box (`python -m unittest test_held_labels`), and the verifier's box fixes go in before the repeats:
+
+```bash
+python held.py build-train
+python dataset.py build held6 0.25 clear phones
+python dataset.py fix held6 data/verify/labelfix.csv
+python dataset.py repeat held6 runs/distil2-neck/epoch8.onnx
+```
+
 The fine-tuned weights are a derivative of Ultralytics' AGPL-3.0 model, like the rest of this folder.
+
+## The phone verifier (2026-12-23)
+
+A second look at each phone box the detector proposes (`verifier.py`, data in `data/verify`, see
+`verifier_data.py` for the candidate indexes). DINOv2 ViT-S/14 (Apache 2.0) scores a square crop around
+the box: 1.8 times its longest side, 168 px. Its last 4 blocks and a linear head on the CLS and mean patch
+tokens are fine-tuned on the held5 training split (with `labelfix.csv`) and Open Images / COCO training
+look-alikes, with webcam conditions added (box jitter, low resolution, low light, blur, noise, JPEG 30-70).
+Each candidate (detector score 0.02 or more, top 3) is scored
+`sigmoid((logit(det) + 0.5 * verifier_logit) / 1.5)`, a frame has a phone at 0.185 or more.
+
+```bash
+python verifier.py feats && python verifier.py probe          # frozen features and logistic heads
+python verifier.py tune ft168 size=168 scale=1.8 blocks=4      # the pick
+python verifier.py export ft168 && python verifier.py ship ft168 fp32
+../../.venv-webcam/Scripts/python verifier.py bench runs/verifier/phone_verifier.onnx
+python verifier.py final ft168
+python evaluate.py replay verifierft168@0.185 heldB-epoch0@0.24 shipped@0.36
+```
+
+Every choice was made on validation: 20 % of the training groups of each source, and the proctoring
+validation frames. The threshold is the lowest at which the proctoring frames raise no more than 16 of 646
+false alarms and the validation pictures no more false alarms than the detector alone at 0.24. Fine-tuning
+beat a frozen backbone (validation plus proctoring phones caught: 1,276 against 1,211 at best), 168 px
+matched 224 at less cost, 112 px and a 2.4 crop were worse, 2 blocks worse than 4. The synthetic inpainted
+look-alikes did not help on real validation pictures and are left out. The threshold rule spends what
+the verifier gains on phones caught, not on fewer false alarms:
+
+| Test (pictures) | detector alone at 0.24 | with the verifier | McNemar p |
+|---|---|---|---|
+| Desk phones (195) / false alarms (374) | 142 / 3 | 161 / 6 | 2e-5 / 0.25 |
+| Held phones (301) / look-alikes (417) | 270 / 48 | 290 / 42 | 2e-6 / 0.41 |
+| Pens (149) / earbud cases (51) | 9 / 17 | 4 / 16 | |
+| Everyday look-alikes, tablets aside (1,562) / tablets (26) | 119 / 19 | 85 / 22 | 1e-4 / 0.25 |
+| Fresh phones (181) / false alarms (241) | 127 / 5 | 153 / 9 | 2e-7 / 0.22 |
+| Proctoring phones (121) / false alarms (646) | 81 / 16 | 103 / 16 | 3e-5 / 1 |
+| Reminder replay: episodes (114), 1 s+ (18), false switch-ons | 30, 13, 0 | 38, 16, 0 | |
+
+86.5 MB (fp32; int8 is 22.9 MB and twice as fast, a little weaker on validation). About 40 ms a crop at 2
+threads next to a 130 ms detector frame. On DirectML one crop at a time is fastest: batches of 2 or 3
+take 6 times as long.
+
+A second operating point (`verifier.py quiet`, `runs/verifier/config-recall.json`), chosen on validation
+after the tests above had been seen: the highest threshold that still catches the detector's validation
+and proctoring phones, the fusion with the fewest false alarms there (w 1, floor 0.02, T 0.83). On the tests:
+desk 125 / 1, held 274 phones and 12 look-alikes (pens 0, earbud cases 3), everyday 14 (tablets 3), fresh
+120 / 0, proctoring 82 / 1; replay 24 episodes, 9 long, no false switch-ons.
+
+Checked after (validation only): the held5 negatives on phone pictures of hold-oghj8, phoneinhand and
+exam_cheating (56 rows on 41 pictures) were all already fixed by `labelfix.csv`. Leaving the everyday
+tablets out, or weighting look-alikes beside a person and the inpainted ones three times, changed nothing
+beyond the spread between two seeds (`verifier.py compare`). The whole path (crop, model, fusion) costs
+0.32 of a detector frame for one candidate and 0.88 for three (`verifier.py path`).
