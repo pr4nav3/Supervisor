@@ -74,6 +74,11 @@ h1 {
 
 .brand-eye {
   flex: none;
+  /* Painted after the page, not before it: its blink and gaze are animated, so whatever is
+     painted after it would be lifted into one layer of its own, the size of the page, and at
+     launch that layer can miss a frame, showing bare grid paper where the cards are. */
+  position: relative;
+  z-index: 1;
   width: 1em;
   height: 1em;
   cursor: pointer;

@@ -102,6 +102,16 @@ test("the core never imports a screen, and nothing but main.ts imports main at r
   assert.deepEqual(screens.filter(([, from]) => isMain(from)), []);
 });
 
+test("the brand eye paints after the page, so its animations leave the page in one layer", () => {
+  // Painted before the page, the blinking, gazing eye would lift everything after it into a
+  // layer of its own, the size of the page; at launch that layer can miss a frame and show bare
+  // grid paper where the cards are.
+  const css = readFileSync(new URL("../src/styles/shell.css", import.meta.url), "utf8");
+  const eye = css.slice(css.indexOf(".brand-eye {"), css.indexOf("}", css.indexOf(".brand-eye {")));
+  assert.match(eye, /position:\s*relative;/);
+  assert.match(eye, /z-index:\s*[1-9]/);
+});
+
 test("a window asks for the session every second only while one runs", () => {
   // Before the first answer there is nothing to go on: keep asking.
   assert.equal(f.pollsSnapshot(null), true);
