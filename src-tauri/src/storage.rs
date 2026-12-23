@@ -874,6 +874,14 @@ impl SessionStorage {
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(|error| error.to_string())?;
+        let has_sessions = || self.conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'session'", [], |row| row.get::<_, i64>(0))
+            .map(|count| count > 0)
+            .map_err(|error| error.to_string());
+        // No release will ever number so high, and only an empty file has none.
+        if !(0..=1000).contains(&version) || (version == 0 && has_sessions()?) {
+            return Err(format!("database is damaged: version {version}"));
+        }
         // Every release started at schema 14; anything from 1 to 13 is a pre-release build's.
         if version > SCHEMA_VERSION || (1..14).contains(&version) {
             return Err(format!("unsupported database schema version {version}"));
@@ -3306,7 +3314,7 @@ mod tests {
     #[test]
     fn a_newer_or_pre_release_database_is_preserved_instead_of_reset() {
         // Pre-release builds left schemas 1 to 13; they are refused like a newer one.
-        for version in [999, 13] {
+        for version in [999, SCHEMA_VERSION + 1, 13] {
             let path = std::env::temp_dir().join(format!("supervisor-schema-{version}-{}.db", std::process::id()));
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(&format!("PRAGMA user_version = {version}; CREATE TABLE IF NOT EXISTS keep_me (value TEXT);")).unwrap();
@@ -4029,6 +4037,21 @@ mod tests {
             let Some(StorageNotice::Reset { moved_to, .. }) = notice else { unreachable!() };
             assert!(std::fs::read(moved_to).unwrap() == before, "{name}: the damaged file was written to");
             drop(storage);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_damaged_version_number_does_not_turn_history_off() {
+        // The version is the four bytes from 60; 0 is what a new, empty file has.
+        for (at, value) in [(60, 0xFF), (60, 7), (61, 7), (62, 7), (63, 0)] {
+            let (dir, path) = two_sessions(&format!("version-{at}-{value}"));
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[at] = value;
+            std::fs::write(&path, bytes).unwrap();
+            let (opened, notice) = open_or_reset(Ok(path));
+            assert!(all_kept(&notice), "{at} {value}: {notice:?}");
+            assert_eq!(opened.unwrap().1.history.len(), 2);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
