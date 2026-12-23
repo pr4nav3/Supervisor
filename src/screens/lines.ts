@@ -709,6 +709,12 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
       if (!clipQueue) {
         break;
       }
+      // Cancelled just as the line finished: it is kept, and the rest are not made.
+      if (clipQueueCancelled) {
+        clipQueue = null;
+        showFeedback("Stopped");
+        break;
+      }
       clipQueue = { ...clipQueue, index: clipQueue.index + 1 };
       if (clipQueue.stopAfter) {
         break;

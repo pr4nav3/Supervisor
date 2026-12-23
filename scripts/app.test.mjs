@@ -327,3 +327,18 @@ test("a distraction whose app shares its name can still be renamed", async () =>
   await rules.saveRuleForm();
   assert.deepEqual(named, { "app:ms-teams": "Work chat" });
 });
+
+test("Cancel as a line finishes makes no more lines", async () => {
+  await voicePage();
+  let made = 0;
+  backend.cancel_voice_generation = () => null;
+  backend.get_voice_generation_status = () => null;
+  backend.generate_voice_clips = async () => {
+    made += 1;
+    await lines.linesAction("cancel-clip-queue"); // the line was already done
+    return { profile_id: "elise", display_name: "Elise", profile_dir: "", reference_path: "r.wav", tone: "stern", clips: [] };
+  };
+  await lines.linesAction("generate-missing");
+  assert.equal(made, 1);
+  assert.equal(lines.clipQueue, null);
+});
