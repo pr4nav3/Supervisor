@@ -1464,12 +1464,13 @@ impl SessionStorage {
         if needle.is_empty() {
             return Ok(Vec::new());
         }
-        let escaped = needle.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        self.summaries(
-            "AND lower(goal) LIKE ?1 ESCAPE '\\' ORDER BY started_at DESC LIMIT 100",
-            [format!("%{escaped}%")],
-            |_| true,
-        )
+        // Matched here: SQLite's lower() knows only A to Z.
+        let left = std::cell::Cell::new(100);
+        self.summaries("ORDER BY started_at DESC", [], |summary| {
+            let hit = left.get() > 0 && summary.goal.to_lowercase().contains(&needle);
+            left.set(left.get() - usize::from(hit));
+            hit
+        })
     }
 
     /// Finished sessions matching `filter` (SQL after the WHERE), that `keep` accepts, filled in.
@@ -3447,5 +3448,18 @@ mod tests {
         storage.replace_rules(&rules).expect("save rules");
         let loaded_rules = storage.load_rules().expect("load rules");
         assert_eq!(loaded_rules, rules);
+    }
+
+    #[test]
+    fn search_finds_names_with_accented_and_non_latin_capitals() {
+        let storage = SessionStorage::open_in_memory().unwrap();
+        for goal in ["École maths", "Übung", "Математика"] {
+            let id = storage.insert_session(goal, Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
+            storage.close_session(id, "2026-09-22T12:10:00Z", "completed", 600).unwrap();
+        }
+        for (query, goal) in [("École", "École maths"), ("école", "École maths"), ("übung", "Übung"), ("Математика", "Математика")] {
+            let found: Vec<String> = storage.search_sessions(query).unwrap().into_iter().map(|item| item.goal).collect();
+            assert_eq!(found, [goal], "{query}");
+        }
     }
 }
