@@ -5,6 +5,9 @@
   python held.py candidates gathers both sets' pictures, fetches Open Images photos, runs the teacher
   python held.py sheets     contact sheets of the test candidates for the eye check (held-cache/review.json)
   python held.py build      the held test set (data/held) and the training pool (data/heldtrain/items.json)
+  python held.py shapes     the upload shapes of the squashed Roboflow sets (held-cache/rf-shapes.json)
+  python held.py train-candidates POOL; python held.py build-train POOL
+                            another training pool, in data/POOL (held7: heldtrain7), from the current rules
 
 Sources and licences go in data/held/SOURCES.md. Nothing here may be in the training data: COCO
 pictures come from val2017 (test) only, Open Images ones are checked against data/raw/oi/chosen.json,
@@ -96,7 +99,7 @@ from collections import defaultdict
 
 from dataset import COCO_INDEX, DATA, OI_IMG, PHONE, ahash, fetch_many
 
-HELD, HELDTRAIN = DATA / "held", DATA / "heldtrain"
+HELD = DATA / "held"
 CACHE = DATA / "held-cache"  # teacher scores, review sheets, eye-check verdicts
 # Source labels that mean a phone is in the picture (dropping it from the negatives).
 PHONE_LABELS = {"phone", "cell phone", "mobile phone", "holding phone", "use_phone", "phone_in_hand", "call"}
@@ -125,11 +128,11 @@ def rf_items(project: str) -> list[dict]:
     for image in sorted(root.glob("*/images/*")):
         original = re.sub(r"_(jpg|jpeg|png|webp)\.rf\.[0-9a-f]+$", "", image.stem, flags=re.I)
         original = re.sub(r"_(jpg|jpeg|png|webp)_[0-9a-f]{10}$", "", original, flags=re.I)  # shortened names
-        if original in seen:
+        label = image.parent.parent / "labels" / (image.stem + ".txt")
+        if original in seen or not label.is_file():  # a copy without labels must not hide one with them
             continue
         seen.add(original)
         boxes = []
-        label = image.parent.parent / "labels" / (image.stem + ".txt")
         for line in label.read_text().splitlines() if label.is_file() else []:
             v = line.split()
             if len(v) == 5:
@@ -240,6 +243,8 @@ OI_HELD = {"Pen": "pen", "Remote control": "remote", "Mug": "mug", "Coffee cup":
            "Sunglasses": "glasses", "Toothbrush": "toothbrush", "Scissors": "scissors", "Lipstick": "other:lipstick",
            "Headphones": "other:headphones", "Microphone": "other:microphone", "Mobile phone": "phone"}
 OI_PHONES = {"Mobile phone", "Telephone", "Corded phone"}
+# Neither a phone nor a clean "no phone": cordless and corded handsets (the audit of 2026-12-23).
+OI_LANDLINES = {"Telephone", "Corded phone"}
 
 
 def oi_candidates(csv_path: Path, split: str, dest: Path) -> list[dict]:
@@ -262,7 +267,7 @@ def oi_candidates(csv_path: Path, split: str, dest: Path) -> list[dict]:
         item = {"boxes": [r[:5] for r in rows]}
         held = held_in_hand(item, set(OI_HELD), "Human hand")
         labels = {r[0] for r in rows}
-        if not held or (labels & OI_PHONES and "Mobile phone" not in held):
+        if not held or (labels & OI_PHONES and "Mobile phone" not in held) or labels & OI_LANDLINES:
             continue
         phone = bool(labels & OI_PHONES)
         kind = "phone" if phone else OI_HELD[sorted(held, key=lambda n: OI_HELD[n].startswith("other"))[0]]
@@ -276,7 +281,10 @@ def oi_candidates(csv_path: Path, split: str, dest: Path) -> list[dict]:
 
 TEST_RF = ["general-webcam-dataset", "cheat_detection", "5class-detection-ver2", "pen-detect-kc9uh", "pen-pencil-marker",
            "hagrid_hand_person_head"]
-TRAIN_RF = ["study-detection", "hold-oghj8", "hagrid-shrax", "phoneinhand", "exam_cheating-keaor"]
+# No HaGRID from held7 on (2026-12-23).
+TRAIN_RF = ["study-detection", "hold-oghj8", "phoneinhand", "exam_cheating-keaor"]
+# Exported stretched to a square ("Resize ... (Stretch)" in README.roboflow.txt); held7 gives them back a shape.
+SQUASHED = {"study-detection", "hold-oghj8", "exam_cheating-keaor"}
 # Most a source gives the test set per kind, so one source does not swamp it and every picture can be looked at.
 TEST_CAP = {("general-webcam-dataset", "phone"): 260, ("general-webcam-dataset", "hand"): 40,
             ("hagrid_hand_person_head", "hand"): 60, ("pen-detect-kc9uh", "pen"): 160}
@@ -327,10 +335,12 @@ def teacher_phones(items: list[dict]) -> None:
     cache = json.loads(cache_file.read_text()) if cache_file.is_file() else {}
     todo = [it["path"] for it in items if it["path"] not in cache]
     if todo:
-        model = YOLO(str(DATA / "yolo26x.pt"))
+        import torch
+
+        model, cuda = YOLO(str(DATA / "yolo26x.pt")), torch.cuda.is_available()  # half only on a GPU
         for start in range(0, len(todo), 8):
             for path, r in zip(todo[start:start + 8], model.predict(todo[start:start + 8], imgsz=640, conf=0.05,
-                                                                     classes=[PHONE], half=True, verbose=False)):
+                                                                     classes=[PHONE], half=cuda, device=None if cuda else "cpu", verbose=False)):
                 cache[path] = round(float(r.boxes.conf.max()), 3) if len(r.boxes) else 0.0
         cache_file.write_text(json.dumps(cache))
     for it in items:
@@ -366,7 +376,11 @@ def test_candidates() -> None:
 TRAIN_CAP = {("hagrid-shrax", "hand"): 500, ("openimages-train", "other:microphone"): 200}
 
 
-def train_candidates() -> None:
+def cands_file(pool: str) -> Path:
+    return CACHE / ("train-cands.json" if pool == "heldtrain" else f"train-cands-{pool}.json")
+
+
+def train_candidates(pool: str = "heldtrain") -> None:
     """The training pool's candidates: none within 6 bits of a test-set candidate or of any picture in
     data/test (the phone test sets, which some merged Roboflow sets may contain)."""
     rng = random.Random(42)
@@ -386,7 +400,7 @@ def train_candidates() -> None:
     avoid += [h for h in map(ahash, (p for p in (DATA / "test").rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png")))
               if h is not None]
     train = hashed(train, avoid)
-    (CACHE / "train-cands.json").write_text(json.dumps(train, default=list))
+    cands_file(pool).write_text(json.dumps(train, default=list))
     log(f"training candidates: {len(train)}")
 
 
@@ -477,10 +491,55 @@ def write_sources(root: Path, rows: list[tuple[str, str]]) -> None:
     (root / "SOURCES.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def build_train() -> None:
+def fetch_shapes() -> None:
+    """Each SQUASHED project's pictures as uploaded (name, width, height), from Roboflow's image search, into
+    held-cache/rf-shapes.json: the exports were stretched to squares, the uploads were not."""
+    key = KEY_FILE.read_text(encoding="utf-8").strip()
+    out = {}
+    for ws, project, _ in ROBOFLOW:
+        if project not in SQUASHED:
+            continue
+        rows, total = [], 1
+        while len(rows) < total:
+            body = json.dumps({"offset": len(rows), "limit": 250, "fields": ["name", "width", "height"]}).encode()
+            req = urllib.request.Request(f"https://api.roboflow.com/{ws}/{project}/search?api_key={key}", data=body,
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                res = json.load(r)
+            rows += res["results"]
+            total = res["total"] if res["results"] else len(rows)
+        out[project] = [{k: r[k] for k in ("name", "width", "height")} for r in rows]
+        log(f"{project}: {len(rows)} uploads")
+    (CACHE / "rf-shapes.json").write_text(json.dumps(out))
+
+
+def norm_name(name: str) -> str:
+    """A picture's name as Roboflow's export spells it: anything but letters and digits becomes one dash."""
+    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]", "-", name.lower())).strip("-")
+
+
+def shape_of(project: str, original: str, uploads: dict) -> list[int] | None:
+    """The upload's width and height for an exported picture, or None where it is not known or the upload is
+    itself square (most of those were squares before Roboflow: their shape is lost)."""
+    name = norm_name(original)
+    found = uploads[project].get(name)
+    if found is None and re.search(r"-[0-9a-f]{10}$", name) and len(name) > 60:  # a name held.fetch cut short
+        found = {s for k, v in uploads[project].items() if k.startswith(name[:50]) for s in v}
+    shapes = {s for s in found or () if s[0] != s[1]}
+    return list(next(iter(shapes))) if len(shapes) == 1 else None
+
+
+def build_train(pool: str = "heldtrain") -> None:
     """The training pool as a list: every candidate not near a test picture, with the source's boxes of
-    COCO classes (people are left to the teacher, as in dataset.py)."""
-    train = json.loads((CACHE / "train-cands.json").read_text())
+    COCO classes (people are left to the teacher, as in dataset.py). Any pool but "heldtrain" (held2 to held6)
+    gives each SQUASHED picture its upload's shape where known (held-cache/rf-shapes.json, `held.py shapes`)."""
+    train = json.loads(cands_file(pool).read_text())
+    if pool != "heldtrain":
+        uploads = {}
+        for project, rows in json.loads((CACHE / "rf-shapes.json").read_text()).items():
+            uploads[project] = defaultdict(set)
+            for r in rows:
+                uploads[project][norm_name(Path(r["name"]).stem)].add((r["width"], r["height"]))
     negatives = [it for it in train if not it["phone"]]
     teacher_phones(negatives)  # a picture with no phone label may still show one: drop those the teacher sees
     dropped = [it for it in negatives if it["teacher"] > 0.5]
@@ -497,9 +556,12 @@ def build_train() -> None:
                       "source": it["source"], "licence": LICENCE[it["source"]], "group": it["group"],
                       "origin": it["origin"], "held_checked": it.get("held_checked", True), "teacher": it.get("teacher"),
                       "boxes": boxes, "phone_regions": regions})
-    HELDTRAIN.mkdir(parents=True, exist_ok=True)
-    (HELDTRAIN / "items.json").write_text(json.dumps(items, indent=0))
-    write_sources(HELDTRAIN, [(it["source"], it["kind"]) for it in items])
+        if pool != "heldtrain" and it["source"] in SQUASHED:
+            items[-1]["squashed"], items[-1]["shape"] = True, shape_of(it["source"], it["origin"].split("/", 1)[1], uploads)
+    out = DATA / pool
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "items.json").write_text(json.dumps(items, indent=0))
+    write_sources(out, [(it["source"], it["kind"]) for it in items])
     log(f"held training pool: {len(items)} pictures, {sum(it['phone'] for it in items)} with a phone")
 
 
@@ -511,7 +573,9 @@ def main() -> int:
         test_candidates()
         train_candidates()
     elif cmd == "train-candidates":
-        train_candidates()
+        train_candidates(*sys.argv[2:3])
+    elif cmd == "shapes":
+        fetch_shapes()
     elif cmd == "sheets":
         sheets()
     elif cmd == "build":
@@ -520,7 +584,7 @@ def main() -> int:
     elif cmd == "build-test":
         build_test()
     elif cmd == "build-train":
-        build_train()
+        build_train(*sys.argv[2:3])
     else:
         print(__doc__)
         return 1

@@ -6,7 +6,9 @@
                                         crop scale and size (data/verify/feats)
   python verifier.py probe [OPTS]       logistic heads on the frozen features, picked on validation; OPTS:
                                         everyday=0 synthetic=1 (pools left out or put in)
-  python verifier.py tune NAME [OPTS]   fine-tunes the last BLOCKS of DINOv2 and a head (runs/verifier/NAME);
+  python verifier.py pictures DATASET OUT  the training picture list (data/verify/OUT) from a detector dataset as trained
+  python verifier.py train-rows ONNX PICTURES OUT   a detector's training rows on that list
+  python verifier.py tune NAME train=ROWS det=NAME [OPTS]   fine-tunes the last BLOCKS of DINOv2 and a head (runs/verifier/NAME);
                                         OPTS: size= scale= blocks= epochs= lr= everyday= synthetic= seed= drop_kinds= held= train= workers=
   python verifier.py export NAME        runs/verifier/phone_verifier-fp32.onnx and -int8.onnx from a tuned run;
                                         checks them against torch and the crop against the conventions' crop
@@ -20,10 +22,10 @@
                                         fewest false alarms (config-recall.json)
   python verifier.py clean             validation groups neither detector trained on (held2 / held6 train)
   python verifier.py four-cands NAME ONNX   a detector's candidates on clean validation and the proctoring frames
-  python verifier.py train-rows ONNX DATASET OUT   a detector's training candidates on a dataset's train split
   python verifier.py four DET[+VERIFIER.onnx]...    set-ups side by side on clean validation + proctoring frames
   python verifier.py seeds NAME [OPTS]  the tune recipe with seeds 0, 1, 2, then rule 3 on each (the spread)
-  python verifier.py rule3 RUN...      rule 3 on clean validation, held-out object sources and proctoring frames
+  python verifier.py rule3 [RUN...]    rule 3 on val3 (proctoring and the rest), top 2 candidates, against held-B at
+                                       0.24; no run: the baseline only
   python verifier.py final NAME [CONFIG]         the pick on every test set against the detector alone, once; writes
                                         data/results/held-verifierNAME.json for `evaluate.py replay`
 
@@ -64,6 +66,9 @@ DATA = HERE / "data"
 VERIFY = DATA / "verify"
 FEATS = VERIFY / "feats"
 RUNS = HERE / "runs" / "verifier"
+VAL3 = "val3-v2.csv"  # the held-out validation pool (val3-final less the 63 sharing a session with training)
+AUDIT_V2 = DATA / "verify" / "audit" / "v2"  # the audit's second list (drop.csv), copied
+AUDIT7 = DATA / "verify" / "audit" / "held7"  # the audit's drop.csv and eye.csv for held7, copied
 DET_THRESHOLD = 0.24
 PROCT_FA = 16
 SCALES, SIZES = (1.5, 1.8, 2.4), (112, 168, 224)
@@ -137,6 +142,27 @@ def rows_and_parts(train: str = "train-held5.csv") -> tuple[list[dict], np.ndarr
             rows.append(r)
             pool.append("proctval")
             part.append("val")
+    return rows, np.array(pool), np.array(part)
+
+
+def list_rows_and_parts(train: str, det_name: str) -> tuple[list[dict], np.ndarray, np.ndarray]:
+    """Training rows (a train-rows file; pool per row), then val3's rows and the proctoring validation rows
+    (both from detector det_name) for validation. Stops if a training picture is a validation or test picture,
+    or a mirror image of one."""
+    train_rows = read(VERIFY / train)
+    same = same_pictures(sorted({r["image"] for r in train_rows}))
+    if same:
+        for p, (q, d) in list(same.items())[:20]:
+            log(f"  {p} is {q} ({d} bits)")
+        raise SystemExit(f"{train}: {len(same)} pictures are validation or test pictures (or mirror images of them)")
+    rows, pool, part = list(train_rows), [r["pool"] for r in train_rows], ["train"] * len(train_rows)
+    members = {r["image"] for r in read(VERIFY / VAL3)}
+    for name, pl in ((f"val3-{det_name}.csv", "val3"), (f"four-{det_name}-proctval.csv", "proctval")):
+        for r in read(VERIFY / name):
+            if r["det"] and (pl != "val3" or r["image"] in members):
+                rows.append(r)
+                pool.append(pl)
+                part.append("val")
     return rows, np.array(pool), np.array(part)
 
 
@@ -570,10 +596,12 @@ def tune(name: str, args: list[str]) -> None:
     torch.manual_seed(seed)
     size, scale, blocks = int(o.get("size", 168)), float(o.get("scale", 1.8)), int(o.get("blocks", 4))
     epochs, lr, batch = int(o.get("epochs", 6)), float(o.get("lr", 2e-5)), int(o.get("batch", 64))
-    use = {"held5"} | ({"everyday"} if o.get("everyday", "1") == "1" else set()) | ({"synthetic"} if o.get("synthetic", "0") == "1" else set())
+    if "train" not in o or "det" not in o:
+        raise SystemExit("tune needs train=ROWS.csv (from train-rows) and det=NAME (val3-NAME.csv and four-NAME-proctval.csv)")
+    use = set(o.get("pools", "held7,objects,everyday").split(","))
     out = RUNS / name
     out.mkdir(parents=True, exist_ok=True)
-    rows, pool, part = rows_and_parts(o.get("train", "train-held5.csv"))
+    rows, pool, part = list_rows_and_parts(o["train"], o["det"])
     v = Val(rows, pool, part)
     drop = set(o["drop_kinds"].split(",")) if o.get("drop_kinds") else set()
     kind = np.array([r["kind"] for r in rows])
@@ -1058,38 +1086,361 @@ def four_cands(name: str, onnx: str) -> None:
     index_pictures(det, list(proct.values()), VERIFY / f"four-{name}-proctval.csv")
 
 
-def train_rows_from(onnx: str, dataset: str, out: str) -> None:
-    """Training candidates of a detector on a detector dataset's train split (repeats aside), as
-    verifier_data.train_rows builds them for held5; labelfix boxes carried over by IoU > 0.5 on the same
-    original picture (detector boxes differ between detectors)."""
+# ---------------------------------------------------------------- the training picture list
+
+TEST_ROOTS = ("held", "test", "sets/proctval", "everyday", "fresh")
+SAME = 3  # ahash bits (of 256) within which two pictures count as the same picture
+
+
+def ahash2(path: str) -> tuple[int, int] | None:
+    """ahash of the picture and of its mirror image (16x16 mean threshold)."""
+    img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return None
+    small = cv2.resize(img, (16, 16), interpolation=cv2.INTER_AREA)
+    bits = lambda a: int("".join("1" if b else "0" for b in (a > a.mean()).flatten()), 2)
+    return bits(small), bits(small[:, ::-1])
+
+
+def hashes(paths: list[str]) -> dict[str, tuple[int, int]]:
+    """ahash2 of each path, cached by path, size and time (data/verify/hash-cache.json)."""
+    import os
+
+    cache_file = VERIFY / "hash-cache.json"
+    cache = json.loads(cache_file.read_text()) if cache_file.is_file() else {}
+    out, new = {}, 0
+    for p in paths:
+        st = os.stat(p)
+        key = f"{p}|{st.st_size}|{int(st.st_mtime)}"
+        if key not in cache:
+            h = ahash2(p)
+            cache[key] = [str(h[0]), str(h[1])] if h else None
+            new += 1
+        if cache[key]:
+            out[p] = (int(cache[key][0]), int(cache[key][1]))
+    if new:
+        cache_file.write_text(json.dumps(cache))
+    return out
+
+
+def held_out_pictures() -> list[str]:
+    """Every validation (val3) and test picture: none of them, nor a copy or mirror image, may be trained on."""
+    tests = [str(p) for r in TEST_ROOTS for p in (DATA / r).rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png")]
+    return [r["image"] for r in read(VERIFY / VAL3)] + tests
+
+
+def same_pictures(paths: list[str]) -> dict[str, tuple[str, int]]:
+    """Paths whose picture, or its mirror image, is within SAME bits of a validation or test picture."""
+    words = lambda h: [(h >> (64 * k)) & (2**64 - 1) for k in range(3, -1, -1)]
+    held = hashes(held_out_pictures())
+    keys = list(held)
+    H = np.array([words(held[k][0]) for k in keys], dtype=np.uint64)
+    out = {}
+    for p, (h, m) in hashes(paths).items():
+        for v in (h, m):
+            d = np.bitwise_count(H ^ np.array(words(v), dtype=np.uint64)).sum(1)
+            j = int(d.argmin())
+            if d[j] <= SAME and (p not in out or d[j] < out[p][1]):
+                out[p] = (keys[j], int(d[j]))
+    return out
+
+
+def session_key(group: str) -> str | None:
+    """The capture session or photo a group comes from, so two exports or crops of one session match:
+    the dataset prefix and "-N-" copies ignored, a Windows camera name to the minute (WIN_YYYYMMDD_HH_MM),
+    the hold-oghj8 phone uploads (UUIDs with -826x-11ed-) as one session. None where the group itself is the
+    unit (proctoring stretches, COCO pictures) or the name says nothing (images12, numbers)."""
+    g = re.sub(r"^syn-", "", group)
+    if "proctoring" in g or g.startswith("coco:"):
+        return None
+    g = g.split(":")[-1]
+    m = re.match(r"WIN_\d{8}_\d\d_\d\d", g)
+    if m:
+        return m[0]
+    if re.search(r"-826[0-9a-f]-11ed-", g):
+        return "UUID826"
+    g = re.sub(r"-\d+-", "-", g)
+    g = re.sub(r"(-copy)?(-\d+)?-?(_jpe?g|_png)*$", "", g, flags=re.I)
+    if len(g) <= 5 or re.fullmatch(r"[\d_-]+", g) or re.fullmatch(r"(images?|img|image_?\d*|monami|maxresdefault|download|unnamed|default)[\d_-]*", g, flags=re.I):
+        return None
+    return g[:44]
+
+
+def picture_list(dataset: str, out: str) -> None:
+    """The second look's training pictures: the detector dataset's train split as trained (DATASET/sources.csv
+    gives each picture's original, also for the pictures the build put back or renamed "nodistil-"; heldtrain7
+    gives source and group), the object pictures (objects-pick.csv, train part) and the everyday look-alikes.
+    Left out of every pool: val3 (VAL3) by group and by capture session (session_key), the audit's held7
+    drop.csv and eye.csv pictures, its v2 drop.csv pictures outside held7 (the held7 ones shared a session
+    with val3 pictures since removed from it), and any picture that is a validation or test picture or a
+    mirror image of one. No synthetic pictures. Writes data/verify/OUT (image, pool, source, group, label,
+    kind, origin) and OUT's .excluded.csv."""
     import os
 
     import verifier_data as vd
 
-    det = worker_detector(Path(onnx), "gpu")  # DirectML in .venv-webcam, as train-held5.csv was built
-    known = vd.origins()
-    fixes = defaultdict(list)
-    for f in read(VERIFY / "labelfix.csv"):
-        fixes[os.stat(f["image"]).st_ino].append(f)
-    img_dir, lbl_dir = DATA / dataset / "images" / "train", DATA / dataset / "labels" / "train"
-    rows, skipped = [], Counter()
-    files = [f for f in sorted(img_dir.iterdir()) if not re.search(r"_r\d+$", f.stem)]
-    for n, f in enumerate(files):
-        if n % 1000 == 0:
-            log(f"  {dataset} {n}/{len(files)}")
-        ino = os.stat(f).st_ino
-        info = known.get(ino)
-        if info is None:
-            skipped["no original found"] += 1
+    root = DATA / dataset
+    held_items = {it["path"]: it for it in json.loads((DATA / "heldtrain7" / "items.json").read_text())}
+    item_by_ino = {os.stat(p).st_ino: p for p in held_items}
+    sources = {r["image"]: (r["source"], r["route"]) for r in csv.DictReader((root / "sources.csv").open(encoding="utf-8"))
+               if r["split"] == "train"}
+    origin_of, rows, unknown = {}, [], []
+    for img in sorted((root / "images" / "train").iterdir()):
+        if re.search(r"_r\d+$", img.stem):
+            continue  # a repeat copy of a held no-phone picture
+        name = img.name
+        if name not in sources and name.startswith("nodistil-") and name[9:] in sources:
+            sources[name] = (sources[name[9:]][0], "renamed nodistil")
+        if name not in sources and re.match(r"(nodistil-)?fixed-", name):
+            stem = re.sub(r"^(nodistil-)?fixed-", "", img.stem)
+            held5 = [f for f in (DATA / "held5" / "images").glob(f"*/{stem}.*")]
+            if held5 and os.stat(held5[0]).st_ino in item_by_ino:
+                sources[name] = (item_by_ino[os.stat(held5[0]).st_ino], "put back")
+        if name not in sources:
+            unknown.append(name)
             continue
-        img = cv2.imread(str(f))
+        o, route = sources[name]
+        origin_of[str(img)] = o
+        if o in held_items:
+            it = held_items[o]
+            source, group, kind = f"held-{it['source']}", f"held:{it['group']}", it["kind"]
+        elif "\\unstretched\\" in o:
+            source, group, kind = "proctoring", vd.stretch_group(vd.PROCT, Path(o).name), ""
+        elif "\\raw\\coco\\" in o:
+            source, group, kind = "coco", f"coco:{int(Path(o).stem)}", ""
+        elif "\\raw\\oi\\" in o:
+            source, group, kind = "openimages", f"oi:{Path(o).stem}", ""
+        else:
+            raise SystemExit(f"unknown original {o}")
+        lbl = root / "labels" / "train" / (img.stem + ".txt")
+        phone = any(l.split()[0] == str(vd.PHONE) for l in (lbl.read_text().splitlines() if lbl.is_file() else []) if l.strip())
+        rows.append({"image": str(img), "pool": dataset, "source": source, "group": group, "label": int(phone),
+                     "kind": "phone" if phone else kind, "origin": o, "route": route,
+                     "doubt": not phone and o in held_items and (held_items[o]["phone"] or held_items[o]["kind"] == "phone")})
+    if unknown:
+        raise SystemExit(f"{len(unknown)} pictures with no original: {unknown[:5]}")
+    seen = set()
+    for r in read(VERIFY / "objects-pick.csv"):
+        if r["part"] == "train" and r["image"] not in seen:
+            seen.add(r["image"])
+            rows.append({"image": r["image"], "pool": "objects", "source": r["source"], "group": r["group"], "label": 0,
+                         "kind": r["kind"], "origin": r["image"], "route": ""})
+    by = {}
+    for r in read(VERIFY / "train-everyday.csv"):
+        e = by.setdefault(r["image"], {"image": r["image"], "pool": "everyday", "source": r["source"], "group": r["group"],
+                                       "label": 0, "kind": r["kind"], "origin": r["image"], "route": ""})
+        e["label"] = max(e["label"], int(r["label"]))
+    rows += by.values()
+
+    # what is left out, and why
+    val3 = read(VERIFY / VAL3)
+    val3_groups = {r["group"] for r in val3}
+    val3_sessions = {k: r["image"] for r in val3 for k in [session_key(r["group"])] if k}
+    val3_ino = {os.stat(r["image"]).st_ino for r in val3}
+    gone = {}
+    for r in csv.DictReader((AUDIT7 / "drop.csv").open(encoding="utf-8")):
+        gone[r["held7_image"]] = "audit held7 drop.csv: " + r["reason"]
+        if r["original"]:
+            gone[r["original"]] = "audit held7 drop.csv: " + r["reason"]
+    for r in csv.DictReader((AUDIT7 / "eye.csv").open(encoding="utf-8")):
+        gone.setdefault(r["image"], f"audit held7 eye.csv: {r['problem']} ({'sure' if r['sure'] == 'yes' else 'unsure'})")
+        if r["image"] in origin_of:
+            gone.setdefault(origin_of[r["image"]], f"audit held7 eye.csv: {r['problem']}")
+    for r in csv.DictReader((AUDIT_V2 / "drop.csv").open(encoding="utf-8")):
+        if r["pool"] != dataset:
+            gone[r["image"]] = "audit v2 drop.csv: " + r["reason"]
+    kept, excluded = [], []
+    for r in rows:
+        key = session_key(r["group"])
+        why = (gone.get(r["image"]) or gone.get(r["origin"]) or
+               ("its source calls it a phone picture, but it has no phone label" if r.get("doubt") else None) or
+               ("in val3 (same group or file)" if r["group"] in val3_groups or os.stat(r["origin"]).st_ino in val3_ino else None) or
+               (f"same capture session as val3 {val3_sessions[key]} ({key})" if key in val3_sessions else None))
+        (excluded if why else kept).append({**r, "why": why} if why else r)
+    same = same_pictures([r["image"] for r in kept])
+    for r in list(kept):
+        if r["image"] in same:
+            kept.remove(r)
+            excluded.append({**r, "why": f"same picture as {same[r['image']][0]} ({same[r['image']][1]} bits, mirror included)"})
+    fields = ["image", "pool", "source", "group", "label", "kind", "origin", "route"]
+    with (VERIFY / out).open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(kept)
+    with (VERIFY / (Path(out).stem + ".excluded.csv")).open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fields + ["why"], extrasaction="ignore")
+        w.writeheader()
+        w.writerows(excluded)
+    print(f"{out}: {len(kept)} pictures ({sum(r['label'] for r in kept)} phone); left out {len(excluded)}; "
+          f"routes {dict(Counter(r['route'].split(' ')[0] for r in kept if r['pool'] == dataset))}")
+    for (pool, source), n in sorted(Counter((r["pool"], r["source"]) for r in kept).items()):
+        ph = sum(1 for r in kept if r["pool"] == pool and r["source"] == source and r["label"] == 1)
+        print(f"  {pool} {source}: {ph} phone, {n - ph} without")
+    print("left out: " + str(dict(Counter((r["pool"], re.sub(r"(same picture as|same capture session as val3).*", r"\1", r["why"])
+                                           [:70]) for r in excluded).most_common())))
+
+
+def labelfix_boxes(pics: list[dict]) -> tuple[dict, list[dict]]:
+    """labelfix.csv's box fixes placed on the listed pictures: the fixed file and the listed picture share the
+    original file (a hard link, or the picture was reshaped from it: a stretch, no crop or pad, checked on
+    40 pictures, correlation 0.998 or more), so a box keeps its position as shares of width and height.
+    Returns {image: [(fix, box in the picture's pixels)]} and every fix with where it went."""
+    import os
+
+    by_origin = defaultdict(list)
+    for p in pics:
+        try:
+            by_origin[os.stat(p["origin"]).st_ino].append(p)
+        except OSError:
+            pass
+    placed, report = defaultdict(list), []
+    for f in read(VERIFY / "labelfix.csv"):
+        try:
+            hits = by_origin.get(os.stat(f["image"]).st_ino, [])
+        except OSError:
+            hits = []
+        if not hits:
+            report.append({**f, "picture": "", "box": ""})
+            continue
+        fh, fw = cv2.imread(f["image"]).shape[:2]
+        for p in hits:
+            ph, pw = cv2.imread(p["image"]).shape[:2]
+            x1, y1, x2, y2 = box_of(f)
+            box = (x1 / fw * pw, y1 / fh * ph, x2 / fw * pw, y2 / fh * ph)
+            placed[p["image"]].append((f, box))
+            report.append({**f, "picture": p["image"], "box": " ".join(f"{v:.1f}" for v in box)})
+    return placed, report
+
+
+def labelfix_carry(pictures: str) -> None:
+    """Where labelfix.csv's fixes land on a picture list, and whether the picture's detector label (held7)
+    already agrees: data/verify/audit/labelfix-carry.csv and a sheet of the placed ones."""
+    import verifier_data as vd
+
+    pics = read(VERIFY / pictures)
+    placed, report = labelfix_boxes(pics)
+    excluded = {}
+    for name in (Path(pictures).stem + ".excluded.csv",):
+        for r in read(VERIFY / name):
+            excluded[r["origin"]] = r["why"]
+    import os
+
+    ex_ino = {}
+    for k, v in [(r["source"], r["reason"]) for r in read(DATA / "held7" / "excluded.csv")] + list(excluded.items()):
+        try:
+            ex_ino[os.stat(k).st_ino] = v
+        except OSError:
+            pass
+    src_ino = {}
+    for r in read(DATA / "held7" / "sources.csv"):
+        try:
+            src_ino[os.stat(r["source"]).st_ino] = r
+        except OSError:
+            pass
+    audit = {r["image"] for r in read(VERIFY / "audit" / "training-fixes.csv")}
+    out = []
+    for r in report:
+        if r["picture"]:
+            img = r["picture"]
+            lbl = Path(img.replace("\\images\\", "\\labels\\")).with_suffix(".txt")
+            h, w = cv2.imread(img).shape[:2]
+            phones = [tuple(b[1:]) for b in vd.yolo_boxes(lbl, w, h) if b[0] == vd.PHONE] if lbl.is_file() else []
+            box = tuple(map(float, r["box"].split()))
+            on = any(vd.iou(box, g) > 0.5 for g in phones)
+            wants_phone = r["action"] == "relabel" and r["new_label"] == "1"
+            status = "applied"
+            agrees = "yes" if on == wants_phone else "NO"
+        else:
+            ino = os.stat(r["image"]).st_ino
+            why = ex_ino.get(ino)
+            s7 = src_ino.get(ino)
+            if why:
+                status = f"covered: left out ({why})"
+            elif s7 and s7["split"] == "val":
+                status = "covered: in the detector's validation split, not a training picture"
+            elif s7 and not (DATA / "held7" / "images" / "train" / s7["image"]).is_file():
+                status = "covered: the build applied it and took the picture out (its last phone went)"
+            elif r["image"] in audit:
+                status = "covered: training-fixes.csv"
+            elif not s7:
+                status = "not found: the detector build left the picture out (nothing to fix)"
+            else:
+                status = "not found"
+            agrees = ""
+        out.append({**r, "status": status, "held7_label_agrees": agrees})
+    with (VERIFY / "audit" / "labelfix-carry.csv").open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, list(out[0]))
+        w.writeheader()
+        w.writerows(out)
+    print(f"{len(read(VERIFY / 'labelfix.csv'))} fixes: " + str(dict(Counter(o["status"].split(":")[0] for o in out))) +
+          f"; applied with the held7 label disagreeing: {sum(1 for o in out if o['held7_label_agrees'] == 'NO')}")
+    tiles = []
+    for o in out:
+        if o["status"] == "applied":
+            img = cv2.imread(o["picture"])
+            x1, y1, x2, y2 = map(float, o["box"].split())
+            cx, cy, side = (x1 + x2) / 2, (y1 + y2) / 2, max(x2 - x1, y2 - y1, 40) * 3
+            t = crop(img, (x1, y1, x2, y2), 3.0, 200)
+            k = 200 / side
+            cv2.rectangle(t, (int(100 + (x1 - cx) * k), int(100 + (y1 - cy) * k)), (int(100 + (x2 - cx) * k), int(100 + (y2 - cy) * k)),
+                          (0, 255, 0) if o["new_label"] == "1" else (0, 0, 255), 2)
+            cv2.putText(t, f"{len(tiles)} {o['action'][:4]}{o['new_label']} {o['held7_label_agrees']}", (3, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 0), 1)
+            tiles.append(t)
+    if tiles:
+        cols = 8
+        tiles += [np.full_like(tiles[0], 40)] * (-len(tiles) % cols)
+        sheet = np.vstack([np.hstack(tiles[i:i + cols]) for i in range(0, len(tiles), cols)])
+        cv2.imwrite(str(VERIFY / "audit" / "labelfix-carry.jpg"), sheet)
+
+
+def train_rows_from(onnx: str, pictures: str, out: str, device: str = "cpu") -> None:
+    """Training rows of a detector on a picture list (from `pictures`): each labelled phone (gt), each
+    labelled object of the object and everyday pictures, and the detector's candidates (the worker's decode,
+    phone 0.02, top 3), a candidate on a labelled phone (IoU > 0.4) a phone row, one elsewhere on a phone
+    picture left out, one on a picture without a phone a "not a phone" row of the kind it sits on.
+    On object and everyday pictures a candidate on no labelled object (IoU <= 0.3) is skipped: nobody looked
+    at what it sits on. labelfix.csv boxes are carried over by IoU > 0.5 (labelfix_boxes)."""
+    import os
+
+    import verifier_data as vd
+
+    det = worker_detector(Path(onnx), device)
+    gt_objects = defaultdict(list)
+    for r in read(VERIFY / "objects-pick.csv"):
+        gt_objects[r["image"]].append(r)
+    gt_rows = defaultdict(list)
+    for name in ("train-everyday.csv", "train-synthetic.csv"):
+        for r in read(VERIFY / name):
+            if r["origin"] in ("gt", "synthetic") and not r["det"]:
+                gt_rows[r["image"]].append(r)
+    rows, skipped = [], Counter()
+    pics = read(VERIFY / pictures)
+    fixes, _ = labelfix_boxes(pics)
+    for n, p in enumerate(pics):
+        if n % 1000 == 0:
+            log(f"  {pictures} {n}/{len(pics)}")
+        img = cv2.imread(p["image"])
         h, w = img.shape[:2]
-        labelled = vd.yolo_boxes(lbl_dir / (f.stem + ".txt"), w, h)
-        phones = [b[1:] for b in labelled if b[0] == vd.PHONE]
-        others = [b for b in labelled if b[0] not in (vd.PHONE, 0)]
-        base = {"image": str(f), "source": info["source"], "group": info["group"]}
-        cand = [({**base, "x1": g[0], "y1": g[1], "x2": g[2], "y2": g[3], "label": 1, "kind": "phone", "det": "", "origin": "gt"})
-                for g in phones]
+        base = {"image": p["image"], "source": p["source"], "group": p["group"], "pool": p["pool"]}
+        objs = []  # (kind, box) of labelled things that are not phones
+        phones = []
+        if p["pool"] == "objects":
+            for r in gt_objects[p["image"]]:
+                cx, cy, bw, bh = (float(r[k]) for k in ("cx", "cy", "w", "h"))
+                objs.append((r["kind"], ((cx - bw / 2) * w, (cy - bh / 2) * h, (cx + bw / 2) * w, (cy + bh / 2) * h)))
+        elif p["pool"] in ("everyday", "synthetic"):
+            for r in gt_rows[p["image"]]:
+                (phones if r["label"] == "1" else objs).append(box_of(r) if r["label"] == "1" else (r["kind"], box_of(r)))
+        else:
+            lbl = Path(p["image"].replace("\\images\\", "\\labels\\")).with_suffix(".txt")
+            for c, *b in vd.yolo_boxes(lbl, w, h):
+                if c == vd.PHONE:
+                    phones.append(tuple(b))
+                elif c != 0:
+                    objs.append((vd.COCO_NAMES[c], tuple(b)))
+        cand = [{**base, "x1": g[0], "y1": g[1], "x2": g[2], "y2": g[3], "label": 1, "kind": "phone", "det": "", "origin": "gt"} for g in phones]
+        cand += [{**base, "x1": g[0], "y1": g[1], "x2": g[2], "y2": g[3], "label": 0, "kind": k, "det": "", "origin": "gt"}
+                 for k, g in objs if p["pool"] in ("objects", "everyday", "synthetic")]
         for x1, y1, x2, y2, score in vd.candidates(det, img):
             box = (x1, y1, x2, y2)
             if phones:
@@ -1098,25 +1449,36 @@ def train_rows_from(onnx: str, dataset: str, out: str) -> None:
                     continue
                 label, kind = 1, "phone"
             else:
-                label, kind = 0, info["kind"]
-                if not kind or kind == "other":
-                    over = max(others, key=lambda o: vd.iou(box, o[1:]), default=None)
-                    kind = vd.COCO_NAMES[over[0]] if over and vd.iou(box, over[1:]) > 0.3 else (kind or "background")
+                over = max(objs, key=lambda o: vd.iou(box, o[1]), default=None)
+                on = over is not None and vd.iou(box, over[1]) > 0.3
+                if not on and p["pool"] in ("objects", "everyday"):
+                    skipped["object or everyday candidate on no labelled object"] += 1
+                    continue  # whatever it sits on was never looked at: it may be a phone
+                label, kind = 0, over[0] if on else (p["kind"] if p["kind"] not in ("", "phone", "other") else "background")
             cand.append({**base, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "label": label, "kind": kind, "det": score, "origin": "detector"})
+        linked = fixes.get(p["image"], [])
         for r in cand:
-            fx = next((fx for fx in fixes.get(ino, []) if vd.iou((r["x1"], r["y1"], r["x2"], r["y2"]), box_of(fx)) > 0.5), None)
+            near = [(vd.iou((r["x1"], r["y1"], r["x2"], r["y2"]), fb), fx) for fx, fb in linked]
+            fx = max(near, key=lambda t: t[0], default=(0, None))
+            fx = fx[1] if fx[0] > 0.5 else None
             if fx and fx["action"] == "drop":
                 skipped["labelfix drop"] += 1
                 continue
             if fx:
                 r = {**r, "label": int(fx["new_label"]), "kind": "phone" if fx["new_label"] == "1" else r["kind"]}
                 skipped[f"labelfix relabel to {fx['new_label']}"] += 1
-            elif r["label"] == 0 and r["kind"] == "phone":
-                skipped["negative on a source phone picture"] += 1
-                continue
             rows.append(r)
-    vd.write(VERIFY / out, rows)
-    print(f"{out}: {len(rows)} rows ({sum(r['label'] for r in rows)} phone); {dict(skipped)}")
+        if not cand:
+            skipped["no row (no label, no candidate)"] += 1
+    for r in rows:
+        for k in ("x1", "y1", "x2", "y2"):
+            r[k] = f"{float(r[k]):.1f}"
+        r["det"] = "" if r["det"] == "" else f"{float(r['det']):.4f}"
+    with (VERIFY / out).open("w", newline="", encoding="utf-8") as fh:
+        wr = csv.DictWriter(fh, ["image", "x1", "y1", "x2", "y2", "label", "source", "group", "kind", "det", "origin", "pool"])
+        wr.writeheader()
+        wr.writerows(rows)
+    print(f"{out}: {len(rows)} rows ({sum(int(r['label']) for r in rows)} phone) on {len({r['image'] for r in rows})} pictures; {dict(skipped)}")
 
 
 def four(setups: list[str]) -> None:
@@ -1206,25 +1568,26 @@ def four(setups: list[str]) -> None:
             line(f"{det_name} + {Path(ver).stem}, {rule}", d, scores(d, w, floor), t, f"(w {w}, floor {floor}) ")
 
 
-def rule3_sets(det_name: str = "heldB", objects: str = "") -> dict:
-    """Validation for the third rule: clean groups and the held-out object sources (look-alikes), and the
-    proctoring frames; candidate rows and pictures (index lists) of each."""
+def rule3_sets(det_name: str = "heldB") -> dict:
+    """Validation for the third rule: the held-out pool val3 (data/verify/val3-final.csv, indexed by the detector
+    as val3-DET.csv) in its two parts, proctoring and the rest, and the proctoring validation frames
+    (four-DET-proctval.csv, labels as corrected by the audit) for the false-alarm budget. Candidate rows and
+    pictures (label, kind, row indexes) of each."""
     sets = {}
-    files = {"clean": f"four-{det_name}-clean.csv", "proctval": f"four-{det_name}-proctval.csv"}
-    if objects is not None:
-        files["objects"] = f"val-objects{'-' + objects if objects else ''}.csv"
-    for k, f in files.items():
-        if not (VERIFY / f).is_file():
-            log(f"  {f} missing: left out")
-            continue
-        rows = read(VERIFY / f)
+    members = {r["image"] for r in read(VERIFY / VAL3)}
+    val3 = [r for r in read(VERIFY / f"val3-{det_name}.csv") if r["image"] in members]
+    for part, keep in (("proctoring", lambda r: r["source"] == "proctoring"), ("rest", lambda r: r["source"] != "proctoring")):
+        sets[part] = [r for r in val3 if keep(r)]
+    sets["proctval"] = read(VERIFY / f"four-{det_name}-proctval.csv")
+    out = {}
+    for k, rows in sets.items():
         by = {}
         for i, r in enumerate(rows):
             e = by.setdefault(r["image"], [int(r["label"]), r["kind"], []])
             if r["det"]:
                 e[2].append(i)
-        sets[k] = (rows, [tuple(e) for e in by.values()])
-    return sets
+        out[k] = (rows, [tuple(e) for e in by.values()])
+    return out
 
 
 def run_val_logits(name: str, sets: dict) -> dict:
@@ -1245,33 +1608,50 @@ def run_val_logits(name: str, sets: dict) -> dict:
     return out
 
 
-def rule3(names: list[str], objects: str = "") -> list[dict]:
-    """The third rule, per run: among w in {0.5, 1, 2, 4}, floor in {0.02, 0.05} and every T, the points
-    catching at least the detector alone's validation phones (clean + proctoring) with no more proctoring
-    false alarms than it (the detector alone at the lowest threshold with proctoring false alarms <= 16);
-    of those the smallest look-alike false-alarm share (clean + held-out objects) plus missed-phone share;
-    ties to the higher T."""
-    sets = rule3_sets(objects=objects)
+BASE_T = 0.24  # the shipped detector's threshold: the rule's detector-alone baseline
+BASE_DET = "heldB"  # the shipped detector, whose val3 candidates are val3-heldB.csv
+TOP = 2  # candidates the fusion checks per picture
+
+
+def rule3(names: list[str], det_name: str = "heldB") -> list[dict]:
+    """The third rule, per run: the detector alone is held-B at its shipped BASE_T. Among w in {0.5, 1, 2, 4},
+    floor in {0.02, 0.05} and every T, with the top TOP candidates checked, keep the points with val3 false
+    alarms at most half the detector's and at least its phones on val3's proctoring part AND on its rest,
+    counted separately; of those the most phones, ties to fewer false alarms, then the higher T. With no runs,
+    only the baseline. Proctoring validation (labels as corrected by the audit) is reported, not used."""
+    sets = rule3_sets(det_name)
+    for k, (rows, pics) in list(sets.items()):  # the top TOP candidates of each picture, by detector score
+        sets[k] = (rows, [(l, kind, sorted(m, key=lambda i: -float(rows[i]["det"]))[:TOP]) for l, kind, m in pics])
+
     def scores(k, w, floor, ver):
         rows, pics = sets[k]
         det = np.array([float(r["det"]) if r["det"] else 0.0 for r in rows])
         return picture_scores(pics, fused(det, ver[k] if ver else None, w, floor))
+
     lab = {k: np.array([l for l, _, _ in sets[k][1]]) for k in sets}
-    look = [k for k in sets if k != "proctval"]
-    n_phone = sum(int(lab[k].sum()) for k in sets)
-    n_look = sum(int((lab[k] == 0).sum()) for k in look)
+    n_none = int((lab["proctoring"] == 0).sum() + (lab["rest"] == 0).sum())
 
     def counts(sc, t):
-        phones = sum(int(((sc[k] >= t) & (lab[k] == 1)).sum()) for k in sets)
-        look_fa = sum(int(((sc[k] >= t) & (lab[k] == 0)).sum()) for k in look)
-        proct_fa = int(((sc["proctval"] >= t) & (lab["proctval"] == 0)).sum())
-        return phones, look_fa, proct_fa
+        caught = {k: int(((sc[k] >= t) & (lab[k] == 1)).sum()) for k in sets}
+        fa = {k: int(((sc[k] >= t) & (lab[k] == 0)).sum()) for k in sets}
+        return caught["proctoring"], caught["rest"], fa["proctoring"] + fa["rest"], fa["proctval"], caught["proctval"]
 
-    base_sc = {k: scores(k, 1, 0, None) for k in sets}
-    t_det = next(float(t) for t in THRESHOLDS if counts(base_sc, t)[2] <= PROCT_FA)
-    bp, bl, bpf = counts(base_sc, t_det)
-    print(f"rule 3 validation: {n_phone} phone pictures, {n_look} look-alike pictures ({', '.join(f'{k} {len(sets[k][1])}' for k in sets)}); "
-          f"detector alone at {t_det}: phones {bp}, look-alike FA {bl}, proctoring FA {bpf}, objective {bl / n_look + (n_phone - bp) / n_phone:.4f}")
+    base_sets = rule3_sets(BASE_DET)
+    base_sc = {k: picture_scores(base_sets[k][1], np.array([float(r["det"]) if r["det"] else 0.0 for r in base_sets[k][0]]))
+               for k in sets}
+    base_lab = {k: np.array([l for l, _, _ in base_sets[k][1]]) for k in sets}
+    assert all((base_lab[k] == 1).sum() == (lab[k] == 1).sum() and len(base_lab[k]) == len(lab[k]) for k in sets)
+    caught = {k: int(((base_sc[k] >= BASE_T) & (base_lab[k] == 1)).sum()) for k in sets}
+    fa = {k: int(((base_sc[k] >= BASE_T) & (base_lab[k] == 0)).sum()) for k in sets}
+    bpp, bpr, bfa, bpf, bpc = caught["proctoring"], caught["rest"], fa["proctoring"] + fa["rest"], fa["proctval"], caught["proctval"]
+    print(f"rule 3 validation: val3 proctoring {len(sets['proctoring'][1])} pictures ({int(lab['proctoring'].sum())} phone), rest "
+          f"{len(sets['rest'][1])} ({int(lab['rest'].sum())} phone); proctoring validation {len(sets['proctval'][1])} "
+          f"({int(lab['proctval'].sum())} phone, {int((lab['proctval'] == 0).sum())} without)")
+    print(f"  shipped {BASE_DET} alone at {BASE_T}: val3 phones proctoring {bpp}, rest {bpr}; val3 false alarms {bfa}/{n_none}; "
+          f"proctoring validation phones {bpc}, false alarms {bpf}")
+    for k in ("proctoring", "rest"):
+        by_kind = Counter(kd for (l, kd, _), sc in zip(base_sets[k][1], base_sc[k]) if l == 0 and sc >= BASE_T)
+        print(f"  its val3 false alarms by kind ({k}): {dict(by_kind.most_common())}")
     out = []
     for name in names:
         ver = run_val_logits(name, sets)
@@ -1280,18 +1660,19 @@ def rule3(names: list[str], objects: str = "") -> list[dict]:
             for floor in (0.02, 0.05):
                 sc = {k: scores(k, w, floor, ver) for k in sets}
                 for t in THRESHOLDS:
-                    p, l, pf = counts(sc, t)
-                    if p < bp or pf > bpf:
+                    pp, pr, fa, pf, pc = counts(sc, t)
+                    if pp < bpp or pr < bpr or fa > bfa / 2:
                         continue
-                    obj = l / n_look + (n_phone - p) / n_phone
-                    if best is None or (obj, -t) < (best["objective"], -best["t"]):
-                        best = {"run": name, "w": w, "floor": floor, "t": float(t), "phones": p, "look_fa": l, "proct_fa": pf, "objective": obj}
+                    if best is None or (-(pp + pr), fa, -t) < (-(best["phones_proctoring"] + best["phones_rest"]), best["fa"], -best["t"]):
+                        best = {"run": name, "w": w, "floor": floor, "t": float(t), "phones_proctoring": pp, "phones_rest": pr,
+                                "fa": fa, "proct_fa": pf, "proct_phones": pc}
         out.append(best)
-        print(f"  {name}: " + (f"w {best['w']}, floor {best['floor']}, T {best['t']}: phones {best['phones']}/{n_phone}, look-alike FA "
-              f"{best['look_fa']}/{n_look}, proctoring FA {best['proct_fa']}, objective {best['objective']:.4f}" if best else "no point meets the rule"))
+        print(f"  {name}: " + (f"w {best['w']}, floor {best['floor']}, T {best['t']}: phones proctoring {best['phones_proctoring']}, "
+              f"rest {best['phones_rest']}; false alarms {best['fa']}/{n_none}; proctoring validation {best['proct_phones']} phones, "
+              f"{best['proct_fa']} false alarms" if best else "no point meets the rule"))
     got = [b for b in out if b]
     if len(got) > 1:
-        for key in ("phones", "look_fa", "proct_fa", "objective"):
+        for key in ("phones_proctoring", "phones_rest", "fa", "proct_fa"):
             v = [b[key] for b in got]
             print(f"  spread of {key}: {min(v)} .. {max(v)} (mean {np.mean(v):.3f}, sd {np.std(v, ddof=1):.3f})")
     return out
@@ -1307,7 +1688,21 @@ def seeds(name: str, args: list[str]) -> None:
         runs.append(run)
         if not (RUNS / run / "best.pt").is_file():
             subprocess.run([sys.executable, "-W", "ignore", __file__, "tune", run, f"seed={seed}", *args], check=True)
-    rule3(runs, opts(args).get("objects", ""))
+    rule3(runs, opts(args).get("det", "heldB"))
+
+
+def average(out: str, names: list[str]) -> None:
+    """The mean of tuned runs' weights (same recipe, other seeds) as run OUT."""
+    import torch
+
+    cks = [torch.load(RUNS / n / "best.pt", weights_only=False) for n in names]
+    ck = dict(cks[0])
+    ck["state"] = {k: (sum(c["state"][k].float() for c in cks) / len(cks)).to(v.dtype) if v.is_floating_point() else v
+                   for k, v in cks[0]["state"].items()}
+    ck["averaged"] = names
+    (RUNS / out).mkdir(exist_ok=True)
+    torch.save(ck, RUNS / out / "best.pt")
+    print(f"{out}: mean of {names}")
 
 
 def compare(names: list[str]) -> None:
@@ -1385,6 +1780,10 @@ def main() -> int:
         final(*args[:2])
     elif cmd == "four-cands":
         four_cands(args[0], args[1])
+    elif cmd == "pictures":
+        picture_list(args[0], args[1])
+    elif cmd == "labelfix-carry":
+        labelfix_carry(args[0])
     elif cmd == "train-rows":
         train_rows_from(args[0], args[1], args[2])
     elif cmd == "four":
@@ -1392,7 +1791,10 @@ def main() -> int:
     elif cmd == "clean":
         clean()
     elif cmd == "rule3":
-        rule3(args)
+        o = opts([a for a in args if "=" in a])
+        rule3([a for a in args if "=" not in a], o.get("det", "heldB"))
+    elif cmd == "average":
+        average(args[0], args[1:])
     elif cmd == "seeds":
         seeds(args[0], args[1:])
     elif cmd == "compare":

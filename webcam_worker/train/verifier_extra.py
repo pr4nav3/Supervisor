@@ -9,13 +9,12 @@
   python verifier_extra.py syn-make      inpaints the phone in training pictures of a phone in a hand into
                                           another thing (earbuds case, wallet...), into data/verify/synthetic
   python verifier_extra.py syn-sheets    contact sheets of the inpainted pictures, for the eye check
-  python verifier_extra.py objects-pick [PER]   Roboflow object sets (data/raw/objects-rf, candidates.csv): earbuds
-                                          cases, wallets, power banks, remotes... capped per source and kind, one
-                                          copy per original, none near a test picture (data/verify/objects-pick.csv);
-                                          PER caps every source and kind (a sample run)
+  python verifier_extra.py objects-pick  Roboflow object sets (data/raw/objects-rf, candidates.csv) as the data
+                                          audit allows (data/verify/audit): earbuds cases, wallets, power banks,
+                                          remotes; whole objects held out (data/verify/objects-pick.csv)
   python verifier_extra.py objects-index ONNX [TAG]  the picked pictures through a detector (the worker's decode;
                                           re-run it for each new detector): data/verify/train-objects[-TAG].csv
-                                          and val-objects[-TAG].csv (airpods-practice and toby-hvtsk, held out)
+                                          and val-objects[-TAG].csv (the held-out objects)
   python verifier_extra.py syn-index     the kept ones (data/verify/synthetic/review.txt: the eye check) through
                                           the detector, into data/verify/train-synthetic.csv
 
@@ -567,51 +566,74 @@ def syn_index() -> None:
 # ---------------------------------------------------------------- Roboflow object sets
 
 OBJECTS = RAW / "objects-rf"
-OBJECTS_VAL = {"airpods-practice", "toby-hvtsk"}  # held out whole, for validation
-OBJECTS_SKIP = {"powerbanks", "airpods_dataset"}  # not in candidates.csv: not used
-PER_SOURCE, PER_KIND, INDOORS = 300, 150, 12  # pictures; indoors_3 films one object of each kind
+AUDIT = VERIFY / "audit"  # the 2026-12-23 data audit's lists (report.md there)
+# Per the audit (objects-verdict.csv): every source but wallet-iiyy3 films ONE object, so a source is one group,
+# capped at OBJECT_CAP pictures spread over its frames; whole objects are held out for validation.
+OBJECTS_VAL = {"airpods-practice", "custom_objet_detector_yolo11", "power-bank"}  # earbuds case; remote, wallet and
+#   earbuds case on one desk (all its pictures, for the remotes); power bank
+OBJECTS_TRAIN = {"my-first-project-6izwm", "magangyolo", "punyaanggun", "wallet-iiyy3"}
+# Left out: earphone-detection-watyx (renders), toby-hvtsk (warped greyscale), earpiece (adverts), indoors_3,
+# custom-object and raspberryandpowerbank (no list of their usable frames), powerbanks, airpods_dataset.
+OBJECT_CAP, WALLET_VAL = 15, 0.2
+KINDS = {"earbuds case?": "earbuds case"}  # checked by eye in the audit
 
 
-def objects_pick(per: int = 0) -> None:
-    """Every candidates.csv box (kinds "earbuds case?" wait for the eye check), one copy per original picture
-    (Roboflow exports several augmented copies), capped per source and per kind, nothing within 6 bits of
-    ahash of a test picture. Licences: SOURCES.md in data/raw/objects-rf (all CC BY 4.0)."""
+def objects_pick() -> None:
+    """The object pictures to use, from candidates.csv and the audit's lists, one copy per original picture
+    (Roboflow exports several augmented copies), none within 6 bits of ahash of a test picture or listed in the
+    audit's test-overlap.csv: data/verify/objects-pick.csv with a part (train or val) per picture.
+    Pictures with a box the audit found wrong are dropped, so are airpods-practice boxes under 0.06 of the
+    picture, punyaanggun crops that can reach a phone in the lap, and every wallet but the 200 held in a hand
+    or lying on a table (audit/wallet-held.csv); a fifth of those wallets are held out. Licences:
+    SOURCES.md in data/raw/objects-rf (all CC BY 4.0)."""
     import re
 
+    bad = {r["image"] for r in csv.DictReader((AUDIT / "objects-findings-B.csv").open(encoding="utf-8"))
+           if r["set"] == "objects-rf" and (r["sure"] == "yes" or r["source"] == "punyaanggun")}
+    wallets = {r["image"]: r["where"] for r in csv.DictReader((AUDIT / "wallet-held.csv").open(encoding="utf-8"))
+               if r["where"] in ("hand", "table")}
+    overlap = {r[k] for r in csv.DictReader((AUDIT / "test-overlap.csv").open(encoding="utf-8")) for k in ("image_a", "image_b")}
     boxes = defaultdict(list)
     for r in csv.DictReader((OBJECTS / "candidates.csv").open(encoding="utf-8")):
-        if r["source"] in OBJECTS_SKIP or r["kind"].endswith("?"):
+        if r["source"] not in OBJECTS_VAL | OBJECTS_TRAIN or r["image"] in bad or r["image"] in overlap:
             continue
-        boxes[r["image"]].append(r)
+        if r["source"] == "wallet-iiyy3" and r["image"] not in wallets:
+            continue
+        if r["source"] == "airpods-practice" and max(float(r["w"]), float(r["h"])) < 0.06:
+            continue
+        boxes[r["image"]].append({**r, "kind": KINDS.get(r["kind"], r["kind"])})
     originals = {}
     for image, rs in sorted(boxes.items()):
         original = re.sub(r"\.rf\.[0-9a-f]+$", "", Path(image).stem)
         originals.setdefault((rs[0]["source"], original), image)
-    rng = random.Random(0)
-    keys = sorted(originals)
-    rng.shuffle(keys)
     tests = test_hashes()
-    per_source, per_kind, picked = Counter(), Counter(), []
-    for source, original in keys:
-        image = originals[(source, original)]
-        kinds = {r["kind"] for r in boxes[image]}
-        cap_kind = per or (INDOORS if source == "indoors_3" else PER_KIND)
-        if per_source[source] >= (per or PER_SOURCE) or any(per_kind[(source, k)] >= cap_kind for k in kinds):
-            continue
+    by_source = defaultdict(list)
+    for (source, original), image in originals.items():
         h = ahash(Path(image))
-        if h is None or any(bin(h ^ t).count("1") <= 6 for t in tests):
+        if h is not None and all(bin(h ^ t).count("1") > 6 for t in tests):
+            by_source[source].append((re.sub(r"^[0-9a-f]{8}-", "", original), original, image))
+    picked = []
+    for source, items in sorted(by_source.items()):
+        items.sort()
+        if source == "wallet-iiyy3":
+            rng = random.Random("wallets")
+            for where in ("hand", "table"):
+                ws = [it for it in items if wallets[it[2]] == where]
+                rng.shuffle(ws)
+                cut = round(len(ws) * WALLET_VAL)
+                picked += [(source, f"{source}:{o}", im, "val" if i < cut else "train") for i, (_, o, im) in enumerate(ws)]
             continue
-        per_source[source] += 1
-        for k in kinds:
-            per_kind[(source, k)] += 1
-        picked.append({"image": image, "source": source, "group": f"{source}:{original}", "boxes": boxes[image]})
+        if source != "custom_objet_detector_yolo11" and len(items) > OBJECT_CAP:  # spread over the frames
+            items = [items[round(i * (len(items) - 1) / (OBJECT_CAP - 1))] for i in range(OBJECT_CAP)]
+        picked += [(source, source, im, "val" if source in OBJECTS_VAL else "train") for _, _, im in items]
     with (VERIFY / "objects-pick.csv").open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["image", "source", "group", "kind", "cx", "cy", "w", "h"])
-        for p in picked:
-            for r in p["boxes"]:
-                w.writerow([p["image"], p["source"], p["group"], r["kind"], r["cx"], r["cy"], r["w"], r["h"]])
-    print(f"{len(picked)} pictures; per source and kind: " + ", ".join(f"{s}/{k} {n}" for (s, k), n in sorted(per_kind.items())))
+        w.writerow(["image", "source", "group", "part", "kind", "cx", "cy", "w", "h"])
+        for source, group, image, part in picked:
+            for r in boxes[image]:
+                w.writerow([image, source, group, part, r["kind"], r["cx"], r["cy"], r["w"], r["h"]])
+    c = Counter((part, source, k) for source, _, image, part in picked for k in {r["kind"] for r in boxes[image]})
+    print(f"{len(picked)} pictures; " + ", ".join(f"{p} {s}/{k} {n}" for (p, s, k), n in sorted(c.items())))
 
 
 def objects_index(onnx: str, tag: str = "") -> None:
@@ -632,7 +654,7 @@ def objects_index(onnx: str, tag: str = "") -> None:
             log(f"  objects {n}/{len(by)}")
         img = cv2.imread(image)  # one picture at a time: nothing kept in memory
         h, w = img.shape[:2]
-        part = "val" if rs[0]["source"] in OBJECTS_VAL else "train"
+        part = rs[0]["part"]
         base = {"image": image, "label": 0, "source": rs[0]["source"], "group": rs[0]["group"]}
         objs = []
         for r in rs:

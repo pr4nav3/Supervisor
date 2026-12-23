@@ -201,6 +201,28 @@ python dataset.py fix held6 data/verify/labelfix.csv
 python dataset.py repeat held6 runs/distil2-neck/epoch8.onnx
 ```
 
+**The data audit (2026-12-23), held7.** An audit of the pictures and labels (lists in `data/verify/audit`,
+its `report.md` first) found more. held7 is held6's recipe with these corrections: every picture the audit
+found wrongly or ambiguously labelled is left out (`training-fixes.csv`; Open Images pictures judged not a
+phone or unsure in `oi-drop.csv`; Open Images cordless and corded handsets), never relabelled; a drawn
+desk phone that holds 70 % or more of a sure teacher phone is the same phone drawn loosely, not a second
+phone; outline labels are read as boxes; a study-detection copy without labels no longer hides one with
+them; test pictures and their near copies (`test-overlap.csv`, 10 bits) are out; no HaGRID, nor the COCO
+pictures near it; the validation pool held out from both models (`data/verify/val3-final.csv`, and the
+frames near it) is in no training split; the proctoring validation labels the audit corrected are fixed
+(`proctval-fixes-held7.csv`). study-detection, hold-oghj8 and exam_cheating were exported stretched to
+squares: each picture gets its upload's shape where Roboflow's image search gives one that is not square,
+and otherwise a random width (0.75 to 1.33, new in every stored copy).
+
+```bash
+python held.py shapes
+python held.py train-candidates heldtrain7 && python held.py build-train heldtrain7
+python dataset.py build held7 0.25 clear phones audit pool=heldtrain7
+python dataset.py fix held7 data/verify/labelfix.csv pool=heldtrain7
+python dataset.py fix held7 data/verify/audit/proctval-fixes-held7.csv
+python dataset.py repeat held7 runs/distil2-neck/epoch8.onnx
+```
+
 The fine-tuned weights are a derivative of Ultralytics' AGPL-3.0 model, like the rest of this folder.
 
 ## The phone verifier (2026-12-23)
@@ -255,3 +277,47 @@ exam_cheating (56 rows on 41 pictures) were all already fixed by `labelfix.csv`.
 tablets out, or weighting look-alikes beside a person and the inpainted ones three times, changed nothing
 beyond the spread between two seeds (`verifier.py compare`). The whole path (crop, model, fusion) costs
 0.32 of a detector frame for one candidate and 0.88 for three (`verifier.py path`).
+
+### What ships (2026-12-23, night)
+
+The worker runs the set-up frozen on validation before any test look (diary: `notes/plans/phone-finetune.md`,
+"Frozen set-up"): the detector heldI round 1 (`runs/heldI/epoch0.onnx`, the worker's `phone_detector.onnx`)
+proposes phone boxes at 0.02 or more; the phone check looks at the top 2, one crop at a time, and a frame
+has a phone at `sigmoid((logit(det) + 4 * verifier_logit) / 5) >= 0.545`. The phone check is the mean of
+three seeds' weights of the ft168 recipe trained on `train-heldI-v2.csv` (`runs/verifier/ft168v2-avg`),
+shipped in fp16 (`runs/verifier/v2/phone_verifier-fp16.onnx`, the worker's `phone_check.onnx`; fp16 changed
+1 of 2,518 validation decisions against fp32).
+
+Its training list (`verifier.py pictures held7 pictures-held7-v2.csv`) is held7's training split as trained
+(put-back and renamed pictures included), the object pictures and the everyday look-alikes, without
+synthetic pictures, the audit's lists, val3-v2 (val3-final less the 63 pictures sharing a capture session
+with training) by group and by capture session (`session_key`), and any validation or test picture or
+mirror image of one. On object and everyday pictures a detector box on no labelled object is skipped, not
+taught as "no phone". The threshold rule (`verifier.py rule3`): on val3-v2, at most half of the shipped
+detector's 83 false alarms at 0.24, at least its 165 proctoring and 99 other phones; then most phones.
+The pick catches 232 + 111 with 41 false alarms.
+
+```bash
+python verifier.py pictures held7 pictures-held7-v2.csv && python verifier.py labelfix-carry pictures-held7-v2.csv
+python verifier.py train-rows runs/heldI/epoch0.onnx pictures-held7-v2.csv train-heldI-v2.csv   # DirectML: .venv-webcam
+python verifier.py seeds ft168v2 train=train-heldI-v2.csv det=heldI
+python verifier.py average ft168v2-avg ft168v2-s0 ft168v2-s1 ft168v2-s2
+python verifier.py rule3 ft168v2-s0 ft168v2-avg det=heldI
+../../.venv-webcam/Scripts/python score_desk.py data/desk-own/<date-time>   # a desk test of your own (record_desk.py)
+```
+
+Tests, scored once, against the shipped detector alone at 0.24 (exact McNemar):
+
+| Test (pictures) | shipped | new | p |
+|---|---|---|---|
+| Desk phones (195) / false alarms (374) | 142 / 3 | 166 / 5 | 3e-6 / 0.62 |
+| Held phones (301) / look-alikes (417) | 270 / 48 | 290 / 26 | 2e-4 / 0.003 |
+| Pens (149) / earbuds cases (20) / earbuds (31) | 9 / 10 / 7 | 3 / 3 / 6 | |
+| Everyday look-alikes, tablets aside (1,559) / tablets (26) | 117 / 19 | 41 / 13 | 1e-13 / 0.11 |
+| Fresh phones (186) / false alarms (236) | 130 / 2 | 159 / 4 | 2e-6 / 0.62 |
+| Proctoring phones (114) / false alarms (653) | 77 / 20 | 103 / 7 | 3e-6 / 0.019 |
+| Roboflow coco605 phones (210) / false alarms (395) | 146 / 17 | 167 / 22 | 5e-4 / 0.36 |
+| Reminder replay: episodes (114), 1 s+ (18), false switch-ons | 30, 13, 0 | 41, 15, 0 | |
+
+The phone check learned earbuds cases from one case (15 pictures) and no hand-held remote; remote
+controls appear only as COCO and Open Images pictures.
