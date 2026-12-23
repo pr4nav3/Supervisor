@@ -3217,6 +3217,7 @@ mod tests {
         let notice = StorageNotice::Reset {
             moved_to: "sessions.broken-1.db".to_string(),
             kept: true,
+            sessions: true,
         };
         let mut manager = SessionManager {
             startup_notice: Some(notice),

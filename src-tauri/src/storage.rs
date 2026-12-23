@@ -43,8 +43,8 @@ pub struct SessionStorage {
 pub enum StorageNotice {
     /// The existing database was damaged; it was moved aside and a fresh one started. `kept`:
     /// the settings (lines and personalities among them) were copied over, with the rules and
-    /// names where those could be read.
-    Reset { moved_to: String, kept: bool },
+    /// names where those could be read. `sessions`: the past sessions were too.
+    Reset { moved_to: String, kept: bool, sessions: bool },
     /// No database could be opened or created; history is not saved this run.
     Off { reason: String },
     /// A save or read failed during this run.
@@ -98,10 +98,7 @@ pub fn open_or_reset(
     };
     match open_with_retries(&path) {
         Ok(opened) => return (Some(opened), None),
-        Err(error) if path.exists() && (matches!(error.as_str(),
-            "file is not a database" | "database disk image is malformed")
-            || error.starts_with("malformed database schema")
-            || error.starts_with("database is damaged")) => {
+        Err(error) if path.exists() && is_damage(&error) => {
             eprintln!("supervisor storage: starting a fresh database: {error}");
         }
         Err(error) => return off("open", error),
@@ -112,17 +109,48 @@ pub fn open_or_reset(
     };
     // A first open builds the fresh file; what the damaged one still holds of the user's own
     // choices is copied in, and a second open reads the result.
-    let kept = match SessionStorage::open(&path) {
+    let (kept, sessions) = match SessionStorage::open(&path) {
         Ok((storage, _)) => storage.keep_from(&moved_to),
         Err(error) => return off("open", error),
     };
     match SessionStorage::open(&path) {
         Ok(opened) => (
             Some(opened),
-            Some(StorageNotice::Reset { moved_to: moved_to.display().to_string(), kept }),
+            Some(StorageNotice::Reset { moved_to: moved_to.display().to_string(), kept, sessions }),
         ),
         Err(error) => off("open", error),
     }
+}
+
+/// Whether an error means the file's contents are damaged, rather than out of reach.
+fn is_damage(error: &str) -> bool {
+    ["file is not a database", "database disk image is malformed", "malformed database schema", "database is damaged",
+        // A value that is no longer text, or of its column's type.
+        "Conversion error", "Invalid column type"]
+        .iter().any(|start| error.starts_with(start))
+}
+
+/// Left beside a database found damaged: the next open checks it, and replaces it.
+fn damage_mark(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}-damaged", path.display()))
+}
+
+/// Looks for damage a clean exit hid, on a connection and thread of its own: too slow with
+/// years of history to do before the window shows. The next launch acts on what it finds.
+pub fn look_for_damage(path: &Path) {
+    let check = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|conn| conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0)));
+    let damage = match check {
+        Ok(result) if result == "ok" => {
+            let _ = std::fs::remove_file(damage_mark(path));
+            return;
+        }
+        Ok(result) => result,
+        Err(error) if is_damage(&error.to_string()) => error.to_string(),
+        Err(_) => return,
+    };
+    eprintln!("supervisor storage: damaged, to be replaced at the next launch: {damage}");
+    let _ = std::fs::write(damage_mark(path), b"");
 }
 
 /// An antivirus scan, an indexer or a sync tool can hold the file for a moment at launch; one
@@ -176,6 +204,7 @@ fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
                 .or_else(|_| std::fs::remove_file(&sidecar))?;
         }
     }
+    let _ = std::fs::remove_file(damage_mark(path));
     Ok(moved)
 }
 
@@ -384,8 +413,9 @@ impl SessionStorage {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         // The app's exit empties the -wal; writes left in it mean the last run crashed, was
-        // killed or lost power, the only times the file is worth checking for damage.
-        let unclean = std::fs::metadata(format!("{}-wal", path.display())).is_ok_and(|meta| meta.len() > 0);
+        // killed or lost power. Then, or when the last run found damage, the file is checked.
+        let unclean = std::fs::metadata(format!("{}-wal", path.display())).is_ok_and(|meta| meta.len() > 0)
+            || damage_mark(path).exists();
         let conn = Connection::open(path).map_err(|error| error.to_string())?;
         // Waits out a short hold by another program before the first PRAGMA fails on it.
         conn.busy_timeout(std::time::Duration::from_secs(1))
@@ -1618,31 +1648,80 @@ impl SessionStorage {
     }
 
     /// After a reset: copies the user's own choices (settings, which hold the lines and
-    /// personalities, rules and names) from the damaged file moved aside to `old`, each table
-    /// whole or not at all. Whether the settings came over.
-    fn keep_from(&self, old: &Path) -> bool {
+    /// personalities, rules and names) and the past sessions from the damaged file moved aside
+    /// to `old`, each table whole or not at all. A session whose timeline can't be read comes
+    /// without it; its totals are its own. Whether the settings and the sessions came over.
+    fn keep_from(&self, old: &Path) -> (bool, bool) {
         // Read-only, so the damaged copy stays as it was.
         let path = old.to_string_lossy().replace('\\', "/").replace('%', "%25").replace('?', "%3f").replace('#', "%23");
         let uri = format!("file:{}{path}?mode=ro", if path.starts_with('/') { "//" } else { "///" });
         if let Err(error) = self.conn.execute("ATTACH DATABASE ?1 AS old", [uri]) {
             eprintln!("supervisor storage: read the damaged file: {error}");
-            return false;
+            return (false, false);
         }
-        let mut kept = false;
-        for table in ["setting", "rule", "site_name", "app_name", "app_identity"] {
-            let copied = self.conn.unchecked_transaction().and_then(|tx| {
-                tx.execute_batch(&format!("DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM old.{table};"))?;
-                tx.commit()
-            });
-            match copied {
-                Ok(()) => kept |= table == "setting",
-                Err(error) => eprintln!("supervisor storage: keep {table} from the damaged file: {error}"),
+        let keep = |table: &str, rows: &str| {
+            let copied = self.copy_readable(table, rows);
+            if let Err(error) = &copied {
+                eprintln!("supervisor storage: keep {table} from the damaged file: {error}");
+            }
+            copied.is_ok()
+        };
+        let settings = keep("setting", "1");
+        for table in ["rule", "site_name", "app_name", "app_identity"] {
+            keep(table, "1");
+        }
+        let sessions = keep("session", "1");
+        if sessions {
+            for id in self.session_ids().unwrap_or_default() {
+                keep("span", &format!("session_id = {id}"));
+                keep("event", &format!("session_id = {id}"));
             }
         }
         if let Err(error) = self.conn.execute_batch("DETACH DATABASE old") {
             eprintln!("supervisor storage: close the damaged file: {error}");
         }
-        kept
+        (settings, sessions)
+    }
+
+    fn session_ids(&self) -> rusqlite::Result<Vec<i64>> {
+        self.conn.prepare("SELECT id FROM main.session")?.query_map([], |row| row.get(0))?.collect()
+    }
+
+    /// Replaces the matching rows of a table with the old file's, unless one can't be read or
+    /// holds a value of the wrong type: that would make every later read of the table fail.
+    fn copy_readable(&self, table: &str, rows: &str) -> Result<(), String> {
+        let copy = || -> rusqlite::Result<bool> {
+            let tx = self.conn.unchecked_transaction()?;
+            tx.execute_batch(&format!(
+                "DELETE FROM main.{table} WHERE {rows}; INSERT INTO main.{table} SELECT * FROM old.{table} WHERE {rows};"
+            ))?;
+            let text: Vec<bool> = tx.prepare(&format!("SELECT type = 'TEXT' FROM pragma_table_info('{table}')"))?
+                .query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+            {
+                let mut stmt = tx.prepare(&format!("SELECT * FROM main.{table} WHERE {rows}"))?;
+                let mut copied = stmt.query([])?;
+                while let Some(row) = copied.next()? {
+                    for (index, text) in text.iter().enumerate() {
+                        let sound = match row.get_ref(index)? {
+                            rusqlite::types::ValueRef::Null => true,
+                            rusqlite::types::ValueRef::Text(value) => *text && std::str::from_utf8(value).is_ok(),
+                            rusqlite::types::ValueRef::Integer(_) => !text,
+                            _ => false,
+                        };
+                        if !sound {
+                            return Ok(false);
+                        }
+                    }
+                }
+            }
+            tx.commit()?;
+            Ok(true)
+        };
+        match copy() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("a value is damaged".to_string()),
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     /// Moves everything in the -wal file into the database itself and empties the -wal. Run at
@@ -2946,7 +3025,7 @@ mod tests {
         let (opened, notice) = open_or_reset(Ok(path.clone()));
 
         // Nothing in garbage can be read, so nothing is kept.
-        let Some(StorageNotice::Reset { moved_to, kept: false }) = notice else {
+        let Some(StorageNotice::Reset { moved_to, kept: false, sessions: false }) = notice else {
             panic!("expected a reset notice, got {notice:?}");
         };
         assert!(std::path::Path::new(&moved_to).exists());
@@ -3001,7 +3080,8 @@ mod tests {
 
         assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, .. })), "{notice:?}");
         let (storage, state) = opened.expect("fresh database");
-        assert!(state.history.is_empty());
+        // The session's own totals stand, without its timeline.
+        assert_eq!(state.history[0].focus_seconds, 60);
         assert_eq!(state.settings, settings);
         assert_eq!(state.rules, [AppRule::app("Steam")]);
         assert_eq!(storage.site_label("example.com"), "Example");
@@ -3497,5 +3577,67 @@ mod tests {
         storage.conn.execute_batch("DROP TRIGGER refuse").unwrap();
         storage.recover_orphans().unwrap();
         assert_eq!(storage.list_history(10).unwrap()[0].focus_seconds, 600);
+    }
+
+    /// Two finished sessions on disk, with the app closed cleanly.
+    fn two_sessions(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("supervisor-storage-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("sessions.db");
+        let (storage, _) = SessionStorage::open(&path).unwrap();
+        storage.replace_rules(&[AppRule::app("Steam")]).unwrap();
+        for goal in ["One", "Two"] {
+            let id = storage.insert_session(goal, Strictness::Normal, "2026-09-22T12:00:00Z", 600).unwrap();
+            storage.insert_span(id, &app("Code"), "focused", 0, 600).unwrap();
+            storage.close_session(id, "2026-09-22T12:10:00Z", "stopped", 600).unwrap();
+        }
+        storage.checkpoint().unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn damage_behind_a_clean_exit_is_repaired_at_the_next_launch_and_keeps_the_sessions() {
+        let (dir, path) = two_sessions("quiet-damage");
+        let (page, size): (usize, usize) = Connection::open(&path).unwrap()
+            .query_row(
+                "SELECT rootpage, (SELECT page_size FROM pragma_page_size) FROM sqlite_master WHERE name = 'event'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[(page - 1) * size..page * size].fill(0);
+        std::fs::write(&path, bytes).unwrap();
+
+        // This launch opens it, and the look afterwards finds the damage.
+        let (opened, notice) = open_or_reset(Ok(path.clone()));
+        assert!(opened.is_some() && notice.is_none());
+        look_for_damage(&path);
+        drop(opened);
+        let (opened, notice) = open_or_reset(Ok(path.clone()));
+
+        assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, sessions: true, .. })), "{notice:?}");
+        let (storage, state) = opened.unwrap();
+        assert_eq!(state.history.iter().map(|row| row.focus_seconds).collect::<Vec<_>>(), [600, 600]);
+        assert_eq!(state.rules, [AppRule::app("Steam")]);
+        assert!(storage.get_session_report(1).is_ok());
+        // Healed: the launch after that has nothing to say.
+        look_for_damage(&path);
+        drop(storage);
+        assert!(open_or_reset(Ok(path)).1.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_name_does_not_turn_history_off() {
+        let (dir, path) = two_sessions("damaged-name");
+        Connection::open(&path).unwrap()
+            .execute_batch("INSERT INTO app_name (key, name) VALUES ('code', CAST(x'ff41' AS TEXT))").unwrap();
+
+        let (opened, notice) = open_or_reset(Ok(path));
+
+        assert!(matches!(notice, Some(StorageNotice::Reset { kept: true, sessions: true, .. })), "{notice:?}");
+        assert_eq!(opened.unwrap().1.history.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

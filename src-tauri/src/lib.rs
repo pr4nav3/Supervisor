@@ -928,6 +928,14 @@ pub fn run() {
                 identity: supervisor_identity(),
             });
 
+            if let Ok(path) = database_path(app) {
+                std::thread::spawn(move || {
+                    // After the launch's own reads, which would wait on the disk with it.
+                    std::thread::sleep(Duration::from_secs(30));
+                    storage::look_for_damage(&path);
+                });
+            }
+
             // A focus tracker works while it is out of sight. Without this, App Nap slows the
             // 1 s ticker and the hidden page that plays nudges once Supervisor is covered.
             #[cfg(target_os = "macos")]
