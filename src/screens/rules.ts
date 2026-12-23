@@ -128,8 +128,9 @@ function fillFromName(editor: RuleEditor, before: string): void {
   if (!backspaced && (address || isAddress(before))) {
     editor.typedAddress = address ? name : before.trim();
   }
-  // Discord.exe was Discord.ex a letter ago.
-  if (isProgram(lower)) {
+  // Discord.exe was Discord.ex a letter ago, and Paint.NET 5 was Paint.NET.
+  const goesOn = !address && editor.typedAddress && lower.startsWith(editor.typedAddress.toLowerCase());
+  if (isProgram(lower) || goesOn) {
     editor.typedAddress = undefined;
   }
   const knownSite = Object.keys(siteNames).find((key) => siteNames[key].toLowerCase() === lower);

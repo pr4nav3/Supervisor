@@ -44,6 +44,13 @@ test("a rule named by its address keeps the address when it is renamed", async (
   assert.deepEqual(parts(await typeName(...typed("Steam"))), { site: "", siteOn: false, appOn: true });
 });
 
+test("an app whose name goes on after what looked like an address is an app", async () => {
+  const app = (name) => ({ site: "", siteOn: false, app: name, appOn: true });
+  const parts = ({ site, siteOn, app, appOn }) => ({ site, siteOn, app, appOn });
+  assert.deepEqual(parts(await typeName(...typed("Paint.NET 5"))), app("Paint.NET 5"));
+  assert.deepEqual(parts(await typeName(...typed("Paint.NET 5"), "Paint.NET ", "Paint.NET 4")), app("Paint.NET 4"));
+});
+
 test("an address typed over a guessed one stays on when the rule is renamed", async () => {
   state.setSiteNames({ "netflix.com": "Netflix" });
   const editor = await typeName("Netflix");
