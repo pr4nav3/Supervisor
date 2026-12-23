@@ -326,9 +326,12 @@ impl SessionManager {
     pub fn record_lost_time(&mut self, from: Duration, now: Duration) {
         if let Some(session) = self.current.as_mut() {
             // A sleep that ran past the timer, or past the round's end, counts only up to there.
-            let now = session.capped_at_round_end(now);
-            if session.is_recording() && now > from {
-                session.record_lost_time(from, now, self.storage.as_ref());
+            let until = session.capped_at_round_end(now);
+            if session.is_recording() && until > from {
+                session.record_lost_time(from, until, self.storage.as_ref());
+            } else if let Some(plan) = session.pomodoro.as_mut().filter(|plan| plan.break_over) {
+                // Nobody could answer the break over card: its wait starts again.
+                plan.break_over_at = now.as_secs();
             }
         }
     }
@@ -3737,5 +3740,23 @@ mod tests {
         let focus = record(&mut manager, site("youtube.com", 0.0), seconds(605)).current.unwrap().focus.unwrap();
         assert!(!focus.should_nudge && !focus.interrupt, "5 s on YouTube, not 605");
         assert_eq!(focus.state, FocusState::Suspicious);
+    }
+
+    #[test]
+    fn a_sleep_while_the_break_is_over_restarts_the_wait() {
+        let mut manager = test_manager();
+        let mut input = input_minutes("A", Strictness::Normal, 100);
+        input.pomodoro = Some(PomodoroInput { work_minutes: 25, break_minutes: 5, rounds: 4 });
+        manager.start(input, seconds(0));
+        for t in 0..=1500 {
+            record(&mut manager, sample("Code", "x", 0.0), seconds(t));
+        }
+        for t in 1501..=1850 {
+            manager.tick(seconds(t));
+        }
+        // What the ticker does on its first turn after waking.
+        manager.record_lost_time(seconds(1850), seconds(9000));
+        let woke = ticked(&mut manager, seconds(9000)).current.unwrap().pomodoro.unwrap();
+        assert_eq!((woke.phase, woke.round, woke.phase_remaining_seconds), ("break_over", 1, 300));
     }
 }
