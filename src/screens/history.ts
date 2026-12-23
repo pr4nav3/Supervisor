@@ -932,6 +932,12 @@ export function paintWeekPicker(): void {
 /** The current week at the last read: History left on it moves on when the next week starts. */
 let currentWeekStart = "";
 
+/** The week the user chose stays, even one that was the current week at the last read. */
+function chooseWeek(monday: string): void {
+  historyWeekStart = monday;
+  currentWeekStart = thisMondayKey();
+}
+
 export async function refreshHistoryWeek(shouldRender = true): Promise<void> {
   const monday = thisMondayKey();
   if (!historyWeekStart || historyWeekStart === currentWeekStart) {
@@ -1262,7 +1268,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     const day = source?.dataset.day;
     closeWeekPicker();
     if (day && day <= dayKey(new Date()) && mondayKey(day) >= oldestWeekMonday()) {
-      historyWeekStart = mondayKey(day);
+      chooseWeek(mondayKey(day));
     }
     await refreshHistoryWeek();
     return;
@@ -1309,7 +1315,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     closeWeekPicker();
     const previous = addDaysKey(historyWeekStart || thisMondayKey(), -7);
     if (previous >= oldestWeekMonday()) {
-      historyWeekStart = previous;
+      chooseWeek(previous);
     }
     await refreshHistoryWeek();
     return;
@@ -1320,7 +1326,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     const current = thisMondayKey();
     const next = addDaysKey(historyWeekStart || current, 7);
     if (next <= current) {
-      historyWeekStart = next;
+      chooseWeek(next);
       await refreshHistoryWeek();
     }
     return;

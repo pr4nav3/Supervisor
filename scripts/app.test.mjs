@@ -365,3 +365,35 @@ test("switching the webcam off while it starts stops it", async () => {
   await new Promise((done) => setImmediate(done));
   assert.deepEqual(calls, ["stop"]);
 });
+
+test("a week picked in a History left open since Sunday is the week shown", async () => {
+  const asked = [];
+  backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
+  backend.get_week_recap = ({ start }) => ({ start, apps: [], buckets: [] });
+  backend.get_app_names = () => ({});
+  mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 20, 18) });
+  const monday = () => mock.timers.setTime(new Date(2026, 11, 21, 9).getTime());
+  const sunday = async () => {
+    mock.timers.setTime(new Date(2026, 11, 20, 18).getTime());
+    await history.historyAction("history-week-today");
+  };
+  try {
+    await sunday();
+    monday();
+    await history.historyAction("pick-week", { dataset: { day: "2026-12-16" } });
+    assert.equal(asked.at(-1), "2026-12-14");
+    // The same with the arrows, from the week before.
+    await sunday();
+    await history.historyAction("history-week-prev");
+    monday();
+    await history.historyAction("history-week-next");
+    assert.equal(asked.at(-1), "2026-12-14");
+    // Left alone, it still moves on to the new week.
+    await sunday();
+    monday();
+    await history.refreshHistoryWeek(false);
+    assert.equal(asked.at(-1), "2026-12-21");
+  } finally {
+    mock.timers.reset();
+  }
+});
