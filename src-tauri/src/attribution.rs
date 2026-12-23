@@ -207,11 +207,13 @@ impl Resolver {
             }
         }
 
+        // Words typed and left in the bar stay there after the cursor leaves it.
+        let draft = address.is_some_and(|text| !text.is_empty() && website::classify_address(text) == Address::NotAddress);
         // A different window or a new title means a different tab or page: no grace.
         if let Some(confirmed) = &self.confirmed {
             if confirmed.window_id == sample.window_id
                 && confirmed.title == sample.window_title
-                && (read.editing || now.saturating_sub(confirmed.at) <= GRACE)
+                && (read.editing || draft || now.saturating_sub(confirmed.at) <= GRACE)
             {
                 let mut activity = confirmed.activity.clone();
                 activity.source = Source::Grace;
@@ -415,5 +417,14 @@ mod tests {
         let activity = resolver.resolve(&code, at(0));
         assert_eq!((activity.kind, activity.key.as_str()), (ActivityKind::App, "code"));
         assert_eq!(activity.label, "Visual Studio Code");
+    }
+
+    #[test]
+    fn a_draft_left_in_the_address_bar_keeps_the_page_in_front() {
+        let mut resolver = Resolver::default();
+        resolver.resolve(&chrome("Home / X", Some("x.com/home")), at(0));
+        assert_eq!(resolver.resolve(&chrome("Home / X", Some("cats")), at(10_000)).key, "x.com");
+        // Another tab is still another page.
+        assert_eq!(resolver.resolve(&chrome("Some article", Some("cats")), at(11_000)).kind, ActivityKind::OtherWebsites);
     }
 }
