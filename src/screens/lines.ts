@@ -11,7 +11,7 @@ import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
   bumpClipAsset, canEditPhrases, cleanSlug, clipBelongsToPhrase, clipForPhrase, clipForPhraseId,
   clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, isCustomTone, MINI_ORB, momentPhrases,
-  paintVoiceLayer, pickVoice, pickWhenReady, profileToneReady, ramLockMessage, refreshVoiceStatus,
+  paintVoiceLayer, pickVoice, pickWhenReady, ramLockMessage, refreshVoiceStatus,
   releaseAudio, releaseVoiceWorker, renameVoice, renderVoiceGapNotice, runVoiceBusy, sameTone, setPickWhenReady,
   setVoiceError, stopClip, stopVoicePreview, tonePhrases, upsertProfile, voiceBackend, voiceBusy,
   voiceError, voiceTone,
@@ -759,10 +759,12 @@ async function setVoiceTone(voice: VoiceOption, tone: VoiceTone): Promise<void> 
     const saved = await invoke<VoiceProfileSummary>("set_voice_tone", { profileId: profile.profile_id, tone });
     upsertProfile(saved);
     setVoiceError("");
+    const missing = tonePhrases(tone).filter((phrase) => !clipForPhraseId(saved.clips, phrase.id)).length;
+    const speaks = `${voice.name} speaks like ${toneLabel(tone)}`;
     showFeedback(
-      profileToneReady(saved)
-        ? `${voice.name} speaks like ${toneLabel(tone)}`
-        : `${voice.name} speaks like ${toneLabel(tone)}. Generate the lines below to hear ${voice.name}.`,
+      missing === 0
+        ? speaks
+        : `${speaks}. ${missing === 1 ? "1 line has no audio yet. Generate it below." : `${missing} lines have no audio yet. Generate them below.`}`,
     );
   } catch (error) {
     setVoiceError(errorText(error));

@@ -101,3 +101,19 @@ test("a refusal's toast is red, and the next good one is green again", () => {
   dom.showFeedback("Line saved");
   assert.deepEqual(toast(), { text: "Line saved", problem: false });
 });
+
+test("picking a personality asks for Generate only when lines lack audio, and says how many", async () => {
+  const stern = lines.phraseBank.filter((phrase) => phrase.tone === "stern");
+  const pick = async (ready) => {
+    const clips = stern.slice(0, ready).map((phrase) => ({ phrase_id: phrase.id, path: `${phrase.id}.wav` }));
+    const profile = { profile_id: "elise", display_name: "Elise", profile_dir: "", reference_path: "r.wav", tone: "stern", clips };
+    backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [profile] });
+    backend.set_voice_tone = () => profile;
+    await voice.refreshVoiceStatus(false);
+    await lines.linesAction("use-tone", { dataset: { tone: "stern" } });
+    return toast().text;
+  };
+  assert.equal(await pick(stern.length), "Elise speaks like Stern");
+  assert.equal(await pick(stern.length - 1), "Elise speaks like Stern. 1 line has no audio yet. Generate it below.");
+  assert.equal(await pick(stern.length - 3), "Elise speaks like Stern. 3 lines have no audio yet. Generate them below.");
+});
