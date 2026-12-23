@@ -293,3 +293,19 @@ test("a program's name with a dot is an app, not a website", async () => {
     assert.deepEqual({ site, siteOn, app, appOn }, { site: "", siteOn: false, app: name, appOn: true });
   }
 });
+
+test("Counts as Work takes an app off the list when its rule was typed by name", async () => {
+  const work = async (listed, key, label) => {
+    let saved = null;
+    state.setAppNames({ [key]: label });
+    backend.get_rules = () => listed.map((value) => ({ target: "app", value }));
+    backend.update_rules = ({ rules: list }) => ({ rules: (saved = list) });
+    backend.reclassify_session_app = () => ({ id: 7 });
+    history.setAppEdit({ kind: "app", key, label, name: label, address: key, distraction: false, wasDistraction: true, sessionIds: [7], listable: true, allowed: false, error: "" });
+    await history.saveAppEdit();
+    return saved?.map((rule) => rule.value);
+  };
+  assert.deepEqual(await work(["WhatsApp"], "whatsapp.root", "WhatsApp"), []);
+  // "code" is another app's own key, which only shares the name.
+  assert.deepEqual(await work(["code", "code_fork"], "code_fork", "Code"), ["code"]);
+});

@@ -848,7 +848,10 @@ export async function saveAppEdit(): Promise<void> {
       setPermanentRules(await invoke<AppRule[]>("get_rules"));
       const target: AppRule["target"] = site ? "website" : "app";
       const named = (rule: AppRule, value: string) => rule.target === target && rule.value.toLowerCase() === value.toLowerCase();
-      const others = permanentRules.filter((rule) => !named(rule, edit.key) && !named(rule, ruleValue));
+      // A rule typed by name ("WhatsApp") catches the app whose key is whatsapp.root. Lowercase
+      // with no space it is a key, perhaps of another app that shares the name.
+      const typedName = (rule: AppRule) => !site && named(rule, edit.label) && /[\p{Lu}\s]/u.test(rule.value);
+      const others = permanentRules.filter((rule) => !named(rule, edit.key) && !named(rule, ruleValue) && !typedName(rule));
       const listed = permanentRules.some((rule) => named(rule, edit.key));
       // A new address keeps the item on the list it was on; Counts as decides otherwise.
       const keep = countsChanged ? edit.distraction : listed;
