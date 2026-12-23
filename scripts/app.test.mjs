@@ -218,3 +218,52 @@ test("the camera preview comes back on the processor when the GPU can't run the 
   assert.deepEqual(calls, ["start", "stop", "start"]);
   await webcam.stopWebcamPreview();
 });
+
+/** Audio elements that take `ms` to start and refuse play() when paused before that. */
+const opened = [];
+function slowAudio(ms) {
+  const playing = new Set();
+  globalThis.Audio = class extends EventTarget {
+    paused = true;
+    constructor(url) {
+      super();
+      opened.push(url);
+    }
+    removeAttribute() {}
+    play() {
+      this.paused = false;
+      return new Promise((resolve, reject) => {
+        this.stop = () => reject(new DOMException("interrupted by pause()", "AbortError"));
+        setTimeout(() => {
+          if (!this.paused) {
+            playing.add(this);
+            resolve();
+          }
+        }, ms);
+      });
+    }
+    pause() {
+      if (this.paused) return;
+      this.paused = true;
+      playing.delete(this);
+      this.stop?.();
+      this.dispatchEvent(new Event("pause"));
+    }
+  };
+  return playing;
+}
+const press = (path) => voice.voiceAction("play-clip", { dataset: { clipPath: path } });
+/** Unlike the page's own timers, this one keeps the test waiting. */
+const wait = (ms) => new Promise((done) => setTimeout(done, ms).ref());
+
+test("a second press while a line is starting plays one voice and shows no error", async (t) => {
+  const playing = slowAudio(20);
+  const errors = t.mock.method(console, "error", () => {});
+  const first = press("a.wav");
+  await wait(5);
+  await Promise.race([Promise.all([first, press("b.wav")]), wait(500)]);
+  assert.equal(errors.mock.callCount(), 0);
+  assert.equal(playing.size, 1);
+  await Promise.race([Promise.all([press("c.wav"), press("d.wav")]), wait(500)]);
+  assert.equal(playing.size, 1);
+});
