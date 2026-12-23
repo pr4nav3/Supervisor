@@ -46,6 +46,10 @@ pub struct SessionManager {
     /// `None` means history is off for this run; `startup_notice` says why.
     storage: Option<SessionStorage>,
     startup_notice: Option<StorageNotice>,
+    /// Sessions that ended while nothing could be saved (a full disk), and when saving them
+    /// was last tried.
+    unfinished: Vec<EndedSession>,
+    unfinished_tried_at: Duration,
 }
 
 impl SessionManager {
@@ -59,6 +63,8 @@ impl SessionManager {
                 history: state.history,
                 storage: Some(storage),
                 startup_notice,
+                unfinished: Vec::new(),
+                unfinished_tried_at: Duration::ZERO,
             },
             None => Self::without_storage(startup_notice),
         }
@@ -72,6 +78,8 @@ impl SessionManager {
             history: Vec::new(),
             storage: None,
             startup_notice,
+            unfinished: Vec::new(),
+            unfinished_tried_at: Duration::ZERO,
         }
     }
 
@@ -279,7 +287,8 @@ impl SessionManager {
         let rules = self.rules();
         let exceptions = clean_rules(input.exceptions.unwrap_or_default());
         let started_at = utc_now();
-        // Id 0 marks a session that is not in the database (history off or the insert failed).
+        // Id 0 marks a session that is not in the database (history off or the insert failed;
+        // then it is saved once writes work again).
         let session_id = match self.storage.as_ref() {
             Some(storage) => storage
                 .insert_session(&goal, strictness, &started_at, duration_seconds)
@@ -291,6 +300,7 @@ impl SessionManager {
         };
         let practice = input.source.as_deref() == Some(PRACTICE_SOURCE);
         let mut session = Session::new(session_id, goal, duration_seconds, strictness, practice, rules, exceptions, now);
+        session.started_at = started_at;
         session.persist_event(now, "start", input.source.as_deref(), self.storage.as_ref());
         for rule in session.exceptions.clone() {
             session.persist_event(now, "allowed", Some(&allowed_detail(&rule)), self.storage.as_ref());
@@ -344,6 +354,7 @@ impl SessionManager {
 
     /// The running session after this second, or `None` once none is running.
     pub fn tick(&mut self, now: Duration) -> Option<Beat> {
+        self.save_unfinished(now);
         self.tick_current(now);
         self.finish_expired(now);
         self.current.as_ref().map(Session::beat)
@@ -562,14 +573,29 @@ impl SessionManager {
         // A delayed tick (for example after sleep) must not credit time beyond the timer.
         let now = session.capped_at_end(now);
         session.finish(now, self.storage.as_ref());
-        if session.id != 0 {
-            let ended_at = utc_now();
-            let elapsed_seconds = session.timer_elapsed_seconds(now);
-            save(self.storage.as_ref(), "close session", |storage| {
-                storage.close_session(session.id, &ended_at, reason, elapsed_seconds)
-            });
+        let elapsed_seconds = session.timer_elapsed_seconds(now);
+        let mut ended = EndedSession { session, ended_at: utc_now(), reason: reason.to_string(), elapsed_seconds };
+        if self.storage.as_ref().is_some_and(|storage| !ended.save(storage)) {
+            self.unfinished.push(ended);
+            self.unfinished_tried_at = now;
         }
         self.refresh_history();
+    }
+
+    /// Tries again to save the sessions that ended while nothing could be saved.
+    fn save_unfinished(&mut self, now: Duration) {
+        let Some(storage) = self.storage.as_ref().filter(|_| !self.unfinished.is_empty()) else {
+            return;
+        };
+        if now.saturating_sub(self.unfinished_tried_at) < SAVE_EVERY {
+            return;
+        }
+        self.unfinished_tried_at = now;
+        let before = self.unfinished.len();
+        self.unfinished.retain_mut(|ended| !ended.save(storage));
+        if self.unfinished.len() < before {
+            self.refresh_history();
+        }
     }
 
     fn tick_current(&mut self, now: Duration) {
@@ -590,22 +616,58 @@ impl SessionManager {
 }
 
 /// Runs a write against storage when history is on; a failure is recorded for the UI, never
-/// allowed to stop the session.
+/// allowed to stop the session. Whether it was written.
 fn save(
     storage: Option<&SessionStorage>,
     what: &str,
     write: impl FnOnce(&SessionStorage) -> Result<(), String>,
-) {
-    if let Some(storage) = storage {
-        if let Err(error) = write(storage) {
-            storage.record_failure(what, error);
+) -> bool {
+    let Some(storage) = storage else {
+        return false;
+    };
+    write(storage).map_err(|error| storage.record_failure(what, error)).is_ok()
+}
+
+/// How often the open span is saved, and saves that failed are tried again.
+const SAVE_EVERY: Duration = Duration::from_secs(15);
+
+/// A piece of a session's timeline that is not in the database yet.
+#[derive(Debug)]
+enum Unsaved {
+    Span { span: OpenSpan, seconds: u64 },
+    Event { at: u64, kind: String, detail: Option<String> },
+}
+
+#[derive(Debug)]
+struct EndedSession {
+    session: Session,
+    ended_at: String,
+    reason: String,
+    elapsed_seconds: u64,
+}
+
+impl EndedSession {
+    fn save(&mut self, storage: &SessionStorage) -> bool {
+        // A practice is thrown away when it ends; one that never reached the database is gone.
+        if self.session.row == 0 && self.session.practice {
+            return true;
         }
+        self.session.save_pending(Some(storage))
+            && save(Some(storage), "close session", |storage| {
+                storage.close_session(self.session.row, &self.ended_at, &self.reason, self.elapsed_seconds)
+            })
     }
 }
 
 #[derive(Debug)]
 struct Session {
+    /// What the windows know the session by; it never changes while the session runs.
     id: u64,
+    /// Its row in the database, 0 until it has one.
+    row: u64,
+    started_at: String,
+    /// Oldest first, and written in that order: a later write can replace an earlier one.
+    unsaved: Vec<Unsaved>,
     goal: String,
     duration_seconds: u64,
     strictness: Strictness,
@@ -724,6 +786,9 @@ impl Session {
         engine.set_exceptions(exceptions.clone());
         Self {
             id,
+            row: id,
+            started_at: String::new(),
+            unsaved: Vec::new(),
             goal,
             duration_seconds,
             strictness,
@@ -1224,46 +1289,68 @@ impl Session {
         if seconds > 0 {
             self.last_closed = Some(open.clone());
         }
-        if self.id == 0 {
-            return;
-        }
-        save(storage, "save span", |storage| {
-            storage.checkpoint_span(
-                self.id,
-                &open.activity,
-                &open.state,
-                open.started_offset_seconds,
-                seconds,
-            )
-        });
+        self.keep(Unsaved::Span { span: open, seconds }, storage);
     }
 
     fn checkpoint_open_span(&mut self, now: Duration, storage: Option<&SessionStorage>) {
-        if self.id == 0 || now.saturating_sub(self.last_span_checkpoint) < Duration::from_secs(15) {
+        if now.saturating_sub(self.last_span_checkpoint) < SAVE_EVERY {
+            return;
+        }
+        self.last_span_checkpoint = now;
+        if !self.save_pending(storage) {
             return;
         }
         let Some(open) = self.open_span.as_ref() else { return };
         let seconds = self.raw_timer_elapsed_seconds(now).saturating_sub(open.started_offset_seconds);
         save(storage, "checkpoint span", |storage| {
-            storage.checkpoint_span(self.id, &open.activity, &open.state,
+            storage.checkpoint_span(self.row, &open.activity, &open.state,
                 open.started_offset_seconds, seconds)
         });
-        self.last_span_checkpoint = now;
     }
 
     fn persist_event(
-        &self,
+        &mut self,
         now: Duration,
         kind: &str,
         detail: Option<&str>,
         storage: Option<&SessionStorage>,
     ) {
-        if self.id == 0 {
-            return;
+        let at = self.raw_timer_elapsed_seconds(now);
+        self.keep(Unsaved::Event { at, kind: kind.to_string(), detail: detail.map(str::to_string) }, storage);
+    }
+
+    fn keep(&mut self, piece: Unsaved, storage: Option<&SessionStorage>) {
+        if storage.is_some() {
+            self.unsaved.push(piece);
+            self.save_pending(storage);
         }
-        save(storage, "save event", |storage| {
-            storage.insert_event(self.id, self.raw_timer_elapsed_seconds(now), kind, detail)
-        });
+    }
+
+    /// Writes what is waiting, and the session itself if its start could not be saved. False
+    /// while something still waits; it stays in memory until writes work again.
+    fn save_pending(&mut self, storage: Option<&SessionStorage>) -> bool {
+        if self.row == 0 {
+            if self.practice {
+                return false;
+            }
+            if !save(storage, "start session", |storage| {
+                self.row = storage.insert_session(&self.goal, self.strictness, &self.started_at, self.duration_seconds)?;
+                Ok(())
+            }) {
+                return false;
+            }
+        }
+        let row = self.row;
+        let saved = self.unsaved.iter().take_while(|piece| match piece {
+            Unsaved::Span { span, seconds } => save(storage, "save span", |storage| {
+                storage.checkpoint_span(row, &span.activity, &span.state, span.started_offset_seconds, *seconds)
+            }),
+            Unsaved::Event { at, kind, detail } => save(storage, "save event", |storage| {
+                storage.insert_event(row, *at, kind, detail.as_deref())
+            }),
+        }).count();
+        self.unsaved.drain(..saved);
+        self.unsaved.is_empty()
     }
 
     fn beat(&self) -> Beat {
@@ -3797,5 +3884,44 @@ mod tests {
         let back = manager.set_session_exception(AppRule::app("WhatsApp"), false, seconds(3));
         assert_eq!(back.current.unwrap().exceptions, vec![]);
         assert!(record(&mut manager, chat(), seconds(4)).current.unwrap().focus.unwrap().distracting);
+    }
+
+    /// A 25-minute session of three apps, 20 s each, with every write failing from `from` to `to`.
+    fn session_with_a_full_disk(from: u64, to: u64) -> SessionManager {
+        let mut manager = test_manager();
+        for t in 0..=1530 {
+            if t == from {
+                manager.storage().unwrap().refuse_writes(true);
+            }
+            if t == to {
+                manager.storage().unwrap().refuse_writes(false);
+            }
+            if t == 0 {
+                manager.start(input("A", Strictness::Normal), seconds(0));
+            }
+            if t <= 1500 {
+                let app = ["Code", "Word", "Excel"][(t / 20 % 3) as usize];
+                record(&mut manager, sample(app, "x", 0.0), seconds(t));
+            }
+            manager.tick(seconds(t));
+        }
+        manager
+    }
+
+    #[test]
+    fn a_disk_full_for_a_while_loses_no_time_once_there_is_room() {
+        let saved = |manager: &SessionManager| {
+            let row = manager.history()[0].clone();
+            let report = manager.session_report(row.id).unwrap();
+            let spans: Vec<_> = report.spans.iter()
+                .map(|span| (span.started_offset_seconds, span.seconds, span.label.clone(), span.state.clone())).collect();
+            (manager.history().len(), row.focus_seconds, row.duration_seconds, spans, report.events.len())
+        };
+        let whole = saved(&session_with_a_full_disk(9999, 9999));
+        assert_eq!((whole.0, whole.1), (1, 1500));
+        // In the middle, from before the start, and past the end.
+        for (from, to) in [(100, 400), (0, 60), (1400, 1510), (0, 1510)] {
+            assert_eq!(saved(&session_with_a_full_disk(from, to)), whole, "full from {from} to {to}");
+        }
     }
 }

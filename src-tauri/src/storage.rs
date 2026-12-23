@@ -1182,6 +1182,12 @@ impl SessionStorage {
         Ok(())
     }
 
+    /// Every write fails, as on a full disk, until turned off.
+    #[cfg(test)]
+    pub fn refuse_writes(&self, refuse: bool) {
+        self.conn.execute_batch(&format!("PRAGMA query_only = {refuse}")).unwrap();
+    }
+
     #[cfg(test)]
     pub fn repaired_seconds(&self) -> u64 {
         self.repaired_seconds.get()
