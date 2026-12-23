@@ -110,7 +110,7 @@
 .sofar-tile {
   flex: 1 1 78px;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 6px;
   border: var(--border);
   border-radius: var(--radius-control);
   background: var(--sv-soft-white);
@@ -127,9 +127,10 @@
 .sofar-tile strong {
   display: block;
   margin-top: 2px;
-  font-size: 1.15rem;
+  font-size: 0.95rem; /* "59m 59s" fits on one line */
   font-weight: 750;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .session-rules-card {
@@ -236,7 +237,7 @@
   }
 
   .sofar-tile {
-    padding: 4px 8px;
+    padding: 4px 6px;
   }
 
   .active-session-controls button {
