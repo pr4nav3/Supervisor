@@ -89,6 +89,7 @@ button.history-item {
 }
 
 .history-item h3 {
+  overflow-wrap: anywhere;
   font-size: var(--sv-type-2);
   font-weight: 650;
 }

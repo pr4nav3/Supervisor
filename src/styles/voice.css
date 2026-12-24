@@ -239,6 +239,7 @@ button.personality-more:active {
 }
 
 .lines-title {
+  overflow-wrap: anywhere;
   font-size: var(--sv-type-2);
   font-weight: 650;
 }
