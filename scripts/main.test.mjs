@@ -110,3 +110,21 @@ test("Home is drawn again when the day turns over", async () => {
     mock.timers.reset();
   }
 });
+
+test("an error stays up through the poll, which clears only its own", async () => {
+  held.current = 4;
+  await main.refreshSnapshotNow();
+  state.setLastError("The timer could not be paused.");
+  await main.refreshSnapshotNow();
+  assert.equal(state.lastError, "The timer could not be paused.");
+  state.clearLastError();
+  backend.get_session_snapshot = () => {
+    throw "The session could not be read.";
+  };
+  await main.refreshSnapshotNow();
+  assert.equal(state.lastError, "The session could not be read.");
+  backend.get_session_snapshot = snapshotNow;
+  await main.refreshSnapshotNow();
+  assert.equal(state.lastError, "");
+  held.current = null;
+});

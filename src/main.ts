@@ -350,6 +350,9 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   return false;
 }
 
+/** What the last snapshot read failed with, "" once one worked. */
+let pollError = "";
+
 export async function refreshSnapshotNow(): Promise<void> {
   try {
     const next = await invoke<SessionSnapshot>("get_session_snapshot");
@@ -360,9 +363,15 @@ export async function refreshSnapshotNow(): Promise<void> {
       ensureSelectedVoice();
     }
     historyHydrated = true;
-    setLastError("");
+    // Only the poll's own error goes: another stays until its step is tried again or left. The
+    // timer window shows an error once, as a toast; cleared here, the same one can show again.
+    if (lastError === pollError || appView === "overlay") {
+      setLastError("");
+    }
+    pollError = "";
   } catch (error) {
-    setLastError(errorText(error));
+    pollError = errorText(error);
+    setLastError(pollError);
   }
 
   const webcamOpen = appView === "main" && activeTab === "settings" && settingsView === "webcam";
