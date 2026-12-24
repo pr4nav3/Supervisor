@@ -91,7 +91,7 @@ let voicePreviewPath = "";
 let previewWaveRaf = 0;
 let previewBarDragging = false;
 export let recordingOpen = false;
-/** Escape was pressed on a finished recording: it asks before throwing it away. */
+/** Escape or Close was pressed on a finished recording: it asks before throwing it away. */
 let recordingDiscardAsked = false;
 let recordingState: RecordingState = "idle";
 let recordingError = "";
@@ -863,9 +863,9 @@ async function closeRecordingDialog(): Promise<void> {
   paintVoiceLayer();
 }
 
-/** Escape in the recording dialog: a finished recording is asked about, and on the question Escape
+/** Escape or Close in the recording dialog: a finished recording is asked about, and on the question Escape
  *  keeps it. With nothing recorded the dialog closes. */
-export function escapeRecording(): void {
+export function leaveRecording(): void {
   if (!recordedVoice) {
     void closeRecordingDialog();
     return;
@@ -2014,7 +2014,12 @@ export async function voiceAction(action: string, source?: HTMLElement): Promise
     return;
   }
 
-  if (action === "close-recording" || action === "discard-recording") {
+  if (action === "close-recording") {
+    leaveRecording();
+    return;
+  }
+
+  if (action === "discard-recording") {
     await closeRecordingDialog();
     return;
   }

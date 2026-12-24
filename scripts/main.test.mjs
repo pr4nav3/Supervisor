@@ -166,6 +166,10 @@ test("Escape asks before it throws away a finished recording", async () => {
   // Escape on the question keeps it, as on every other one.
   await escape();
   assert.deepEqual([voice.recordingOpen, asking(), voice.recordedVoice?.name, cleared], [true, false, "Nan", 0]);
+  // Close asks the same.
+  await voice.voiceAction("close-recording");
+  assert.deepEqual([voice.recordingOpen, asking(), cleared], [true, true, 0]);
+  await escape();
   await escape();
   await voice.voiceAction("discard-recording");
   assert.deepEqual([voice.recordingOpen, voice.recordedVoice, cleared], [false, null, 1]);

@@ -49,7 +49,7 @@ import {
 } from "./screens/lines";
 import {
   announceNudge, bindVoicePreview, bindVoiceWaveforms, dismissDownloadModal,
-  dismissVoiceInfo, ensureSelectedVoice, escapeRecording, fitVoiceCardNames, modelDeleteOpen, normalizeStoredVoiceId,
+  dismissVoiceInfo, ensureSelectedVoice, fitVoiceCardNames, leaveRecording, modelDeleteOpen, normalizeStoredVoiceId,
   nudgeAudio, paintPlayingClip, paintVoiceLayer, recordedVoice, recordingOpen, refreshVoiceDownload,
   refreshVoiceStatus, renderVoiceDialogs, setModelDeleteOpen, setVoiceDeleteTargetId,
   setVoiceDialog, voiceAction, voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload,
@@ -464,7 +464,7 @@ function closeTopLayer(): void {
     return;
   }
   if (recordingOpen) {
-    escapeRecording();
+    leaveRecording();
     return;
   }
   if (sessionRulesOpen) {
