@@ -7,7 +7,8 @@ Run in .venv-train after `dataset.py build`.
                                          pull=SHARE moves trained weights SHARE back to stock after each step
   python train.py resume NAME            carries on from runs/NAME/weights/last.pt
   python train.py blend NAME CKPT SHARE  stock weights plus SHARE of the way to runs/NAME/weights/CKPT.pt
-  python train.py export NAME CKPT       runs/NAME/CKPT.onnx, as the app runs it
+  python train.py export NAME CKPT [OUT] runs/NAME/CKPT.onnx (or OUT), as the app runs it, with no path
+                                         of this computer in its metadata
 
 Gentle on purpose, so it learns the desk-webcam view without forgetting what it knew: by default
 only the detection head learns, plain SGD at a fifth of the usual learning rate, no bias warm-up.
@@ -30,10 +31,30 @@ RUNS = HERE / "runs"
 
 
 def export(pt: Path, dest: Path) -> None:
+    import tempfile
+
+    import onnx
     from ultralytics import YOLO
 
-    shutil.copy2(Path(YOLO(str(pt)).export(format="onnx", imgsz=640, simplify=True, device="cpu")), dest)
+    # Ultralytics writes the export next to the checkpoint: work on a copy, so nothing in runs/ changes.
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / pt.name
+        shutil.copy2(pt, copy)
+        model = onnx.load(str(YOLO(str(copy)).export(format="onnx", imgsz=640, simplify=True, device="cpu")))
+    no_paths(model)
+    onnx.save(model, str(dest))
     print(f"{dest}  {dest.stat().st_size}  sha256={hashlib.sha256(dest.read_bytes()).hexdigest()}")
+
+
+def no_paths(model) -> None:
+    """Take out metadata that names a file on this computer: Ultralytics' "description" holds the full path
+    of the training data's yaml, and an app file must not carry the user's folders."""
+    import re
+
+    absolute = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/]|(^|[\s'\"(=])/(home|Users|tmp|mnt|root)/|\\Users\\", re.I)
+    keep = [p for p in model.metadata_props if p.key != "description" and not absolute.search(p.value)]
+    del model.metadata_props[:]
+    model.metadata_props.extend(keep)
 
 
 def keep_app_head_weight() -> None:
@@ -122,8 +143,8 @@ def main() -> int:
     if len(args) == 4 and args[0] == "blend":
         blend(args[1], args[2], float(args[3]))
         return 0
-    if len(args) == 3 and args[0] == "export":
-        export(RUNS / args[1] / "weights" / f"{args[2]}.pt", RUNS / args[1] / f"{args[2]}.onnx")
+    if len(args) in (3, 4) and args[0] == "export":
+        export(RUNS / args[1] / "weights" / f"{args[2]}.pt", Path(args[3]) if len(args) == 4 else RUNS / args[1] / f"{args[2]}.onnx")
         return 0
     keep_app_head_weight()
     no_distillation_on_held_negatives()
