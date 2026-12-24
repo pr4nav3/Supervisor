@@ -397,3 +397,29 @@ test("a week picked in a History left open since Sunday is the week shown", asyn
     mock.timers.reset();
   }
 });
+
+test("the card comes back with the next reminder when Back to my task didn't take you back", async () => {
+  const overlay = await import("../src/screens/overlay.ts");
+  const activity = { kind: "website", key: "youtube.com", label: "YouTube" };
+  const on = (nudges, more = {}) => {
+    const current = {
+      id: 1, goal: "Read", status: "active", strictness: "normal", elapsed_seconds: 5, duration_seconds: 900, remaining_seconds: 895, snoozed_until_seconds: null,
+      exceptions: [], pomodoro: null, metrics: { focused_seconds: 5, phone_seconds: 0, nudges }, camera: { live: true, phone: false, phone_distracted: false },
+      focus: { activity, interrupt: true, distracting: true, markable: true, state: "distracted", should_nudge: false, matched_rule: { target: "website", value: "youtube.com" } }, ...more,
+    };
+    state.setSnapshot({ current, settings: state.settings, storage_notice: null });
+    overlay.renderOverlay(current);
+    return overlay.distractionIsActive();
+  };
+  assert.equal(on(1), true);
+  await overlay.overlayAction("dismiss-distraction");
+  assert.equal(on(1), false, "dismissed until the next reminder");
+  assert.equal(on(2), true, "still on YouTube at the next reminder");
+  await overlay.overlayAction("dismiss-distraction");
+  const phone = { camera: { live: true, phone: true, phone_distracted: true } };
+  assert.equal(on(3, phone), true);
+  await overlay.overlayAction("dismiss-distraction");
+  assert.equal(on(3, phone), false);
+  assert.equal(on(4, phone), true, "the phone is still out at the next reminder");
+  state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+});

@@ -16,6 +16,8 @@ export function setOverlayMoreOpen(value: boolean): void {
   overlayMoreOpen = value;
 }
 export let distractionDismissedFor = "";
+/** How many reminders the session had given when the card was dismissed: the next one brings it back. */
+let dismissedAtNudges = 0;
 export let distractionLatchKey = "";
 let distractionLatchLabel = "";
 /** The rule the card is for, so Allow once allows it even after a switch to another window. */
@@ -350,9 +352,13 @@ function updateDistractionLatch(current: CurrentSession | null): void {
     distractionLatchRule = null;
     return;
   }
+  // Dismissed but still there at the next reminder: that reminder has its card too.
+  if (current.metrics.nudges > dismissedAtNudges) {
+    distractionDismissedFor = "";
+  }
   const key = distractionIdentity(current);
   if (current.camera.phone) {
-    // Shown once past the strictness grace; a dismissal lasts until the phone is put down.
+    // Shown past the strictness grace; a dismissal lasts until the next reminder or the phone is put down.
     if (current.camera.phone_distracted && distractionDismissedFor !== key) {
       if (distractionLatchKey !== key) {
         distractionLatchedAt = Date.now();
@@ -518,6 +524,7 @@ export async function overlayAction(action: string): Promise<void> {
     // The card's own distraction, which may no longer be the one in front.
     const live = snapshot?.current;
     distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
+    dismissedAtNudges = live?.metrics.nudges ?? 0;
     distractionLatchKey = "";
     distractionLatchLabel = "";
     distractionLatchRule = null;
@@ -533,6 +540,7 @@ export async function overlayAction(action: string): Promise<void> {
     const rule = distractionLatchRule;
     const latch = [distractionDismissedFor, distractionLatchKey, distractionLatchLabel, distractionLatchRule] as const;
     distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
+    dismissedAtNudges = live?.metrics.nudges ?? 0;
     distractionLatchKey = "";
     distractionLatchLabel = "";
     distractionLatchRule = null;
