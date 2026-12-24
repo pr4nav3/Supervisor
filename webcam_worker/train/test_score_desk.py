@@ -140,5 +140,100 @@ class ScoreTests(unittest.TestCase):
         self.assertFalse(all(sd.marks(base, dict(base, **{"other object steps set off": 0, "nothing held steps set off": 2})).values()))
 
 
+def recording(skip=(), stop=None, cut=None):
+    """A whole made-up recording as record_desk writes it: every planned step in order, both passes, five
+    pictures a second, all looked over. skip: (view, step) pairs skipped (no pictures kept); stop: stop before
+    the step at that place in the plan; cut: (place, seconds) to stop that step early, Esc as in record_desk."""
+    rows, t0, n = [], 0.0, 0
+    for i, s in enumerate(sd.record_desk.plan()):
+        if stop is not None and i >= stop:
+            break
+        if (s.view, s.name) in skip:
+            continue
+        end = cut[1] if cut and cut[0] == i else sd.record_desk.LENGTH
+        for k in range(int(end * 5)):
+            at = k / 5
+            n += 1
+            between = sd.record_desk.is_between(at, end)
+            rows.append({"file": f"{s.view}/{s.name}-{n:05d}.jpg", "seconds": f"{t0 + at:.2f}", "step": s.name,
+                         "object": s.object, "between": "yes" if between else "no", "checked": "yes", "at": at,
+                         "phone": "unsure" if between else ("yes" if s.object == "phone" else "no")})
+        t0 += end
+    return rows
+
+
+def good(r):
+    return r["object"] == "phone"
+
+
+def quietly(rows, new=good):
+    with redirect_stdout(io.StringIO()) as out:
+        ok = sd.verdict(rows, {"shipped": good, "new": new}, BURST)
+    return ok, out.getvalue()
+
+
+class WholeRecordingTests(unittest.TestCase):
+    PLAN = [(s.view, s.name) for s in sd.record_desk.plan()]
+
+    def test_a_complete_recording_passes(self):
+        self.assertTrue(quietly(recording())[0])
+
+    def test_a_skipped_object_is_left_out_and_named(self):
+        ok, out = quietly(recording(skip=[("wide", "tablet"), ("app", "tv-remote")]))
+        self.assertTrue(ok)
+        self.assertIn("Skipped, left out for both set-ups: wide tablet, app tv-remote", out)
+
+    def test_every_object_or_every_phone_step_skipped_gives_no_verdict(self):
+        objects = [(v, n) for v, n in self.PLAN if v == "app" and n in ("pen", "tv-remote")]
+        ok, out = quietly(recording(skip=objects))
+        self.assertFalse(ok)
+        self.assertIn("NO RESULT: nothing scored for other object steps", out)
+        phones = [(v, n) for (v, n), s in zip(self.PLAN, sd.record_desk.plan()) if v == "wide" and s.object == "phone"]
+        ok, out = quietly(recording(skip=phones))
+        self.assertFalse(ok)
+        self.assertIn("NO RESULT: nothing scored for phone steps", out)
+
+    def test_stopping_before_the_app_pass_gives_no_verdict(self):
+        ok, out = quietly(recording(stop=26))
+        self.assertFalse(ok)
+        self.assertIn("app phone-use (not recorded)", out)
+
+    def test_stopping_in_the_last_steps_changeover_gives_no_verdict(self):
+        ok, out = quietly(recording(cut=(len(self.PLAN) - 1, 3.0)))
+        self.assertFalse(ok)
+        self.assertIn("app empty-hands (not recorded)", out)
+
+    def test_a_phone_put_away_at_7_9_s_and_one_stray_hit_after_8_s_is_quiet(self):
+        stray = lambda r: good(r) or (r["step"] == "pen" and (r["at"] < 7.9 or 8.0 <= r["at"] < 8.2))
+        rows = [r for r in recording() if r["file"].startswith("wide/")]
+        pen = {s.step: s for s in sd.score_pass(rows, {"new": stray}, BURST)}["pen"]
+        self.assertFalse(pen.on_none["new"])
+        held = lambda r: good(r) or (r["step"] == "pen" and r["at"] >= 8.0)  # really seen for the whole step
+        pen = {s.step: s for s in sd.score_pass(rows, {"new": held}, BURST)}["pen"]
+        self.assertTrue(pen.on_none["new"])
+
+    def test_a_brief_pick_up_still_counts(self):
+        # phone-brief: the phone comes up for a moment. Three hits take a first check (every half second at
+        # the idle pace, every 0.6 s on pictures taken five a second), one more at the pace chosen before it,
+        # then 0.2 s: 0.8 s from the first hit, so seen for 1.4 s it is noticed whenever it comes up, and
+        # seen for 0.8 s it is noticed only if a check lands as it appears. The three hits within the step
+        # add nothing here: the reminder itself needs three.
+        base = [r for r in recording() if r["file"].startswith("wide/") and r["step"] in ("calculator", "phone-brief")]
+        seen = lambda r: r["step"] == "phone-brief" and r["phone"] == "yes"
+
+        def noticed(start, shown):
+            rows = [dict(r, phone="yes" if start <= r["at"] < start + shown - 1e-9 else "no")
+                    if r["step"] == "phone-brief" and r["between"] == "no" else r for r in base]
+            return {s.step: s for s in sd.score_pass(rows, {"new": seen}, BURST)}["phone-brief"].on_phone["new"]
+
+        starts = [8.0 + 0.2 * k for k in range(8)]
+        self.assertTrue(all(noticed(s, 1.4) for s in starts))
+        self.assertFalse(any(noticed(s, 0.8) for s in starts))
+        self.assertTrue(any(noticed(s, 1.0) for s in starts))
+        # Two short pick-ups close together add up: 2 hits, down for a check, 1 more.
+        rows = [dict(r, phone="yes" if 9.0 <= r["at"] < 9.8 or 10.0 <= r["at"] < 10.2 else "no")
+                if r["step"] == "phone-brief" and r["between"] == "no" else r for r in base]
+        self.assertTrue({s.step: s for s in sd.score_pass(rows, {"new": seen}, BURST)}["phone-brief"].on_phone["new"])
+
 if __name__ == "__main__":
     unittest.main()

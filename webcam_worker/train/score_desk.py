@@ -24,8 +24,9 @@ A step counts on its scored pictures (record_desk.scored: looked over, not chang
 - a phone step is noticed when the reminder is on at a scored picture with the phone in view;
 - a step with another object, or with nothing held, sets the reminder off when it is on at a scored
   picture without a phone;
-in both cases only while the latest check that saw a phone was itself on a scored picture of that step
-with the same answer, so the changeover, or a phone still on from the step before, decides nothing.
+in both cases only once the latest three checks that saw a phone were all on scored pictures of that step
+with the same answer, so the changeover, a phone still on from the step before, or one or two stray hits
+decide nothing.
 The marks, fixed before any recording:
 - phone steps noticed: no fewer than shipped;
 - steps with another object that set off the reminder: at most half of shipped's, or none if shipped has
@@ -34,7 +35,9 @@ The marks, fixed before any recording:
   shipped's.
 The wide pass (1280x720) and the short app-view pass (the camera opened as the app opens it, what the app
 sees today) are scored separately. Pictures not looked over do not count; the script says how many, and
-gives no verdict for a pass until every step of it is recorded and looked over.
+gives no verdict until every step of both passes is recorded and looked over. A step skipped while recording
+(record_desk keeps no pictures of it) is named and left out for both set-ups; a pass with no phone step, no
+other-object step or no nothing-held step left gives no verdict.
 """
 
 from __future__ import annotations
@@ -115,14 +118,15 @@ def score_pass(rows: list[dict], raws: dict[str, Callable[[dict], bool]], burst_
                 hits.add(id(r))
             return hit
 
-        latest = None  # (step, answer) of the latest hit, None while it was not on a scored picture
+        latest, run = None, 0  # (step, answer) of the latest hit, None if not on a scored picture; hits in a row with it
         for r, on in zip(rows, replay(rows, seen, burst_fps)):
             if id(r) in hits:
-                latest = (r["step"], r["phone"]) if id(r) in counted else None
+                now = (r["step"], r["phone"]) if id(r) in counted else None
+                latest, run = now, run + 1 if now == latest else 1
             s = steps[r["step"]]
             s.on_phone.setdefault(model, False)
             s.on_none.setdefault(model, False)
-            if id(r) in counted and on and latest == (r["step"], r["phone"]):
+            if id(r) in counted and on and latest == (r["step"], r["phone"]) and run >= 3:
                 if r["phone"] == "yes":
                     s.on_phone[model] = True
                 else:
@@ -167,12 +171,17 @@ def counts(rows: list[dict]) -> dict:
     }
 
 
-def missing(view: str, rows: list[dict]) -> list[str]:
-    """Steps of this pass not yet recorded, or with pictures not looked over."""
-    have = {r["step"] for r in rows}
-    left = sorted({r["step"] for r in rows if r["between"] == "no" and r["checked"] not in ("yes", "filled")})
-    planned = [s.name for s in record_desk.plan() if s.view == view]
-    return [f"{n} (not recorded)" for n in planned if n not in have] + [f"{n} (not all looked over)" for n in left]
+def missing(rows: list[dict]) -> tuple[list[str], list[str]]:
+    """Both passes: (steps skipped, steps not ready). Skipping leaves no pictures, so a planned step with none
+    was skipped if a later one was recorded; with nothing after it, the recording stopped early."""
+    plan = [(s.view, s.name) for s in record_desk.plan()]
+    key = lambda r: (r["file"].split("/")[0], r["step"])
+    have = {key(r) for r in rows if r["between"] == "no"}  # stopped while changing over: nothing recorded
+    last = max((k for k, p in enumerate(plan) if p in have), default=-1)
+    unseen = {key(r) for r in rows if r["between"] == "no" and r["checked"] not in ("yes", "filled")}
+    skipped = [f"{v} {n}" for k, (v, n) in enumerate(plan) if (v, n) not in have and k < last]
+    left = [f"{v} {n} (not recorded)" for k, (v, n) in enumerate(plan) if (v, n) not in have and k > last]
+    return skipped, left + [f"{v} {n} (not all looked over)" for v, n in plan if (v, n) in unseen]
 
 
 def report(view: str, rows: list[dict], steps: list[StepResult], models: list[str]) -> bool:
@@ -194,9 +203,9 @@ def report(view: str, rows: list[dict], steps: list[StepResult], models: list[st
     for key in ("phone steps noticed", "other object steps set off", "nothing held steps set off"):
         total = t[models[0]][key.replace(" noticed", "").replace(" set off", "")]
         print(f"  {key}: " + ", ".join(f"{m} {t[m][key]}/{total}" for m in models))
-    gaps = missing(view, rows)
-    if gaps:
-        print(f"  NO RESULT: {len(gaps)} steps are not ready: " + "; ".join(gaps))
+    empty = [k for k in ("phone steps", "other object steps", "nothing held steps") if not t["new"][k]]
+    if empty:
+        print("  NO RESULT: nothing scored for " + ", ".join(empty))
         return False
     ok = marks(t["shipped"], t["new"])
     for k, v in ok.items():
@@ -248,14 +257,29 @@ def main() -> int:
     print(f"{args.folder}: shipped = {SHIPPED} at {SHIPPED_SCORE}; new = the worker now (detector, phone check at "
           f"{rt.PHONE_SCORE}, floor {rt.PHONE_FLOOR}, weight {rt.VERIFIER_WEIGHT}); reminder 3 of 5 on, 2 clear off; "
           f"checks at {IDLE_FPS:g} a second, {rt.BURST_FPS:g} after a hit; state carried over between steps")
+    verdict(rows, {m: raw_for(m) for m in finders}, rt.BURST_FPS)
+    return 0
+
+
+def verdict(rows: list[dict], raws: dict[str, Callable[[dict], bool]], burst_fps: float) -> bool:
+    """Both passes, printed; True only if every step is recorded or skipped, every recorded one is looked
+    over, each pass has phone, other-object and nothing-held steps to score, and every mark passes."""
+    skipped, left = missing(rows)
+    if skipped:
+        print("Skipped, left out for both set-ups: " + ", ".join(skipped))
+    if left:
+        print(f"NO RESULT: {len(left)} steps are not ready: " + "; ".join(left))
+        return False
     passed = True
     for view in ("wide", "app"):
         part = [r for r in rows if r["file"].startswith(view + "/")]
-        if part:
-            steps = score_pass(part, {m: raw_for(m) for m in finders}, rt.BURST_FPS)
-            passed &= report(view, part, steps, list(finders))
-    print("\nall marks pass" if passed else "\nno pass: a mark fails, or a step is not ready (see above)")
-    return 0
+        if not part:
+            print(f"NO RESULT: nothing recorded in the {view} pass")
+            passed = False
+            continue
+        passed &= report(view, part, score_pass(part, raws, burst_fps), list(raws))
+    print("\nall marks pass" if passed else "\nno pass: a mark fails, or a pass has nothing to score (see above)")
+    return passed
 
 
 if __name__ == "__main__":
