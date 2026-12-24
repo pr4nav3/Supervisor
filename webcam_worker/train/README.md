@@ -286,7 +286,11 @@ proposes phone boxes at 0.02 or more; the phone check looks at the top 2, one cr
 has a phone at `sigmoid((logit(det) + 4 * verifier_logit) / 5) >= 0.545`. The phone check is the mean of
 three seeds' weights of the ft168 recipe trained on `train-heldI-v2.csv` (`runs/verifier/ft168v2-avg`),
 shipped in fp16 (`runs/verifier/v2/phone_verifier-fp16.onnx`, the worker's `phone_check.onnx`; fp16 changed
-1 of 2,518 validation decisions against fp32).
+1 of 2,518 validation decisions against fp32). Ultralytics' export writes the training data's full path
+into the ONNX "description" metadata; the shipped `phone_detector.onnx` (sha256 129b3232…) is
+`runs/heldI/epoch0.onnx` (1b1f8b43…) with that one entry deleted (`onnx`: drop it from
+`metadata_props`, `onnx.save`), and gives byte-identical outputs on 200 val3-v2 frames on CPU and DirectML.
+`phone_check.onnx` (43c85dcd…) has no metadata. Neither file holds a user path or name.
 
 Its training list (`verifier.py pictures held7 pictures-held7-v2.csv`) is held7's training split as trained
 (put-back and renamed pictures included), the object pictures and the everyday look-alikes, without

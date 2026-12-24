@@ -9,7 +9,8 @@ Shipped: models/yolo26s.onnx (sha256 c43ce2bd...), a frame has a phone when a ph
 New: the worker as it is now (run_tracker.py), models/phone_detector.onnx with the phone check at its
 frozen numbers. Each picture goes through the same rule as in the app, 3 of the last 5 checks to turn the
 reminder on and 2 clear ones to turn it off (labels.py), at the worker's pace: a check every half second,
-five a second while any of the last five checks saw a phone. Pictures were taken five a second, so the
+five a second while any of the last five checks saw a phone (the pace after a check is chosen before it,
+as in run_tracker, so a first hit still waits out the half second). Pictures were taken five a second, so the
 worker takes the first one due and skips the rest, and a picture it skipped shows the reminder as the last
 check left it.
 
@@ -20,9 +21,11 @@ next step is scored, unless the phone really is still in view. Resetting at each
 that case, and starting each step cold would hide a reminder that is slow to switch on.
 
 A step counts on its scored pictures (record_desk.scored: looked over, not changing over, not "unsure"):
-- a phone step is noticed when the reminder is on at any scored picture with the phone in view;
-- a step with another object, or with nothing held, sets the reminder off when it is on at any scored
-  picture without a phone.
+- a phone step is noticed when the reminder is on at a scored picture with the phone in view;
+- a step with another object, or with nothing held, sets the reminder off when it is on at a scored
+  picture without a phone;
+in both cases only while the latest check that saw a phone was itself on a scored picture of that step
+with the same answer, so the changeover, or a phone still on from the step before, decides nothing.
 The marks, fixed before any recording:
 - phone steps noticed: no fewer than shipped;
 - steps with another object that set off the reminder: at most half of shipped's, or none if shipped has
@@ -30,7 +33,8 @@ The marks, fixed before any recording:
 - steps with nothing held (empty hands, hand at the face, typing, leaning) that set it off: no more than
   shipped's.
 The wide pass (1280x720) and the short app-view pass (the camera opened as the app opens it, what the app
-sees today) are scored separately. Pictures not looked over do not count; the script says how many.
+sees today) are scored separately. Pictures not looked over do not count; the script says how many, and
+gives no verdict for a pass until every step of it is recorded and looked over.
 """
 
 from __future__ import annotations
@@ -74,37 +78,55 @@ class StepResult:
         return "nothing held" if self.object == NOTHING_HELD else "other object"
 
 
+SLACK = 0.05  # seconds: a camera's pictures do not arrive exactly every fifth of a second
+
+
 def replay(rows: list[dict], raw: Callable[[dict], bool], burst_fps: float, idle_fps: float = IDLE_FPS) -> list[bool]:
-    """The reminder at each picture of one pass (rows in time order), at the worker's pace."""
+    """The reminder at each picture of one pass (rows in time order), at the worker's pace. As in
+    run_tracker, the pace after a check is the one chosen before it: the first hit after a quiet spell still
+    waits out the idle half second, and only then do checks come five a second."""
     state = TrackerState.default().phone
-    on, out, last = False, [], None
+    on, out, last, fps = False, [], None, idle_fps
     for r in rows:
         t = float(r["seconds"])
-        fps = burst_fps if state.recent_hit() else idle_fps
-        if last is None or t - last >= 1.0 / fps - 1e-6:
+        if last is None or t - last >= 1.0 / fps - SLACK:
             last = t
+            fps = burst_fps if state.recent_hit() else idle_fps
             on = state.update(raw(r))
         out.append(on)
     return out
 
 
 def score_pass(rows: list[dict], raws: dict[str, Callable[[dict], bool]], burst_fps: float) -> list[StepResult]:
-    """One pass: every picture through each model's rule, then per step what the scored pictures show."""
+    """One pass: every picture through each model's rule, then per step what the scored pictures show.
+    The reminder counts for a step only while the latest hit is a scored picture of that step with the same
+    answer: a phone seen while changing over, or in the step before, decides nothing."""
     rows = sorted(rows, key=lambda r: float(r["seconds"]))
     counted = {id(r) for r in record_desk.scored(rows)}
     steps: dict[str, StepResult] = {}
     for r in rows:
         steps.setdefault(r["step"], StepResult(r["file"].split("/")[0], r["step"], r["object"]))
     for model, raw in raws.items():
-        for r, on in zip(rows, replay(rows, raw, burst_fps)):
+        hits: set[int] = set()
+
+        def seen(r, raw=raw, hits=hits):
+            hit = raw(r)
+            if hit:
+                hits.add(id(r))
+            return hit
+
+        latest = None  # (step, answer) of the latest hit, None while it was not on a scored picture
+        for r, on in zip(rows, replay(rows, seen, burst_fps)):
+            if id(r) in hits:
+                latest = (r["step"], r["phone"]) if id(r) in counted else None
             s = steps[r["step"]]
             s.on_phone.setdefault(model, False)
             s.on_none.setdefault(model, False)
-            if id(r) in counted:
+            if id(r) in counted and on and latest == (r["step"], r["phone"]):
                 if r["phone"] == "yes":
-                    s.on_phone[model] |= on
+                    s.on_phone[model] = True
                 else:
-                    s.on_none[model] |= on
+                    s.on_none[model] = True
     for r in rows:
         if id(r) in counted:
             s = steps[r["step"]]
@@ -145,7 +167,16 @@ def counts(rows: list[dict]) -> dict:
     }
 
 
+def missing(view: str, rows: list[dict]) -> list[str]:
+    """Steps of this pass not yet recorded, or with pictures not looked over."""
+    have = {r["step"] for r in rows}
+    left = sorted({r["step"] for r in rows if r["between"] == "no" and r["checked"] not in ("yes", "filled")})
+    planned = [s.name for s in record_desk.plan() if s.view == view]
+    return [f"{n} (not recorded)" for n in planned if n not in have] + [f"{n} (not all looked over)" for n in left]
+
+
 def report(view: str, rows: list[dict], steps: list[StepResult], models: list[str]) -> bool:
+    """The table and, once every step of the pass is recorded and looked over, the marks."""
     c = counts(rows)
     print(f"\n{view} pass: {c['pictures']} pictures, {c['scored']} scored; left out: {c['changing over']} changing over, "
           f"{c['not looked over']} not looked over, {c['not sure']} not sure")
@@ -163,6 +194,10 @@ def report(view: str, rows: list[dict], steps: list[StepResult], models: list[st
     for key in ("phone steps noticed", "other object steps set off", "nothing held steps set off"):
         total = t[models[0]][key.replace(" noticed", "").replace(" set off", "")]
         print(f"  {key}: " + ", ".join(f"{m} {t[m][key]}/{total}" for m in models))
+    gaps = missing(view, rows)
+    if gaps:
+        print(f"  NO RESULT: {len(gaps)} steps are not ready: " + "; ".join(gaps))
+        return False
     ok = marks(t["shipped"], t["new"])
     for k, v in ok.items():
         print(f"  {'PASS' if v else 'FAIL'}  {k}")
@@ -219,7 +254,7 @@ def main() -> int:
         if part:
             steps = score_pass(part, {m: raw_for(m) for m in finders}, rt.BURST_FPS)
             passed &= report(view, part, steps, list(finders))
-    print("\nall marks pass" if passed else "\nat least one mark fails")
+    print("\nall marks pass" if passed else "\nno pass: a mark fails, or a step is not ready (see above)")
     return 0
 
 

@@ -1,6 +1,8 @@
 """score_desk.py on made-up results: no camera, no pictures, no models."""
 
+import io
 import unittest
+from contextlib import redirect_stdout
 
 import score_desk as sd
 
@@ -30,8 +32,9 @@ class ReplayTests(unittest.TestCase):
     def test_three_of_five_at_the_idle_pace(self):
         rows = [{"seconds": f"{k / 5:.2f}"} for k in range(10)]
         on = sd.replay(rows, lambda r: True, BURST)
-        # Checks at 0 (idle), then burst: 0.2, 0.4 -> third hit turns it on at 0.4 s.
-        self.assertEqual(on[:4], [False, False, True, True])
+        # As in run_tracker: a check at 0.0 s at the idle pace, the next half a second later (0.6 s, the
+        # first picture due), then five a second: the third hit, at 0.8 s, turns it on.
+        self.assertEqual(on[:6], [False, False, False, False, True, True])
 
     def test_skipped_pictures_keep_the_last_check(self):
         rows = [{"seconds": f"{k / 5:.2f}", "hit": k == 4} for k in range(6)]
@@ -52,6 +55,16 @@ class ReplayTests(unittest.TestCase):
         on = sd.replay(rows, lambda r: r["hit"], BURST)
         self.assertTrue(on[9])
         self.assertFalse(on[-1])
+
+    def test_five_a_second_with_a_real_cameras_uneven_times(self):
+        rows = [{"seconds": f"{k / 5 + (0.02 if k % 2 == 0 else 0):.2f}"} for k in range(50)]
+        seen = []
+        sd.replay(rows, lambda r: seen.append(r) or True, BURST)
+        self.assertGreaterEqual(len(seen), 47)
+
+    def test_first_hit_waits_out_the_idle_slot_as_the_worker_does(self):
+        on = sd.replay([{"seconds": f"{k / 5:.2f}"} for k in range(10)], lambda r: True, BURST)
+        self.assertEqual(on.index(True), 4)  # worker: checks at 0, 0.5 (here 0.6), then 0.2 later
 
 
 class ScoreTests(unittest.TestCase):
@@ -98,6 +111,24 @@ class ScoreTests(unittest.TestCase):
         c = sd.counts(rows)
         self.assertEqual(c["not looked over"], 55)  # 20 s at 5 a second, less 9 s changing over or settling
         self.assertEqual(c["scored"] + c["changing over"] + c["not looked over"] + c["not sure"], c["pictures"])
+
+    def test_a_phone_put_away_just_before_scoring_does_not_count_against_the_object(self):
+        rows = rows_for(self.steps[:2])
+        late = lambda r: r["step"] == "phone-use" or float(r["seconds"]) < 20 + 7.9  # pen is scored from 8.0
+        pen = {s.step: s for s in sd.score_pass(rows, {"new": late}, BURST)}["pen"]
+        self.assertFalse(pen.on_none["new"])
+
+    def test_a_phone_seen_only_while_changing_over_is_not_noticed(self):
+        rows = rows_for(self.steps[1:3])
+        early = lambda r: r["step"] == "phone-ear" and float(r["seconds"]) < 20 + 7.9
+        ear = {s.step: s for s in sd.score_pass(rows, {"new": early}, BURST)}["phone-ear"]
+        self.assertFalse(ear.on_phone["new"])
+
+    def test_nothing_looked_over_is_not_a_pass(self):
+        rows = [dict(r, checked="no") for r in rows_for(self.steps)]
+        res = sd.score_pass(rows, {"shipped": hits(), "new": hits("pen", "wallet")}, BURST)
+        with redirect_stdout(io.StringIO()):
+            self.assertFalse(sd.report("wide", rows, res, ["shipped", "new"]))
 
     def test_marks(self):
         base = {"phone steps noticed": 5, "other object steps set off": 3, "nothing held steps set off": 1}
