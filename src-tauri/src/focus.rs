@@ -72,14 +72,17 @@ impl FocusEngine {
             let was_distracting = self.place_is_distracting();
             let just_left = self.place.take().filter(|_| was_distracting).map(|place| LeftPlace {
                 place,
-                window_started_at: self.window_started_at + self.held_time(now),
+                window_started_at: self.window_started_at,
                 nudged_here: self.nudged_here,
-                left_at: now,
+                // A pause or a look at Supervisor on the way is time away too.
+                left_at: self.held_since.unwrap_or(now),
             });
+            let recent = |left: &LeftPlace| elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds;
+            let just_left = just_left.filter(recent);
             let before = self
                 .left
                 .take()
-                .filter(|left| elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds)
+                .filter(recent)
                 // Allowed or taken off the list since: its time was not a distraction after all.
                 .filter(|left| self.matching_rule(&left.place).is_some());
             let (back, left) = if self.matching_rule(activity).is_none() {
@@ -159,11 +162,6 @@ impl FocusEngine {
             self.place = None;
             self.left = None;
         }
-    }
-
-    /// How long the current place's clock has been held, if it is.
-    fn held_time(&self, now: Duration) -> Duration {
-        self.held_since.map_or(Duration::ZERO, |since| now.saturating_sub(since))
     }
 
     fn place_is_distracting(&self) -> bool {
@@ -849,6 +847,21 @@ mod tests {
         observe(&mut engine, &Activity::app("Code"), 0.0, 10);
         engine.set_exceptions(vec![AppRule::website("youtube.com")]);
         assert_eq!(observe(&mut engine, &Activity::website("chrome", "reddit.com"), 0.0, 12).seconds_on_current_window, 0);
+    }
+
+    #[test]
+    fn a_long_break_gives_the_next_distraction_its_full_wait() {
+        let sites = vec![AppRule::website("youtube.com"), AppRule::website("reddit.com")];
+        let youtube = Activity::website("chrome", "youtube.com");
+        let reddit = Activity::website("chrome", "reddit.com");
+        // 8 s on YouTube, then a break of 5 or 600 s (a pause, Supervisor in front), then Reddit.
+        for (back, waited) in [(13, 8), (608, 0)] {
+            let mut engine = test_engine(sites.clone());
+            observe(&mut engine, &youtube, 0.0, 0);
+            observe(&mut engine, &youtube, 0.0, 8);
+            engine.hold(Duration::from_secs(8));
+            assert_eq!(observe(&mut engine, &reddit, 0.0, back).seconds_on_current_window, waited);
+        }
     }
 
     #[test]
