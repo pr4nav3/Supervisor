@@ -23,7 +23,7 @@ On macOS the venv path is `.venv-webcam/bin/python`. macOS 14 or newer.
 - copy them from the `models/` folder of an installed Supervisor (next to the frozen webcam worker), or
 - export them from the trained checkpoints, the detector with `train/train.py export` and the phone check with `train/verifier.py` (the checkpoints are not in git either; see `train/README.md`).
 
-Either way, `download_models.py` must then pass: it pins the one sha256 of each export that was judged and shipped (detector `1b1f8b43…`, phone check `43c85dcd…`, Windows, 2026-12-23). An export with other tool versions gives different bytes and is rejected; change a pin only after the unit tests and both self-tests pass with the new file.
+Either way, `download_models.py` must then pass: it pins the one sha256 of each export that was judged and shipped (detector `129b3232…`, phone check `43c85dcd…`, Windows, 2026-12-23). An export with other tool versions gives different bytes and is rejected; change a pin only after the unit tests and both self-tests pass with the new file.
 
 The phone check comes from Meta's DINOv2 under the Apache License 2.0; `LICENSE-DINOv2` is that licence, and the installer puts a copy next to the model.
 

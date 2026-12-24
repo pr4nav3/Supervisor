@@ -27,8 +27,9 @@ REQUIRED = {
         "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
     },
     DETECTOR: {
-        # train/runs/heldI/epoch0.onnx, exported 2026-12-23 (train/README.md).
-        "sha256": "1b1f8b43d1ad34a39e0853a249e4ec0df4d92a8c1c252cf3bfd323013382b159",
+        # train/runs/heldI/epoch0.onnx, exported 2026-12-23, with the training-data path
+        # Ultralytics writes into its "description" metadata taken out (train/README.md).
+        "sha256": "129b3232a88c34b2eac04a6ca6bf82f7496759fee859faa14764de37eb4f2d79",
     },
     VERIFIER: {
         # train/runs/verifier/v2/phone_verifier-fp16.onnx, exported 2026-12-23 (train/README.md).

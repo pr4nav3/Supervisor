@@ -107,6 +107,15 @@ def draw_boxes(frame, face, phones: List[Box], persons: List[Box]) -> None:
         cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 180, 0), 2)
 
 
+def three_channels(frame: np.ndarray) -> np.ndarray:
+    """BGR whatever the camera sends: infrared laptop cameras give grey frames."""
+    if frame.ndim == 2 or frame.shape[2] == 1:
+        return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+    if frame.shape[2] == 4:
+        return cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+    return frame
+
+
 def encode_preview(frame) -> str:
     height, width = frame.shape[:2]
     if width > 640:
@@ -233,6 +242,7 @@ def main() -> int:
             ok, frame = cap.read()
             if not ok:
                 return fail(args.device, "The camera stopped sending frames.")
+            frame = three_channels(frame)
 
             # Watch slowly; check fast while any recent frame looked like a phone, so it is
             # confirmed or cleared in about a second without paying the fast rate all session.
@@ -266,6 +276,11 @@ def main() -> int:
                     time.sleep(leftover)
     except KeyboardInterrupt:
         pass
+    except Exception as exc:
+        # On the GPU the app hears "GPU mode" and starts again on the CPU instead of retrying.
+        if args.device == "gpu":
+            return fail(args.device, f"GPU mode stopped working: {exc}")
+        return fail(args.device, f"Phone detection stopped: {exc}")
     finally:
         if detector is not None:
             detector.shutdown(wait=True, cancel_futures=True)

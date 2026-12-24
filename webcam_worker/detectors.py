@@ -129,6 +129,8 @@ class UltralyticsYoloDetector:
         rgb = padded[:, :, ::-1].astype(np.float32) / 255.0
         blob = np.ascontiguousarray(np.transpose(rgb, (2, 0, 1))[None])
         raw = self._session.run(None, {self._input_name: blob})[0]
+        if not np.isfinite(raw).all():
+            raise RuntimeError("the phone detector gave a score that is not a number")
         boxes: List[Box] = []
         for box in self._decode(raw, scale):
             x1 = min(max(box.x, 0.0), float(width - 1))
@@ -192,4 +194,7 @@ class PhoneVerifier:
             return []
         crops = np.stack([crop(bgr, b, self.scale, self.size)[:, :, ::-1].transpose(2, 0, 1) for b in candidates])
         scores = fuse(np.array([b.score for b in candidates]), self.logits(crops.astype(np.float32)), self.weight)
+        if not np.isfinite(scores).all():
+            # Not "no phone": a broken GPU or model must stop the worker, not keep it quiet.
+            raise RuntimeError("the phone check gave a score that is not a number")
         return [replace(b, score=float(p)) for b, p in zip(candidates, scores) if p >= self.threshold]
