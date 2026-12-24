@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::time::{Duration, Instant};
-use windows::core::Interface;
+use windows::core::{Interface, BSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -16,7 +16,7 @@ use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCondition, IUIAutomationElement,
     IUIAutomationTreeWalker, IUIAutomationValuePattern, TreeScope_Descendants,
-    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
     UIA_ValuePatternId,
 };
 
@@ -30,6 +30,7 @@ const MAX_WINDOWS: usize = 8;
 struct Reader {
     automation: IUIAutomation,
     edit: IUIAutomationCondition,
+    omnibox: IUIAutomationCondition,
     walker: IUIAutomationTreeWalker,
     bars: HashMap<isize, IUIAutomationElement>,
     failed: HashMap<isize, Instant>,
@@ -63,10 +64,14 @@ impl Reader {
         }
         let edit = automation
             .CreatePropertyCondition(UIA_ControlTypePropertyId, &variant_i32(UIA_EditControlTypeId.0))?;
+        // What Chrome and Edge call their address bar.
+        let omnibox = automation
+            .CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from(BSTR::from("OmniboxViewViews")))?;
         let walker = automation.ControlViewWalker()?;
         Ok(Self {
             automation,
             edit,
+            omnibox,
             walker,
             bars: HashMap::new(),
             failed: HashMap::new(),
@@ -101,24 +106,36 @@ impl Reader {
         }
     }
 
-    /// The first Edit in the window that is not inside the page. Toolbars come before page
-    /// content in the tree, so this stops early on a normal browser window.
+    /// The first Edit in the window. Toolbars come before page content in the tree, so this
+    /// stops early on a normal browser window. Edge's F11 puts the toolbar after the page:
+    /// the first Edit is then the page's own or a hidden empty one, and the bar goes by name.
     unsafe fn find_address_bar(&self, hwnd: HWND) -> Option<IUIAutomationElement> {
         let root = self.automation.ElementFromHandle(hwnd).ok()?;
-        let bar = root.FindFirst(TreeScope_Descendants, &self.edit).ok()?;
-        let mut parent = self.walker.GetParentElement(&bar).ok();
+        root.FindFirst(TreeScope_Descendants, &self.edit)
+            .ok()
+            .filter(|edit| !self.in_page(edit) && !hidden_and_empty(edit))
+            .or_else(|| root.FindFirst(TreeScope_Descendants, &self.omnibox).ok())
+    }
+
+    unsafe fn in_page(&self, edit: &IUIAutomationElement) -> bool {
+        let mut parent = self.walker.GetParentElement(edit).ok();
         for _ in 0..32 {
             let Some(element) = parent else { break };
             if element
                 .CurrentControlType()
                 .is_ok_and(|control| control == UIA_DocumentControlTypeId)
             {
-                return None;
+                return true;
             }
             parent = self.walker.GetParentElement(&element).ok();
         }
-        Some(bar)
+        false
     }
+}
+
+unsafe fn hidden_and_empty(edit: &IUIAutomationElement) -> bool {
+    edit.CurrentBoundingRectangle().is_ok_and(|area| area.right <= area.left || area.bottom <= area.top)
+        && read_bar(edit).is_none_or(|read| read.address.is_none_or(|address| address.is_empty()))
 }
 
 unsafe fn read_bar(bar: &IUIAutomationElement) -> Option<BrowserRead> {

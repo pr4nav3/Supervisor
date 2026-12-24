@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumChildWindows, GetAncestor,
     GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetShellWindow, GetWindow, GetWindowRect,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RegisterClassW,
-    DEVICE_NOTIFY_WINDOW_HANDLE, GA_PARENT, GW_OWNER, GUITHREADINFO, HWND_MESSAGE, MSG,
+    DEVICE_NOTIFY_WINDOW_HANDLE, GA_PARENT, GA_ROOTOWNER, GW_OWNER, GUITHREADINFO, HWND_MESSAGE, MSG,
     PBT_POWERSETTINGCHANGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_POWERBROADCAST, WNDCLASSW,
 };
 
@@ -91,7 +91,7 @@ pub fn capture_current(
     // Asked first so the listener is running from the first sample, whatever is in front.
     let display_off = display_off();
 
-    let hwnd = unsafe { GetForegroundWindow() };
+    let hwnd = front_window();
     if hwnd.0.is_null() {
         return Err("no foreground window".to_string());
     }
@@ -157,6 +157,20 @@ pub fn capture_current(
         raw_title,
         shell_surface,
     ))
+}
+
+/// The window in front. A browser's own bubble (profiles, site information, tab search) is a
+/// window of its own with no address bar, so it stands for the browser window it belongs to.
+fn front_window() -> HWND {
+    let front = unsafe { GetForegroundWindow() };
+    let owner = unsafe { GetAncestor(front, GA_ROOTOWNER) };
+    let browser_like = |hwnd| matches!(class_name(hwnd).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass");
+    let bubble = !owner.0.is_null()
+        && owner != front
+        && browser_like(owner)
+        && window_process_id(owner) == window_process_id(front)
+        && on_screen(owner);
+    if bubble { owner } else { front }
 }
 
 /// The last real window in front, and for how many samples in a row it has been gone while shell
@@ -306,7 +320,7 @@ fn build_sample(
     let browser = (!shell_surface && is_browser(&app_name.to_lowercase())).then(|| {
         let read = super::browser_win32::read_browser(hwnd);
         // The user may have switched windows during the read; don't credit the new one.
-        if unsafe { GetForegroundWindow() } == hwnd {
+        if front_window() == hwnd {
             read
         } else {
             BrowserRead::default()
