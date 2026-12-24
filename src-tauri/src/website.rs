@@ -174,8 +174,13 @@ pub fn classify_address(text: &str) -> Address {
         return Address::NotAddress;
     }
     let key = site_key(host);
-    // Amazon's shops stream Prime Video from their own addresses.
-    if key.starts_with("amazon.") && format!("{}/", url.path()).starts_with("/gp/video/") {
+    // Amazon's shops stream Prime Video from their own addresses, sometimes after a language
+    // ("/-/en/gp/video").
+    let mut path = url.path().trim_start_matches('/').split('/');
+    if key.starts_with("amazon.") && path.clone().next() == Some("-") {
+        path.nth(1);
+    }
+    if key.starts_with("amazon.") && path.next() == Some("gp") && path.next() == Some("video") {
         return Address::Website("primevideo.com".to_string());
     }
     Address::Website(key)
@@ -346,6 +351,8 @@ mod tests {
         assert_eq!(classify_address("https://www.amazon.com/gp/video/storefront"), site("primevideo.com"));
         assert_eq!(classify_address("amazon.co.uk/gp/video/detail/B0?ref=x"), site("primevideo.com"));
         assert_eq!(classify_address("amazon.de/gp/video"), site("primevideo.com"));
+        // A shop read in another language.
+        assert_eq!(classify_address("https://www.amazon.de/-/en/gp/video/storefront"), site("primevideo.com"));
         assert_eq!(classify_address("https://www.amazon.com/gp/videogames"), site("amazon.com"));
         assert_eq!(classify_address("amazon.com/s?k=/gp/video/"), site("amazon.com"));
         assert_eq!(classify_address("example.com/gp/video/"), site("example.com"));
