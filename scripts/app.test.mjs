@@ -553,3 +553,25 @@ test("going on saves the distraction still being typed, and a refused one stays 
     firstRun.setFirstRunOpen(false);
   }
 });
+
+test("a voice engine download that fails part-way says why", async () => {
+  await voicePage();
+  const download = { phase: "downloading", downloaded_bytes: 1, total_bytes: 9, eta_seconds: null, message: "", up_to_date: false, check_failed: false, model: { installed: false }, runtime: { installed: false } };
+  const fail = async (answer) => {
+    dom.showFeedback("");
+    backend.start_voice_model_download = () => download;
+    backend.get_voice_model_download = answer;
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      await voice.voiceAction("download-model-pack");
+      mock.timers.tick(750);
+      await new Promise((done) => setImmediate(() => setImmediate(done)));
+    } finally {
+      mock.timers.reset();
+    }
+    return [toast(), voice.voiceError];
+  };
+  const said = (text) => [{ text, problem: true }, text];
+  assert.deepEqual(await fail(() => ({ ...download, phase: "error", message: "The connection was lost." })), said("The connection was lost."));
+  assert.deepEqual(await fail(() => { throw "Restart Supervisor."; }), said("Restart Supervisor."));
+});

@@ -687,6 +687,12 @@ function stopDownloadPolling(): void {
   downloadPollId = undefined;
 }
 
+/** The toast shows over an open popup; the notice stays for whoever left it downloading. */
+function downloadFailed(reason: string): void {
+  voiceError = reason;
+  showProblem(reason);
+}
+
 /** Runs every 750 ms while the voice engine popup waits on a download, until it ends. */
 async function pollDownload(): Promise<void> {
   const poll = downloadPollId;
@@ -715,15 +721,18 @@ async function pollDownload(): Promise<void> {
     if (download.phase === "error") {
       stopDownloadPolling();
       voiceBusy = null;
-      voiceError = download.message;
       await refreshVoiceStatus(false);
+      // A check that never reached the server is said in the popup already.
+      if (!download.check_failed) {
+        downloadFailed(download.message);
+      }
       render();
       return;
     }
   } catch (error) {
     stopDownloadPolling();
     voiceBusy = null;
-    voiceError = errorText(error);
+    downloadFailed(errorText(error));
     render();
     return;
   }
