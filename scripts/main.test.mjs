@@ -41,6 +41,10 @@ Object.assign(backend, {
 // Only the newest session no report was offered for opens one at launch.
 globalThis.localStorage.getItem = (key) => (key === "review.lastOffered" ? "1" : null);
 
+/** The window's own key listeners, so a test can press Escape. */
+const keydown = [];
+globalThis.addEventListener = (type, listener) => type === "keydown" && keydown.push(listener);
+
 const main = await import("../src/main.ts");
 const history = await import("../src/screens/history.ts");
 const firstRun = await import("../src/screens/firstRun.ts");
@@ -127,4 +131,42 @@ test("an error stays up through the poll, which clears only its own", async () =
   await main.refreshSnapshotNow();
   assert.equal(state.lastError, "");
   held.current = null;
+});
+
+test("Escape asks before it throws away a finished recording", async () => {
+  const voice = await import("../src/screens/voice.ts");
+  globalThis.Audio = class extends EventTarget {
+    pause() {}
+    removeAttribute() {}
+  };
+  let cleared = 0;
+  backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [] });
+  await voice.refreshVoiceStatus(false);
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "recordings/1.wav", bytes: 9, duration_seconds: 20, elapsed_seconds: 20, message: "" });
+  backend.clear_voice_recording = () => ((cleared += 1), { phase: "idle" });
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  const escape = async () => {
+    keydown.forEach((listener) => listener({ key: "Escape" }));
+    await settle();
+  };
+  const asking = () => voice.renderVoiceDialogs().includes('data-action="discard-recording"');
+  // Nothing recorded: Escape closes the dialog.
+  await voice.voiceAction("record-voice");
+  assert.equal(voice.recordingOpen, true);
+  await escape();
+  assert.deepEqual([voice.recordingOpen, asking()], [false, false]);
+
+  await voice.voiceAction("record-voice");
+  await voice.voiceAction("start-recording");
+  voice.recordedVoice.name = "Nan";
+  cleared = 0;
+  await escape();
+  assert.deepEqual([voice.recordingOpen, asking(), voice.recordedVoice?.name, cleared], [true, true, "Nan", 0]);
+  // Escape on the question keeps it, as on every other one.
+  await escape();
+  assert.deepEqual([voice.recordingOpen, asking(), voice.recordedVoice?.name, cleared], [true, false, "Nan", 0]);
+  await escape();
+  await voice.voiceAction("discard-recording");
+  assert.deepEqual([voice.recordingOpen, voice.recordedVoice, cleared], [false, null, 1]);
 });

@@ -91,6 +91,8 @@ let voicePreviewPath = "";
 let previewWaveRaf = 0;
 let previewBarDragging = false;
 export let recordingOpen = false;
+/** Escape was pressed on a finished recording: it asks before throwing it away. */
+let recordingDiscardAsked = false;
 let recordingState: RecordingState = "idle";
 let recordingError = "";
 export let recordedVoice: RecordedVoice | null = null;
@@ -393,7 +395,7 @@ export function renderVoiceDialogs(): string {
 
   const showVoiceDialog = activeTab === "settings" && settingsView === "voice";
   return `
-    ${showVoiceDialog && recordingOpen ? renderRecordingModal() : ""}
+    ${showVoiceDialog && recordingOpen ? (recordingDiscardAsked ? renderDiscardRecordingModal() : renderRecordingModal()) : ""}
     ${showVoiceDialog && voiceInfoId && !voiceDeleteTargetId && !voiceBusy ? renderVoiceInfoModal() : ""}
     ${showVoiceDialog && voiceDeleteTargetId ? renderDeleteVoiceModal() : ""}
     ${showVoiceDialog && modelDeleteOpen ? renderDeleteModelModal() : ""}
@@ -455,6 +457,10 @@ function renderRecordingModal(): string {
           }
         </div>
       `);
+}
+
+function renderDiscardRecordingModal(): string {
+  return confirmModal("discard-recording-title", "New voice", "Discard this recording?", "<p>It hasn't been saved as a voice, so it can't be brought back.</p>", ["keep-recording", "Keep it"], ["discard-recording", "Discard recording"]);
 }
 
 function renderDeleteModelModal(): string {
@@ -841,18 +847,30 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
 function openRecordingDialog(): void {
   dismissVoiceInfo();
   recordingOpen = true;
+  recordingDiscardAsked = false;
   recordingState = recordedVoice ? "recorded" : "idle";
   recordingError = "";
   paintVoiceLayer();
 }
 
-export async function closeRecordingDialog(): Promise<void> {
+async function closeRecordingDialog(): Promise<void> {
   await stopVoiceRecording(false);
   await clearVoiceRecording();
   recordingOpen = false;
   recordingState = "idle";
   recordingError = "";
   resetRecordedVoice();
+  paintVoiceLayer();
+}
+
+/** Escape in the recording dialog: a finished recording is asked about, and on the question Escape
+ *  keeps it. With nothing recorded the dialog closes. */
+export function escapeRecording(): void {
+  if (!recordedVoice) {
+    void closeRecordingDialog();
+    return;
+  }
+  recordingDiscardAsked = !recordingDiscardAsked;
   paintVoiceLayer();
 }
 
@@ -1990,7 +2008,13 @@ export async function voiceAction(action: string, source?: HTMLElement): Promise
     return;
   }
 
-  if (action === "close-recording") {
+  if (action === "keep-recording") {
+    recordingDiscardAsked = false;
+    paintVoiceLayer();
+    return;
+  }
+
+  if (action === "close-recording" || action === "discard-recording") {
     await closeRecordingDialog();
     return;
   }

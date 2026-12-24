@@ -48,8 +48,8 @@ import {
   toneMenuOpen, toneRename,
 } from "./screens/lines";
 import {
-  announceNudge, bindVoicePreview, bindVoiceWaveforms, closeRecordingDialog, dismissDownloadModal,
-  dismissVoiceInfo, ensureSelectedVoice, fitVoiceCardNames, modelDeleteOpen, normalizeStoredVoiceId,
+  announceNudge, bindVoicePreview, bindVoiceWaveforms, dismissDownloadModal,
+  dismissVoiceInfo, ensureSelectedVoice, escapeRecording, fitVoiceCardNames, modelDeleteOpen, normalizeStoredVoiceId,
   nudgeAudio, paintPlayingClip, paintVoiceLayer, recordedVoice, recordingOpen, refreshVoiceDownload,
   refreshVoiceStatus, renderVoiceDialogs, setModelDeleteOpen, setVoiceDeleteTargetId,
   setVoiceDialog, voiceAction, voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload,
@@ -464,7 +464,7 @@ function closeTopLayer(): void {
     return;
   }
   if (recordingOpen) {
-    void closeRecordingDialog();
+    escapeRecording();
     return;
   }
   if (sessionRulesOpen) {
