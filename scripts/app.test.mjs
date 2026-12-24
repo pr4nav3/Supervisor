@@ -575,3 +575,13 @@ test("a voice engine download that fails part-way says why", async () => {
   assert.deepEqual(await fail(() => ({ ...download, phase: "error", message: "The connection was lost." })), said("The connection was lost."));
   assert.deepEqual(await fail(() => { throw "Restart Supervisor."; }), said("Restart Supervisor."));
 });
+
+test("a report that can't be opened says so", async () => {
+  backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [] });
+  backend.get_session_report = () => {
+    throw "This session could not be read.";
+  };
+  dom.showFeedback("");
+  await history.openHistoryReport(1);
+  assert.deepEqual(toast(), { text: "This session could not be read.", problem: true });
+});

@@ -1052,7 +1052,7 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
       localStorage.setItem("review.lastOffered", String(id));
     }
   } catch (error) {
-    setLastError(errorText(error));
+    showProblem(errorText(error));
     historyView = "list";
     sessionReport = null;
   }
