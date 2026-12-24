@@ -209,8 +209,16 @@ impl Resolver {
 
         // Words typed and left in the bar stay there after the cursor leaves it.
         let draft = address.is_some_and(|text| !text.is_empty() && website::classify_address(text) == Address::NotAddress);
-        // A different window or a new title means a different tab or page: no grace.
-        if let Some(confirmed) = &self.confirmed {
+        // A different window or a new title means a different tab or page: no grace. Except a site
+        // renaming its own page (an unread count, the next video) under a bar that still names it.
+        if let Some(confirmed) = &mut self.confirmed {
+            if read.editing
+                && confirmed.window_id == sample.window_id
+                && confirmed.activity.kind == ActivityKind::Website
+                && address.map(website::classify_address) == Some(Address::Website(confirmed.activity.key.clone()))
+            {
+                confirmed.title = sample.window_title.clone();
+            }
             if confirmed.window_id == sample.window_id
                 && confirmed.title == sample.window_title
                 && (read.editing || draft || now.saturating_sub(confirmed.at) <= GRACE)
@@ -349,10 +357,24 @@ mod tests {
 
         // A new title under the focused bar ends the hold; a title that names its site still counts.
         resolver.resolve(&chrome("Video - YouTube", Some("youtube.com/watch")), at(70_000));
-        let renamed = sample("chrome", "1", "(1) Video - YouTube", Some("youtube.com/watch"), true);
+        let renamed = sample("chrome", "1", "(1) Video - YouTube", Some("cats"), true);
         resolver.resolve(&renamed, at(71_000));
         let titled = resolver.resolve(&renamed, at(72_000));
         assert_eq!((titled.key.as_str(), titled.source), ("youtube.com", Source::Title));
+    }
+
+    #[test]
+    fn a_site_renaming_its_page_under_the_focused_bar_is_still_that_site() {
+        let mut resolver = Resolver::default();
+        resolver.resolve(&chrome("Home / X", Some("x.com/home")), at(0));
+        let unread_count = sample("chrome", "1", "(3) Home / X", Some("x.com/home"), true);
+        assert_eq!(resolver.resolve(&unread_count, at(60_000)).key, "x.com");
+        // Words typed after that leave the renamed page in front.
+        let typing = sample("chrome", "1", "(3) Home / X", Some("how to"), true);
+        assert_eq!(resolver.resolve(&typing, at(61_000)).key, "x.com");
+        // Another tab, with the cursor in its bar, is another page.
+        let docs = sample("chrome", "1", "Plan", Some("docs.google.com/document"), true);
+        assert_eq!(resolver.resolve(&docs, at(62_000)).kind, ActivityKind::OtherWebsites);
     }
 
     #[test]
