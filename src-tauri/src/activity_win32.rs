@@ -159,18 +159,21 @@ pub fn capture_current(
     ))
 }
 
-/// The window in front. A browser's own bubble (profiles, site information, tab search) is a
-/// window of its own with no address bar, so it stands for the browser window it belongs to.
+/// The window in front. A browser's own bubble (profiles, site information, tab search) or file
+/// dialog is a window of its own with no address bar, so it stands for the browser window it
+/// belongs to. The dialog runs in another process of the same program.
 fn front_window() -> HWND {
     let front = unsafe { GetForegroundWindow() };
     let owner = unsafe { GetAncestor(front, GA_ROOTOWNER) };
     let browser_like = |hwnd| matches!(class_name(hwnd).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass");
-    let bubble = !owner.0.is_null()
+    let (owner_id, front_id) = (window_process_id(owner), window_process_id(front));
+    let stands_for_owner = !owner.0.is_null()
         && owner != front
         && browser_like(owner)
-        && window_process_id(owner) == window_process_id(front)
+        && (owner_id == front_id
+            || query_process_path(owner_id).is_some_and(|path| query_process_path(front_id) == Some(path)))
         && on_screen(owner);
-    if bubble { owner } else { front }
+    if stands_for_owner { owner } else { front }
 }
 
 /// The last real window in front, and for how many samples in a row it has been gone while shell
@@ -318,7 +321,7 @@ fn build_sample(
     let app_name = app_name_from_process_path(&process_path, &window_class);
     let window_title = normalize_title_for_browser(&exe_name, &raw_title);
     let browser = (!shell_surface && is_browser(&app_name.to_lowercase())).then(|| {
-        let read = super::browser_win32::read_browser(hwnd);
+        let read = super::browser_win32::read_browser(hwnd, matches!(app_name.to_lowercase().as_str(), "chrome" | "msedge"));
         // The user may have switched windows during the read; don't credit the new one.
         if front_window() == hwnd {
             read

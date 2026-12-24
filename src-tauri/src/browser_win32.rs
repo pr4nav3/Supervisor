@@ -43,11 +43,12 @@ thread_local! {
         const { ManuallyDrop::new(RefCell::new(None)) };
 }
 
-pub fn read_browser(hwnd: HWND) -> BrowserRead {
+/// `named_bar`: Chrome and Edge, whose address bar goes by a name of its own.
+pub fn read_browser(hwnd: HWND, named_bar: bool) -> BrowserRead {
     READER.with(|cell| {
         let mut cell = cell.borrow_mut();
         match cell.get_or_insert_with(|| unsafe { Reader::new() }.ok()) {
-            Some(reader) => unsafe { reader.read(hwnd) },
+            Some(reader) => unsafe { reader.read(hwnd, named_bar) },
             None => BrowserRead::default(),
         }
     })
@@ -78,14 +79,14 @@ impl Reader {
         })
     }
 
-    unsafe fn read(&mut self, hwnd: HWND) -> BrowserRead {
+    unsafe fn read(&mut self, hwnd: HWND, named_bar: bool) -> BrowserRead {
         let id = hwnd.0 as isize;
         if self.failed.get(&id).is_some_and(|at| at.elapsed() < RETRY_AFTER) {
             return BrowserRead::default();
         }
         let bar = match self.bars.get(&id) {
             Some(bar) => bar.clone(),
-            None => match self.find_address_bar(hwnd) {
+            None => match self.find_address_bar(hwnd, named_bar) {
                 Some(bar) => {
                     remember(&mut self.bars, id, bar.clone());
                     bar
@@ -106,36 +107,28 @@ impl Reader {
         }
     }
 
-    /// The first Edit in the window. Toolbars come before page content in the tree, so this
-    /// stops early on a normal browser window. Edge's F11 puts the toolbar after the page:
-    /// the first Edit is then the page's own or a hidden empty one, and the bar goes by name.
-    unsafe fn find_address_bar(&self, hwnd: HWND) -> Option<IUIAutomationElement> {
+    /// By name where it has one: in Edge's F11, or with Chrome's find box open, the first Edit
+    /// is some other box. Elsewhere, the first Edit in the window that is not inside the page.
+    /// Toolbars come before page content in the tree, so both stop early on a normal window.
+    unsafe fn find_address_bar(&self, hwnd: HWND, named_bar: bool) -> Option<IUIAutomationElement> {
         let root = self.automation.ElementFromHandle(hwnd).ok()?;
-        root.FindFirst(TreeScope_Descendants, &self.edit)
-            .ok()
-            .filter(|edit| !self.in_page(edit) && !hidden_and_empty(edit))
-            .or_else(|| root.FindFirst(TreeScope_Descendants, &self.omnibox).ok())
-    }
-
-    unsafe fn in_page(&self, edit: &IUIAutomationElement) -> bool {
-        let mut parent = self.walker.GetParentElement(edit).ok();
+        if named_bar {
+            return root.FindFirst(TreeScope_Descendants, &self.omnibox).ok();
+        }
+        let bar = root.FindFirst(TreeScope_Descendants, &self.edit).ok()?;
+        let mut parent = self.walker.GetParentElement(&bar).ok();
         for _ in 0..32 {
             let Some(element) = parent else { break };
             if element
                 .CurrentControlType()
                 .is_ok_and(|control| control == UIA_DocumentControlTypeId)
             {
-                return true;
+                return None;
             }
             parent = self.walker.GetParentElement(&element).ok();
         }
-        false
+        Some(bar)
     }
-}
-
-unsafe fn hidden_and_empty(edit: &IUIAutomationElement) -> bool {
-    edit.CurrentBoundingRectangle().is_ok_and(|area| area.right <= area.left || area.bottom <= area.top)
-        && read_bar(edit).is_none_or(|read| read.address.is_none_or(|address| address.is_empty()))
 }
 
 unsafe fn read_bar(bar: &IUIAutomationElement) -> Option<BrowserRead> {
@@ -193,7 +186,7 @@ mod tests {
         for hwnd in windows {
             for pass in ["find", "cached"] {
                 let started = Instant::now();
-                let read = read_browser(hwnd);
+                let read = read_browser(hwnd, true);
                 println!("{:?} {pass:>6} {:>4}ms {read:?}", hwnd.0, started.elapsed().as_millis());
             }
         }
