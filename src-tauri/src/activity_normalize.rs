@@ -169,7 +169,10 @@ pub fn normalize_title_text(raw: &str) -> Option<String> {
 /// off stays whole.
 pub fn normalize_title_for_browser(exe_name: &str, raw_title: &str) -> Option<String> {
     let base = normalize_title_text(raw_title)?;
-    let without_suffix = strip_browser_suffix_for_exe(exe_name, &base);
+    let mut without_suffix = strip_browser_suffix_for_exe(exe_name, &base);
+    if file_stem(exe_name).eq_ignore_ascii_case("msedge") {
+        without_suffix = strip_edge_tab_count(&without_suffix).to_owned();
+    }
     normalize_title_text(&strip_browser_profile_segment(&without_suffix)).or(Some(base))
 }
 
@@ -201,6 +204,19 @@ fn strip_browser_suffix_for_exe(exe_name: &str, title: &str) -> String {
     }
 
     normalized_title.trim().to_owned()
+}
+
+/// Edge counts the window's other tabs after the page's title, then may name the profile:
+/// "Me at the zoo - YouTube and 3 more pages - Personal".
+fn strip_edge_tab_count(title: &str) -> &str {
+    let Some(at) = title.rfind(" and ") else { return title };
+    let rest = title[at + " and ".len()..].trim_start_matches(|c: char| c.is_ascii_digit());
+    let counted = title.as_bytes().get(at + " and ".len()).is_some_and(u8::is_ascii_digit);
+    let profile = rest.strip_prefix(" more pages").or_else(|| rest.strip_prefix(" more page"));
+    match profile {
+        Some(profile) if counted && (profile.is_empty() || profile.starts_with(" - ")) => &title[..at],
+        _ => title,
+    }
 }
 
 fn strip_browser_profile_segment(title: &str) -> String {
@@ -345,6 +361,25 @@ mod tests {
             let title = normalize_title_for_browser("msedge.exe", raw).expect("a title");
             assert!(crate::website::is_new_tab_title(&title), "{raw} -> {title}");
         }
+    }
+
+    #[test]
+    fn edge_counting_its_other_tabs_leaves_the_page_title() {
+        let edge = |raw: &str| normalize_title_for_browser("msedge.exe", raw);
+        for raw in [
+            "Me at the zoo - YouTube and 1 more page - Microsoft\u{200B} Edge",
+            "Me at the zoo - YouTube and 12 more pages - Profile 1 - Microsoft\u{200B} Edge",
+            "Me at the zoo - YouTube and 3 more pages - Personal - Microsoft\u{200B} Edge",
+        ] {
+            assert_eq!(edge(raw).as_deref(), Some("Me at the zoo - YouTube"), "{raw}");
+        }
+        // The page's own words stay.
+        let own = "Tips and 3 more pages of notes - Microsoft\u{200B} Edge";
+        assert_eq!(edge(own).as_deref(), Some("Tips and 3 more pages of notes"));
+        assert_eq!(
+            normalize_title_for_browser("chrome.exe", "Notes and 2 more pages - Google Chrome").as_deref(),
+            Some("Notes and 2 more pages")
+        );
     }
 
     #[test]
