@@ -585,3 +585,17 @@ test("a report that can't be opened says so", async () => {
   await history.openHistoryReport(1);
   assert.deepEqual(toast(), { text: "This session could not be read.", problem: true });
 });
+
+test("a second click where Delete was lands on Keep it", async () => {
+  rules.setPermanentRules([{ target: "app", value: "Steam" }]);
+  await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
+  // The buttons sit against the right edge, so a button's place is its count from there.
+  const fromRight = (action) => {
+    const buttons = [...rules.renderRuleEditor(rules.ruleEditor).matchAll(/data-rule-action="(delete|keep|cancel)"/g)].map((match) => match[1]);
+    return buttons.length - buttons.indexOf(action);
+  };
+  const place = fromRight("delete");
+  await rules.handleRuleAction({ dataset: { ruleAction: "delete" } });
+  assert.equal(fromRight("keep"), place);
+  rules.setRuleEditor(null);
+});

@@ -174,6 +174,7 @@ function renderRuleParts(editor: RuleEditor): string {
   `;
 }
 
+/** On the question, Keep it sits where Delete was: a double click on Delete deletes nothing. */
 export function renderRuleEditor(editor: RuleEditor): string {
   const editing = editor.group !== null;
   return `
@@ -187,8 +188,8 @@ export function renderRuleEditor(editor: RuleEditor): string {
         editing && editor.confirmDelete
           ? `<div class="rule-editor-actions">
               <span class="rule-editor-ask">Stop counting ${escapeHtml(editor.group!.name)} as a distraction?</span>
-              <button class="danger" type="button" data-rule-action="delete">Delete</button>
               <button type="button" data-rule-action="keep">Keep it</button>
+              <button class="danger" type="button" data-rule-action="delete">Delete</button>
             </div>`
           : `<div class="rule-editor-actions">
               <button class="primary" type="submit">Save</button>
