@@ -173,7 +173,12 @@ pub fn classify_address(text: &str) -> Address {
     if typed_without_scheme && !looks_like_host(&host) {
         return Address::NotAddress;
     }
-    Address::Website(site_key(host))
+    let key = site_key(host);
+    // Amazon's shops stream Prime Video from their own addresses.
+    if key.starts_with("amazon.") && format!("{}/", url.path()).starts_with("/gp/video/") {
+        return Address::Website("primevideo.com".to_string());
+    }
+    Address::Website(key)
 }
 
 /// Rule input: an address, a host, or a verified site name. `None` means it is not a website.
@@ -334,6 +339,16 @@ mod tests {
     fn alternate_domains_join_their_site() {
         assert_eq!(classify_address("https://youtu.be/abc"), site("youtube.com"));
         assert_eq!(classify_address("twitter.com/someone"), site("x.com"));
+    }
+
+    #[test]
+    fn prime_video_on_amazon_is_prime_video() {
+        assert_eq!(classify_address("https://www.amazon.com/gp/video/storefront"), site("primevideo.com"));
+        assert_eq!(classify_address("amazon.co.uk/gp/video/detail/B0?ref=x"), site("primevideo.com"));
+        assert_eq!(classify_address("amazon.de/gp/video"), site("primevideo.com"));
+        assert_eq!(classify_address("https://www.amazon.com/gp/videogames"), site("amazon.com"));
+        assert_eq!(classify_address("amazon.com/s?k=/gp/video/"), site("amazon.com"));
+        assert_eq!(classify_address("example.com/gp/video/"), site("example.com"));
     }
 
     #[test]
