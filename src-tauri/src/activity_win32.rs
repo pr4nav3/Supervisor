@@ -8,7 +8,7 @@ use super::activity_normalize::{
 };
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
@@ -38,7 +38,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumChildWindows, GetAncestor,
-    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindow, GetWindowRect,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetShellWindow, GetWindow, GetWindowRect,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RegisterClassW,
     DEVICE_NOTIFY_WINDOW_HANDLE, GA_PARENT, GW_OWNER, GUITHREADINFO, HWND_MESSAGE, MSG,
     PBT_POWERSETTINGCHANGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_POWERBROADCAST, WNDCLASSW,
@@ -124,17 +124,25 @@ pub fn capture_current(
             .and_then(|dir| dir.strip_suffix("\\SystemApps"))
             .is_some_and(|windows| is_inside_dir(&process_path, &format!("{windows}\\System32"))),
         display_off,
-        unseen: is_cloaked(hwnd)
-            || unsafe { IsIconic(hwnd) }.as_bool()
-            || !unsafe { IsWindowVisible(hwnd) }.as_bool(),
+        unseen: !on_screen(hwnd),
     });
 
     let shell_surface = match disposition {
         ForegroundDisposition::NoSample => {
             return Err("foreground surface is not classifiable".to_string());
         }
-        ForegroundDisposition::ShellSurface => true,
-        ForegroundDisposition::Sample => false,
+        ForegroundDisposition::ShellSurface => {
+            let last = HWND(LAST_WINDOW.load(Ordering::Relaxed) as *mut c_void);
+            if left_for_the_desktop(&GONE_SAMPLES, !last.0.is_null() && !on_screen(last)) {
+                return desktop_sample(captured_at, permissions, idle_seconds);
+            }
+            true
+        }
+        ForegroundDisposition::Sample => {
+            LAST_WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+            GONE_SAMPLES.store(0, Ordering::Relaxed);
+            false
+        }
     };
 
     Ok(build_sample(
@@ -149,6 +157,44 @@ pub fn capture_current(
         raw_title,
         shell_surface,
     ))
+}
+
+/// The last real window in front, and for how many samples in a row it has been gone while shell
+/// UI is in front.
+static LAST_WINDOW: AtomicIsize = AtomicIsize::new(0);
+static GONE_SAMPLES: AtomicU32 = AtomicU32::new(0);
+
+/// Shell UI stands in for the window the user came from only while that window is there. Once
+/// it is closed or minimized the desktop is what is in front: YouTube closed must not go on
+/// counting, or bring a reminder. Three samples, because windows blink out during a switch.
+fn left_for_the_desktop(gone_samples: &AtomicU32, gone: bool) -> bool {
+    if !gone {
+        gone_samples.store(0, Ordering::Relaxed);
+        return false;
+    }
+    gone_samples.fetch_add(1, Ordering::Relaxed) >= 2
+}
+
+/// The desktop as itself: Windows Explorer, the program that draws it.
+fn desktop_sample(
+    captured_at: String,
+    permissions: CapturePermissions,
+    idle_seconds: Option<f64>,
+) -> Result<ActivitySample, String> {
+    let desktop = unsafe { GetShellWindow() };
+    let process_id = window_process_id(desktop);
+    let process_path = query_process_path(process_id).ok_or("the desktop could not be identified")?;
+    let exe_name = file_name_from_path(&process_path);
+    Ok(build_sample(captured_at, permissions, idle_seconds, desktop, process_id, process_path,
+        exe_name, class_name(desktop), String::new(), false))
+}
+
+/// Whether anyone can see the window: open, not minimized, and not cloaked (another virtual
+/// desktop, a packaged app switching).
+fn on_screen(hwnd: HWND) -> bool {
+    !is_cloaked(hwnd)
+        && !unsafe { IsIconic(hwnd) }.as_bool()
+        && unsafe { IsWindowVisible(hwnd) }.as_bool()
 }
 
 /// Whether the console display is off. Windows only tells a window that asked, by message, so
@@ -708,6 +754,18 @@ mod tests {
         std::thread::sleep(Duration::from_secs(2));
         assert!(noticed_off, "the listener never heard the display go off");
         assert!(!display_off(), "the listener never heard the display come back");
+    }
+
+    #[test]
+    fn a_closed_window_gives_way_to_the_desktop() {
+        let samples = AtomicU32::new(0);
+        let gone = [true, true, false, true, true, true, true];
+        assert_eq!(gone.map(|gone| left_for_the_desktop(&samples, gone)), [false, false, false, false, false, true, true]);
+        assert!(!on_screen(HWND(std::ptr::null_mut())));
+
+        let desktop = desktop_sample(String::new(), crate::activity::capture_permissions(), None).expect("a desktop");
+        assert_eq!(desktop.app_name.to_lowercase(), "explorer");
+        assert!(!desktop.shell_surface);
     }
 
     #[test]
