@@ -7,7 +7,7 @@ import {
 } from "../core/state";
 import { invokeSnapshot, paintSlot, refreshHistory, render } from "../core/shell";
 import { refreshTrends } from "./trends";
-import { permanentRules, renderRuleManager, ruleName, setRuleEditor } from "./rules";
+import { permanentRules, renderRuleManager, ruleName, savePendingRule, setRuleEditor } from "./rules";
 import { availableVoices, momentPhrases, renderVoiceCard, selectedVoice, stopClip, voiceTone } from "./voice";
 
 /** What the OS lets Supervisor see; null until the backend answers. */
@@ -422,8 +422,17 @@ export async function firstRunAction(action: string): Promise<void> {
     return;
   }
 
-  if (action === "first-run-next" || action === "first-run-back") {
-    moveFirstRun(action === "first-run-next" ? 1 : -1);
+  if (action === "first-run-next") {
+    const step = currentFirstRunStep();
+    // Pressed twice, or skipped while the distraction is saved: it moves on once, or not at all.
+    if ((await savePendingRule()) && firstRunOpen && currentFirstRunStep() === step) {
+      moveFirstRun(1);
+    }
+    return;
+  }
+
+  if (action === "first-run-back") {
+    moveFirstRun(-1);
     return;
   }
 

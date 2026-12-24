@@ -17,7 +17,8 @@ import {
   renderUnreadableBrowserNotice,
 } from "./firstRun";
 import {
-  chipContent, type Distraction, distractions, renderRuleManager, sameRule, setPermanentRules, setRuleEditor,
+  chipContent, type Distraction, distractions, renderRuleManager, sameRule, savePendingRule,
+  setPermanentRules, setRuleEditor,
 } from "./rules";
 import { preflightOpen, renderPreflightModal } from "./preflight";
 import { lastNudgeVoice, nudgeAudio, playLine, readyClips, selectedNudgeClip, selectedVoice } from "./voice";
@@ -651,9 +652,11 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   }
 
   if (action === "close-session-rules") {
+    if (!(await savePendingRule())) {
+      return;
+    }
     clearLastError();
     sessionRulesOpen = false;
-    setRuleEditor(null);
     paintSessionRulesLayer();
     return;
   }

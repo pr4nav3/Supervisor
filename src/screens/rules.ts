@@ -256,6 +256,36 @@ function groupParts(group: Distraction): { site?: AppRule; app?: AppRule } {
   };
 }
 
+/** The editor as it opens: a chip's own name and parts, or empty to add one. */
+function editorFor(group: Distraction | null): RuleEditor {
+  const { site, app } = group ? groupParts(group) : {};
+  const touched = group !== null;
+  return {
+    group,
+    name: group?.name ?? "",
+    site: site?.value ?? "",
+    siteOn: Boolean(site),
+    siteTouched: touched,
+    siteOnTouched: touched,
+    app: app ? appNames[app.value.toLowerCase()] ?? app.value : "",
+    appOn: Boolean(app),
+    appTouched: touched,
+    appOnTouched: touched,
+    error: "",
+  };
+}
+
+/** For the button that goes on past an open editor: what was typed is saved as Save would, and an
+ *  untouched or empty editor just closes. False when it is refused: stay, the editor says why. */
+export async function savePendingRule(): Promise<boolean> {
+  const typed = (editor: RuleEditor) => [editor.name, editor.siteOn ? editor.site : "", editor.appOn ? editor.app : ""].map((text) => text.trim()).join("\n");
+  if (ruleEditor && typed(ruleEditor).trim() && typed(ruleEditor) !== typed(editorFor(ruleEditor.group))) {
+    return (await saveRuleForm()) && !ruleEditor;
+  }
+  ruleEditor = null;
+  return true;
+}
+
 export async function handleRuleAction(button: HTMLButtonElement): Promise<void> {
   const action = button.dataset.ruleAction;
   if (!action) {
@@ -263,10 +293,7 @@ export async function handleRuleAction(button: HTMLButtonElement): Promise<void>
   }
 
   if (action === "add") {
-    ruleEditor = {
-      group: null, name: "", site: "", siteOn: false, siteTouched: false, siteOnTouched: false,
-      app: "", appOn: false, appTouched: false, appOnTouched: false, error: "",
-    };
+    ruleEditor = editorFor(null);
     paintRuleEditorHost();
     document.getElementById("rule-name")?.focus();
     return;
@@ -312,20 +339,7 @@ export async function handleRuleAction(button: HTMLButtonElement): Promise<void>
     if (!group) {
       return;
     }
-    const { site, app } = groupParts(group);
-    ruleEditor = {
-      group,
-      name: group.name,
-      site: site?.value ?? "",
-      siteOn: Boolean(site),
-      siteTouched: true,
-      siteOnTouched: true,
-      app: app ? appNames[app.value.toLowerCase()] ?? app.value : "",
-      appOn: Boolean(app),
-      appTouched: true,
-      appOnTouched: true,
-      error: "",
-    };
+    ruleEditor = editorFor(group);
     paintRuleEditorHost();
     return;
   }
@@ -355,6 +369,12 @@ function showEditorError(editor: RuleEditor, message: string): void {
   if (ruleEditor === editor) {
     editor.error = message;
     paintRuleEditorLive();
+    // The start screen's list may be folded or scrolled away. To the middle: its Start button
+    // stays over the foot of the panel.
+    const error = document.querySelector(".rule-editor-error");
+    const list = error?.closest("details");
+    list?.setAttribute("open", "");
+    error?.scrollIntoView({ block: list ? "center" : "nearest" });
   }
 }
 
@@ -439,8 +459,8 @@ async function saveEditor(): Promise<boolean> {
   }
   const unnamed = await saveRuleNames(Object.fromEntries(added.map((rule) => [ruleKey(rule), name])));
   if (unnamed) {
-    // The list is saved, so Save again edits the chip it made.
-    editor.group = { name, rules: added };
+    // The list is saved, so Save again edits the chip it made, under the name that has for now.
+    editor.group = { name: ruleName(added[0]), rules: added };
     paintRuleEditorHost();
     showEditorError(editor, unnamed);
     return false;

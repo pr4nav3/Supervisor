@@ -16,6 +16,9 @@ const cards = await import("../src/core/cards.ts");
 const webcam = await import("../src/screens/webcam.ts");
 const home = await import("../src/screens/home.ts");
 const trends = await import("../src/screens/trends.ts");
+const preflight = await import("../src/screens/preflight.ts");
+const session = await import("../src/screens/session.ts");
+const firstRun = await import("../src/screens/firstRun.ts");
 const settingsPage = await import("../src/screens/settings.ts");
 const { addDaysKey, dayKey } = await import("../src/core/format.ts");
 
@@ -485,8 +488,68 @@ test("a distraction whose name is refused keeps its editor, and Save again finis
   assert.deepEqual([rules.ruleEditor?.name, rules.ruleEditor?.error], ["Steam", "The disk is full."]);
   backend.set_rule_names = ({ names }) => names;
   dom.showFeedback("");
-  await rules.saveRuleForm();
+  await rules.savePendingRule(); // as Start focus session does; Save is the same
   assert.equal(rules.ruleEditor, null);
   assert.deepEqual(rules.distractions(), [{ name: "Steam", rules: [{ target: "app", value: "steamwebhelper" }] }]);
   assert.equal(toast().text, "", "nothing moved");
+});
+
+test("going on saves the distraction still being typed, and a refused one stays open", async () => {
+  const calls = [];
+  backend.get_rules = () => [];
+  backend.resolve_app_input = ({ text }) => ({ target: "app", value: text });
+  backend.set_rule_names = ({ names }) => names;
+  backend.start_session = () => (calls.push("start"), { current: null, settings: state.settings, storage_notice: null });
+  const ways = {
+    "Start focus session": {
+      open: async () => {
+        await preflight.preflightAction("open-preflight");
+        state.draft.goal = "Read";
+      },
+      go: () => preflight.preflightAction("confirm-start-session"),
+      left: () => !preflight.preflightOpen && calls.at(-1) === "start",
+    },
+    Done: {
+      open: async () => {
+        state.setSnapshot({ current: { id: 1 }, settings: state.settings, storage_notice: null });
+        await session.sessionAction("open-session-rules");
+        state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+      },
+      go: () => session.sessionAction("close-session-rules"),
+      left: () => !session.sessionRulesOpen,
+    },
+    Next: {
+      open: () => {
+        firstRun.setFirstRunOpen(true);
+        firstRun.setFirstRunStep("list");
+      },
+      go: () => firstRun.firstRunAction("first-run-next"),
+      left: () => firstRun.currentFirstRunStep() === "catch",
+    },
+  };
+  for (const [name, { open, go, left }] of Object.entries(ways)) {
+    rules.setPermanentRules([]);
+    calls.length = 0;
+    backend.update_rules = () => {
+      throw "The disk is full.";
+    };
+    await open();
+    await typeName("Steam");
+    await go();
+    assert.deepEqual([left(), rules.ruleEditor?.name, rules.ruleEditor?.error], [false, "Steam", "The disk is full."], `${name}, refused`);
+    backend.update_rules = ({ rules: list }) => (calls.push(list.map((rule) => rule.value).join()), { rules: list });
+    // Pressed twice, it goes on once.
+    await Promise.all([go(), go()]);
+    assert.deepEqual([left(), rules.ruleEditor, calls], [true, null, name === "Start focus session" ? ["Steam", "start"] : ["Steam"]], `${name}, saved`);
+    calls.length = 0;
+    await open();
+    await typeName("Steam", "");
+    await go();
+    assert.deepEqual([left(), rules.ruleEditor, calls.includes("Steam")], [true, null, false], `${name}, empty`);
+    await open();
+    await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
+    await go();
+    assert.deepEqual([left(), rules.ruleEditor, calls.includes("Steam")], [true, null, false], `${name}, untouched`);
+    firstRun.setFirstRunOpen(false);
+  }
 });

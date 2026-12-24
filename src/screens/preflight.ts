@@ -3,7 +3,7 @@ import { attr, composing, escapeHtml, modal, showProblem } from "../core/dom";
 import { clearLastError, draft, setActiveTab, setSettingsView, settings } from "../core/state";
 import { invokeSnapshot, paintSlot, render, runAction } from "../core/shell";
 import { renderAccessNotice } from "./firstRun";
-import { cloneRules, distractions, renderRuleEditor, ruleEditor, sameRule, setRuleEditor } from "./rules";
+import { cloneRules, distractions, renderRuleEditor, ruleEditor, sameRule, savePendingRule, setRuleEditor } from "./rules";
 import { STRICTNESS_HELP, strictnessOptions } from "./settings";
 import {
   refreshVoiceStatus, renderVoiceGapNotice, selectedVoice, setClipsVoiceId, updateSelectedVoice,
@@ -271,8 +271,11 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
       showProblem("Name the session");
       return;
     }
+    // Closed or already starting by the time the distraction is saved: nothing more to start.
+    if (!(await savePendingRule()) || !preflightOpen) {
+      return;
+    }
     preflightOpen = false;
-    setRuleEditor(null);
     if (!(await startSession(source))) {
       preflightOpen = true;
       render();
