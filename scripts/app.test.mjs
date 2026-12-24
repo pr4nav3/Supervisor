@@ -526,6 +526,14 @@ test("going on saves the distraction still being typed, and a refused one stays 
       go: () => firstRun.firstRunAction("first-run-next"),
       left: () => firstRun.currentFirstRunStep() === "catch",
     },
+    Back: {
+      open: () => {
+        firstRun.setFirstRunOpen(true);
+        firstRun.setFirstRunStep("list");
+      },
+      go: () => firstRun.firstRunAction("first-run-back"),
+      left: () => firstRun.currentFirstRunStep() === "voice",
+    },
   };
   for (const [name, { open, go, left }] of Object.entries(ways)) {
     rules.setPermanentRules([]);

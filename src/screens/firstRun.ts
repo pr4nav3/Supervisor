@@ -422,17 +422,12 @@ export async function firstRunAction(action: string): Promise<void> {
     return;
   }
 
-  if (action === "first-run-next") {
+  if (action === "first-run-next" || action === "first-run-back") {
     const step = currentFirstRunStep();
     // Pressed twice, or skipped while the distraction is saved: it moves on once, or not at all.
     if ((await savePendingRule()) && firstRunOpen && currentFirstRunStep() === step) {
-      moveFirstRun(1);
+      moveFirstRun(action === "first-run-next" ? 1 : -1);
     }
-    return;
-  }
-
-  if (action === "first-run-back") {
-    moveFirstRun(-1);
     return;
   }
 
