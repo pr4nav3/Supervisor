@@ -23,8 +23,8 @@ pub struct FocusEngine {
     muted: bool,
     /// From the webcam: nobody has been in view, without input, long enough to be away.
     camera_away: bool,
-    /// The place just left, with its clock, so a quick look elsewhere (a second on the work
-    /// window, a Finder click) is not a fresh arrival with a fresh grace and first reminder.
+    /// The distraction last left, with its clock, so a quick look elsewhere (a second on the
+    /// work window, a new tab) is not a fresh arrival with a fresh grace and first reminder.
     left: Option<LeftPlace>,
 }
 
@@ -65,25 +65,32 @@ impl FocusEngine {
             .as_ref()
             .is_none_or(|place| !place.same_place(activity))
         {
-            // Leaving a place keeps its clock for a while; coming back inside the cooldown
-            // carries on where it left off, the time away not counted, like a hold. Otherwise
-            // (long enough away, or a different place) this is a fresh arrival.
-            let just_left = self.place.take().map(|place| LeftPlace {
+            // Leaving a distraction keeps its clock for a while; coming back inside the cooldown
+            // carries on where it left off, the time away not counted, like a hold. A clock that
+            // has had no reminder yet carries on in another distraction too, or going round a few
+            // sites would never bring one. Otherwise this is a fresh arrival.
+            let was_distracting = self.place_is_distracting();
+            let just_left = self.place.take().filter(|_| was_distracting).map(|place| LeftPlace {
                 place,
                 window_started_at: self.window_started_at + self.held_time(now),
                 nudged_here: self.nudged_here,
                 left_at: now,
             });
-            let back = match self.left.take() {
-                Some(left)
-                    if left.place.same_place(activity)
-                        && elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds =>
-                {
-                    Some(left)
+            let before = self
+                .left
+                .take()
+                .filter(|left| elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds);
+            let (back, left) = if self.matching_rule(activity).is_none() {
+                (None, just_left.or(before))
+            } else if before.as_ref().is_some_and(|left| left.place.same_place(activity)) {
+                (before, just_left)
+            } else {
+                match just_left.or(before) {
+                    Some(left) if !left.nudged_here => (Some(left), None),
+                    left => (None, left),
                 }
-                _ => None,
             };
-            self.left = just_left;
+            self.left = left;
             self.place = Some(activity.clone());
             self.held_since = None;
             match back {
@@ -795,6 +802,35 @@ mod tests {
         // Staying put, the next nudge waits out the cooldown.
         assert!(!observe(&mut engine, &reddit, 0.0, 40).should_nudge);
         assert!(observe(&mut engine, &reddit, 0.0, 55).should_nudge);
+    }
+
+    #[test]
+    fn moving_between_distractions_does_not_escape_the_reminder() {
+        let sites = ["youtube.com", "reddit.com", "x.com"];
+        let mut engine = test_engine(sites.iter().map(|site| AppRule::website(site)).collect());
+        // 7 s on each in turn, a new tab for a second in between; one site alone is reminded at 10 s.
+        let new_tab = Activity::app("Chrome");
+        let reminded = (0..60u64).find(|at| {
+            let place = if at % 8 == 7 { new_tab.clone() } else { Activity::website("chrome", sites[(*at as usize / 8) % 3]) };
+            observe(&mut engine, &place, 0.0, *at).should_nudge
+        });
+        assert_eq!(reminded, Some(11));
+    }
+
+    #[test]
+    fn looking_at_two_work_windows_does_not_restart_a_distraction() {
+        let mut engine = test_engine(vec![AppRule::website("youtube.com")]);
+        let youtube = Activity::website("chrome", "youtube.com");
+        observe(&mut engine, &youtube, 0.0, 0);
+        observe(&mut engine, &youtube, 0.0, 8);
+        observe(&mut engine, &Activity::app("Code"), 0.0, 9);
+        observe(&mut engine, &Activity::app("Slack"), 0.0, 10);
+        assert_eq!(observe(&mut engine, &youtube, 0.0, 11).seconds_on_current_window, 9);
+        assert!(observe(&mut engine, &youtube, 0.0, 12).should_nudge);
+        // Work for longer than the cooldown is a real return to work.
+        observe(&mut engine, &Activity::app("Code"), 0.0, 13);
+        observe(&mut engine, &Activity::app("Slack"), 0.0, 30);
+        assert_eq!(observe(&mut engine, &youtube, 0.0, 50).seconds_on_current_window, 0);
     }
 
     fn test_engine(rules: Vec<AppRule>) -> FocusEngine {
