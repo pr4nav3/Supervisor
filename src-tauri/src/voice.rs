@@ -2379,12 +2379,14 @@ fn is_starter_profile(id: &str) -> bool {
 
 /// A starter voice's bundled file or folder: the source tree in dev, the install's resources otherwise.
 fn starter_resource(relative: &str, app: Option<&AppHandle>) -> Option<PathBuf> {
-    let crate_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("voices")
-        .join(relative);
-    // Dev only: an installed copy on the build machine must find its own bundle, as users do.
-    if cfg!(debug_assertions) && crate_path.exists() {
-        return Some(crate_path);
+    // Dev only: an installed copy on the build machine must find its own bundle, as users do, and
+    // a release doesn't carry this computer's paths.
+    #[cfg(debug_assertions)]
+    {
+        let crate_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("voices").join(relative);
+        if crate_path.exists() {
+            return Some(crate_path);
+        }
     }
     let bundled = app?.path().resource_dir().ok()?.join("voices").join(relative);
     bundled.exists().then_some(bundled)
