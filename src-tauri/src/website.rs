@@ -73,9 +73,6 @@ const LOCAL_SCHEMES: &[&str] = &[
     "devtools",
 ];
 
-/// Subdomains that are distinct products. Every other subdomain joins its registrable domain.
-const SERVICE_HOSTS: &[&str] = &["mail.google.com", "docs.google.com", "drive.google.com"];
-
 /// Other domains that are the same site.
 const ALIASES: &[(&str, &str)] = &[
     ("youtu.be", "youtube.com"),
@@ -260,10 +257,12 @@ fn site_key(host: Host<&str>) -> String {
             if is_local_name(domain) {
                 return LOCAL_NETWORK.to_string();
             }
-            if SERVICE_HOSTS.contains(&domain) {
+            let site = psl::domain_str(domain).unwrap_or(domain);
+            // Google's subdomains are products of their own (Gmail, Docs, News, Play): a rule on
+            // one must not catch Search. Every other subdomain joins its site.
+            if site == "google.com" && domain != "www.google.com" {
                 return domain.to_string();
             }
-            let site = psl::domain_str(domain).unwrap_or(domain);
             ALIASES
                 .iter()
                 .find(|(alias, _)| *alias == site)
@@ -344,6 +343,14 @@ mod tests {
         assert_eq!(classify_address("drive.google.com"), site("drive.google.com"));
         assert_eq!(classify_address("www.google.com/search?q=x"), site("google.com"));
         assert_eq!(site_label("mail.google.com"), "Gmail");
+    }
+
+    #[test]
+    fn a_google_product_as_a_distraction_leaves_search_alone() {
+        assert_eq!(website_from_input("news.google.com").as_deref(), Some("news.google.com"));
+        assert_eq!(classify_address("play.google.com/store/games"), site("play.google.com"));
+        assert_eq!(classify_address("google.com/search?q=x"), site("google.com"));
+        assert_eq!(classify_address("https://www.google.com/maps"), site("google.com"));
     }
 
     #[test]
