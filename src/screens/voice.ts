@@ -631,8 +631,7 @@ export async function updateSelectedVoice(voiceId: string): Promise<boolean> {
     voiceError = "";
     return true;
   } catch (error) {
-    voiceError = errorText(error);
-    render();
+    showProblem(errorText(error));
     return false;
   }
 }
@@ -656,7 +655,7 @@ async function startModelDownload(): Promise<void> {
     }
   } catch (error) {
     voiceBusy = null;
-    voiceError = errorText(error);
+    showProblem(errorText(error));
   }
   render();
 }

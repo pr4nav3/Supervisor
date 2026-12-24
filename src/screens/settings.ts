@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SessionSettings, Strictness } from "../core/types";
-import { errorText, escapeHtml, label, showFeedback, toggle } from "../core/dom";
+import { errorText, escapeHtml, label, showFeedback, showProblem, toggle } from "../core/dom";
 import {
   draft, lastError, setLastError, setSettings, setSettingsView, settings, settingsView, theme,
 } from "../core/state";
@@ -65,7 +65,9 @@ async function runAppUpdate(action: "check-app-update" | "install-app-update"): 
     setLastError("");
   } catch (error) {
     updateStep = "";
+    // The banner is above the page, out of sight from this card. It stays for Report a problem.
     setLastError(errorText(error));
+    showProblem(errorText(error));
   }
   render();
 }
@@ -90,6 +92,7 @@ async function openProblemForm(): Promise<void> {
     await invoke("open_problem_form", { url });
   } catch (error) {
     setLastError(errorText(error));
+    showProblem(errorText(error));
     render();
   }
 }

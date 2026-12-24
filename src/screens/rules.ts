@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AppRule, RuleEditor, RulesSaved } from "../core/types";
-import { attr, errorText, escapeHtml, showFeedback } from "../core/dom";
+import { attr, errorText, escapeHtml, showFeedback, showProblem } from "../core/dom";
 import { appNames, displayName, setLastError, siteNames } from "../core/state";
 import { render } from "../core/shell";
 import { firstRunOpen, paintFirstRun } from "./firstRun";
@@ -343,7 +343,11 @@ export async function handleRuleAction(button: HTMLButtonElement): Promise<void>
     }
     const gone = new Set(editor.group.rules.map(ruleKey));
     ruleEditor = null;
-    await saveRules(permanentRules.filter((rule) => !gone.has(ruleKey(rule))), {});
+    const refused = (await saveRules(permanentRules.filter((rule) => !gone.has(ruleKey(rule))))) || (await saveRuleNames({}));
+    if (refused) {
+      showProblem(refused);
+    }
+    render();
   }
 }
 
@@ -354,14 +358,23 @@ function showEditorError(editor: RuleEditor, message: string): void {
   }
 }
 
-export async function saveRuleForm(): Promise<void> {
+/** A save on its way: the editor stays open until it is done, and Save pressed again adds nothing. */
+let saving: Promise<boolean> | null = null;
+
+/** Saves the open editor and closes it. False when it is refused: it stays open and says why. */
+export function saveRuleForm(): Promise<boolean> {
+  saving ??= saveEditor().finally(() => (saving = null));
+  return saving;
+}
+
+async function saveEditor(): Promise<boolean> {
   const editor = ruleEditor;
   if (!editor) {
-    return;
+    return false;
   }
   if (!editor.siteOn && !editor.appOn) {
     showEditorError(editor, "Turn on Website, App or both.");
-    return;
+    return false;
   }
   let site: AppRule | null = null;
   let app: AppRule | null = null;
@@ -370,19 +383,19 @@ export async function saveRuleForm(): Promise<void> {
       const text = editor.site.trim();
       if (!text) {
         showEditorError(editor, "Type the website's address, like netflix.com.");
-        return;
+        return false;
       }
       site = await invoke<AppRule>("resolve_rule_input", { text });
       if (site.target !== "website") {
         showEditorError(editor, "That isn't a website address. Type one like netflix.com.");
-        return;
+        return false;
       }
     }
     if (editor.appOn) {
       const text = editor.app.trim();
       if (!text) {
         showEditorError(editor, "Type the app's name, like Spotify.");
-        return;
+        return false;
       }
       // An app left as it was is still that app, even when another one shares its name.
       const own = editor.group ? groupParts(editor.group).app : undefined;
@@ -390,10 +403,10 @@ export async function saveRuleForm(): Promise<void> {
     }
   } catch (error) {
     showEditorError(editor, errorText(error));
-    return;
+    return false;
   }
   if (ruleEditor !== editor) {
-    return;
+    return false;
   }
 
   // The chip's name: what was typed, unless that was the address itself; then the site's own name.
@@ -419,53 +432,60 @@ export async function saveRuleForm(): Promise<void> {
   const moved = permanentRules
     .filter((rule) => addedKeys.has(ruleKey(rule)) && !replaced.has(ruleKey(rule)) && ruleName(rule).toLowerCase() !== name.toLowerCase())
     .map((rule) => `${rule.value} moved from ${ruleName(rule)} to ${name}`);
-  ruleEditor = null;
-  if (await saveRules(rules, Object.fromEntries(added.map((rule) => [ruleKey(rule), name]))) && moved.length) {
+  const refused = await saveRules(rules);
+  if (refused) {
+    showEditorError(editor, refused);
+    return false;
+  }
+  const unnamed = await saveRuleNames(Object.fromEntries(added.map((rule) => [ruleKey(rule), name])));
+  if (unnamed) {
+    // The list is saved, so Save again edits the chip it made.
+    editor.group = { name, rules: added };
+    paintRuleEditorHost();
+    showEditorError(editor, unnamed);
+    return false;
+  }
+  if (ruleEditor === editor) {
+    ruleEditor = null;
+  }
+  render();
+  if (moved.length) {
     showFeedback(moved.join("; "));
+  }
+  return true;
+}
+
+/** Saves the list. Why it was refused, or "" once saved; a refusal leaves the old list. */
+async function saveRules(next: AppRule[]): Promise<string> {
+  try {
+    // The timer window can add rules behind this window's back: anything in the backend's fresh
+    // list that this window never had joins the list (at the front, as the newest), and this
+    // window's own order, with its edit applied, is kept.
+    const before = new Set(permanentRules.map(ruleKey));
+    const after = new Set(next.map(ruleKey));
+    const fresh = await invoke<AppRule[]>("get_rules");
+    const concurrent = fresh.filter((rule) => !before.has(ruleKey(rule)) && !after.has(ruleKey(rule)));
+    const saved = await invoke<RulesSaved>("update_rules", { rules: [...concurrent, ...next] });
+    permanentRules = saved.rules;
+    setLastError("");
+    return "";
+  } catch (error) {
+    return errorText(error);
   }
 }
 
-/** Saves the list, then the chip names: `named` sets names for those rules, and a name whose rule
- *  is gone is dropped. */
-async function saveRules(next: AppRule[], named: Record<string, string>): Promise<boolean> {
-  const previous = cloneRules(permanentRules);
-  permanentRules = next;
-  if (!(await persistPermanentRuleChanges(previous))) {
-    return false;
-  }
+/** Saves the chip names: `named` sets names for those rules, and a name whose rule is gone is
+ *  dropped. Why it was refused, or "" once saved. */
+async function saveRuleNames(named: Record<string, string>): Promise<string> {
   const kept = new Set(permanentRules.map(ruleKey));
   const names = Object.fromEntries(
     Object.entries({ ...ruleNames, ...named }).filter(([key]) => kept.has(key)),
   );
   try {
     ruleNames = await invoke<Record<string, string>>("set_rule_names", { names });
+    return "";
   } catch (error) {
-    setLastError(errorText(error));
-  }
-  render();
-  return true;
-}
-
-/** Whether the list saved. On a failure the old list is back and the error is showing. */
-async function persistPermanentRuleChanges(previous: AppRule[]): Promise<boolean> {
-  try {
-    // The timer window can add rules behind this window's back: anything in the backend's fresh
-    // list that this window never had joins the list (at the front, as the newest), and this
-    // window's own order, with its edit applied, is kept.
-    const before = new Set(previous.map(ruleKey));
-    const after = new Set(permanentRules.map(ruleKey));
-    const fresh = await invoke<AppRule[]>("get_rules");
-    const concurrent = fresh.filter((rule) => !before.has(ruleKey(rule)) && !after.has(ruleKey(rule)));
-    const rules = [...concurrent, ...permanentRules];
-    const saved = await invoke<RulesSaved>("update_rules", { rules });
-    permanentRules = saved.rules;
-    setLastError("");
-    return true;
-  } catch (error) {
-    permanentRules = previous;
-    setLastError(errorText(error));
-    render();
-    return false;
+    return errorText(error);
   }
 }
 

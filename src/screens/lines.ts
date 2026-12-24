@@ -489,7 +489,8 @@ export function leaveVoiceScreen(): void {
   releaseVoiceWorker();
 }
 
-/** Edits the line library and saves it. A failed save puts the library back and redraws. */
+/** Edits the line library and saves it. A failed save puts the library back and
+ *  says why; an open popup keeps what was typed. */
 async function editLibrary(mutate: () => void): Promise<boolean> {
   const backup = {
     customPhrases: customPhrases.map((phrase) => ({ ...phrase })),
@@ -514,9 +515,9 @@ async function editLibrary(mutate: () => void): Promise<boolean> {
     setVoiceError("");
     return true;
   } catch (error) {
-    setVoiceError(errorText(error));
+    showProblem(errorText(error));
     ({ customPhrases, customPhraseSets, phraseOverrides, hiddenPhrases } = backup);
-    render();
+    paintClipsPanel();
     return false;
   }
 }

@@ -16,6 +16,7 @@ const cards = await import("../src/core/cards.ts");
 const webcam = await import("../src/screens/webcam.ts");
 const home = await import("../src/screens/home.ts");
 const trends = await import("../src/screens/trends.ts");
+const settingsPage = await import("../src/screens/settings.ts");
 const { addDaysKey, dayKey } = await import("../src/core/format.ts");
 
 const nothing = () => {};
@@ -422,4 +423,70 @@ test("the card comes back with the next reminder when Back to my task didn't tak
   assert.equal(on(3, phone), false);
   assert.equal(on(4, phone), true, "the phone is still out at the next reminder");
   state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+});
+
+test("a save that is refused says so where the user is, and keeps what was typed", async () => {
+  await voicePage();
+  const refuse = () => {
+    throw "The disk is full.";
+  };
+  Object.assign(backend, {
+    get_rules: () => [], resolve_app_input: ({ text }) => ({ target: "app", value: text }), update_rules: refuse, check_app_update: refuse,
+    open_problem_form: refuse, update_phrase_library: refuse, update_settings: refuse, start_voice_model_download: refuse, app_version: () => "1.0.0", system_line: () => "Windows",
+  });
+  const red = async (act) => {
+    dom.showFeedback("");
+    await act();
+    return toast().problem ? toast().text : "";
+  };
+  await typeName("Steam");
+  await rules.saveRuleForm();
+  const editor = [rules.ruleEditor?.name, rules.ruleEditor?.error];
+  rules.setPermanentRules([{ target: "app", value: "Steam" }]);
+  await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
+  await rules.handleRuleAction({ dataset: { ruleAction: "delete" } });
+  lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back to it." });
+  assert.deepEqual(
+    {
+      editor,
+      deleting: await red(() => rules.handleRuleAction({ dataset: { ruleAction: "delete" } })),
+      updates: await red(() => settingsPage.settingsAction("check-app-update")),
+      problemForm: await red(() => settingsPage.settingsAction("report-problem")),
+      line: [await red(() => lines.linesAction("save-line")), lines.phraseEditor?.text],
+      voice: await red(() => voice.updateSelectedVoice("none")),
+      engine: await red(() => voice.voiceAction("download-model-pack")),
+    },
+    {
+      editor: ["Steam", "The disk is full."],
+      deleting: "The disk is full.",
+      updates: "The disk is full.",
+      problemForm: "The disk is full.",
+      line: ["The disk is full.", "Back to it."],
+      voice: "The disk is full.",
+      engine: "The disk is full.",
+    },
+  );
+  assert.deepEqual(rules.permanentRules, [{ target: "app", value: "Steam" }], "the distraction is still there");
+  lines.setPhraseEditor(null);
+});
+
+test("a distraction whose name is refused keeps its editor, and Save again finishes it", async () => {
+  rules.setPermanentRules([]);
+  rules.setRuleNames({});
+  backend.resolve_app_input = ({ text }) => ({ target: "app", value: text });
+  backend.get_rules = () => [];
+  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.set_rule_names = () => {
+    throw "The disk is full.";
+  };
+  await typeName("Steam");
+  rules.ruleEditorInput({ id: "rule-app", value: "steamwebhelper" });
+  await rules.saveRuleForm();
+  assert.deepEqual([rules.ruleEditor?.name, rules.ruleEditor?.error], ["Steam", "The disk is full."]);
+  backend.set_rule_names = ({ names }) => names;
+  dom.showFeedback("");
+  await rules.saveRuleForm();
+  assert.equal(rules.ruleEditor, null);
+  assert.deepEqual(rules.distractions(), [{ name: "Steam", rules: [{ target: "app", value: "steamwebhelper" }] }]);
+  assert.equal(toast().text, "", "nothing moved");
 });
