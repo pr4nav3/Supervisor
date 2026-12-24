@@ -79,14 +79,22 @@ impl FocusEngine {
             let before = self
                 .left
                 .take()
-                .filter(|left| elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds);
+                .filter(|left| elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds)
+                // Allowed or taken off the list since: its time was not a distraction after all.
+                .filter(|left| self.matching_rule(&left.place).is_some());
             let (back, left) = if self.matching_rule(activity).is_none() {
                 (None, just_left.or(before))
             } else if before.as_ref().is_some_and(|left| left.place.same_place(activity)) {
                 (before, just_left)
             } else {
                 match just_left.or(before) {
-                    Some(left) if !left.nudged_here => (Some(left), None),
+                    // A clock already past the wait ran while muted: it owes this place nothing.
+                    Some(left)
+                        if !left.nudged_here
+                            && elapsed_seconds(left.left_at, left.window_started_at) < self.config.nudge_after_seconds =>
+                    {
+                        (Some(left), None)
+                    }
                     left => (None, left),
                 }
             };
@@ -831,6 +839,29 @@ mod tests {
         observe(&mut engine, &Activity::app("Code"), 0.0, 13);
         observe(&mut engine, &Activity::app("Slack"), 0.0, 30);
         assert_eq!(observe(&mut engine, &youtube, 0.0, 50).seconds_on_current_window, 0);
+    }
+
+    #[test]
+    fn time_on_a_site_since_allowed_does_not_count_toward_the_next() {
+        let mut engine = test_engine(vec![AppRule::website("youtube.com"), AppRule::website("reddit.com")]);
+        observe(&mut engine, &Activity::website("chrome", "youtube.com"), 0.0, 0);
+        observe(&mut engine, &Activity::website("chrome", "youtube.com"), 0.0, 9);
+        observe(&mut engine, &Activity::app("Code"), 0.0, 10);
+        engine.set_exceptions(vec![AppRule::website("youtube.com")]);
+        assert_eq!(observe(&mut engine, &Activity::website("chrome", "reddit.com"), 0.0, 12).seconds_on_current_window, 0);
+    }
+
+    #[test]
+    fn time_spent_muted_brings_no_reminder_the_moment_another_site_opens() {
+        let mut engine = test_engine(vec![AppRule::website("youtube.com"), AppRule::website("reddit.com")]);
+        engine.set_muted(true);
+        observe(&mut engine, &Activity::website("chrome", "youtube.com"), 0.0, 0);
+        observe(&mut engine, &Activity::website("chrome", "youtube.com"), 0.0, 40);
+        observe(&mut engine, &Activity::app("Code"), 0.0, 41);
+        engine.set_muted(false);
+        let reddit = Activity::website("chrome", "reddit.com");
+        assert!(!observe(&mut engine, &reddit, 0.0, 45).should_nudge);
+        assert!(observe(&mut engine, &reddit, 0.0, 55).should_nudge);
     }
 
     fn test_engine(rules: Vec<AppRule>) -> FocusEngine {
