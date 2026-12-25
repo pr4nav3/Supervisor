@@ -59,7 +59,7 @@ python evaluate.py presence stock=data/yolo26s-stock.onnx heldB=runs/heldB/epoch
 
 | Source | Use | Licence |
 |---|---|---|
-| [Online Proctoring System](https://universe.roboflow.com/project-2morrow-software-limited/online-proctoring-system-x27ou), Project 2morrow | train, val | CC BY 4.0 |
+| [Online Proctoring System](https://universe.roboflow.com/project-2morrow-software-limited/online-proctoring-system-x27ou), Project 2morrow | train, val | CC BY 4.0 on Universe, but "Private" in the export's `data.yaml`: to be settled before the weights are published |
 | [laptop and phone detection](https://universe.roboflow.com/detection-gbx6c/laptop-and-phone-detection), relabelled by eye (`desk-labels.csv`) | desk test (the app's own view) | CC BY 4.0 |
 | [Open Images V7](https://storage.googleapis.com/openimages/web/index.html), mobile phones and look-alikes (validation and test splits) | train, val | annotations CC BY 4.0, images CC BY 2.0 |
 | [COCO](https://cocodataset.org) train2017: every photo with a phone, photos of look-alikes and of people, hard negatives | train, val | CC BY 4.0 |
@@ -119,7 +119,7 @@ Neither cleaner labels nor more, or more targeted, pictures of what is not a pho
 
 ### Judged in the desk view instead
 
-The checks above hold every model to the stock model's false-alarm rate on COCO photos of people, which the app never sees. Held instead to its false-alarm rate on desk-webcam frames, the picture changes. The threshold comes from the proctoring validation frames (the only desk-webcam frames outside the test): the one at which a model raises as many false alarms on the 646 no-phone frames as the stock model does at 0.15. Run B at round 8 gets 0.36 there, its 0.7 blend 0.25; the test was not touched to choose them. Through the app's detector path on CPU:
+The checks above hold every model to the stock model's false-alarm rate on COCO photos of people, which the app never sees. Held instead to its false-alarm rate on desk-webcam frames, the picture changes. The threshold comes from the proctoring validation frames (the only desk-webcam frames outside the test): the one at which a model raises as many false alarms on the 646 no-phone frames as the stock model does at 0.15. Run B at round 8 gets 0.36 there, its 0.7 blend 0.25; the thresholds did not use the test. The choice of run B did: twelve models were scored on the desk test before it was picked, so its desk numbers flatter it. Through the app's detector path on CPU:
 
 | | stock at 0.15 | run B round 8 at 0.36 | its 0.7 blend at 0.25 |
 |---|---|---|---|
@@ -310,7 +310,9 @@ python verifier.py rule3 ft168v2-s0 ft168v2-avg det=heldI
 ../../.venv-webcam/Scripts/python score_desk.py data/desk-own/<date-time>   # a desk test of your own (record_desk.py)
 ```
 
-Tests, scored once, against the shipped detector alone at 0.24 (exact McNemar):
+Development tests: this set-up was scored on them once, but earlier runs were scored on the same pictures many
+times and choices were made from them, so none of them is unseen. Against the shipped detector alone at 0.24
+(exact McNemar, which treats related frames as independent, so the p-values are too small):
 
 | Test (pictures) | shipped | new | p |
 |---|---|---|---|
@@ -318,10 +320,13 @@ Tests, scored once, against the shipped detector alone at 0.24 (exact McNemar):
 | Held phones (301) / look-alikes (417) | 270 / 48 | 290 / 26 | 2e-4 / 0.003 |
 | Pens (149) / earbuds cases (20) / earbuds (31) | 9 / 10 / 7 | 3 / 3 / 6 | |
 | Everyday look-alikes, tablets aside (1,559) / tablets (26) | 117 / 19 | 41 / 13 | 1e-13 / 0.11 |
-| Fresh phones (186) / false alarms (236) | 130 / 2 | 159 / 4 | 2e-6 / 0.62 |
+| Fresh phones (186) / false alarms (236) | 137 / 2 | 159 / 4 | 1e-4 / 0.62 |
 | Proctoring phones (114) / false alarms (653) | 77 / 20 | 103 / 7 | 3e-6 / 0.019 |
 | Roboflow coco605 phones (210) / false alarms (395) | 146 / 17 | 167 / 22 | 5e-4 / 0.36 |
 | Reminder replay: episodes (114), 1 s+ (18), false switch-ons | 30, 13, 0 | 41, 15, 0 | |
+
+The fresh row was corrected on 2026-12-25: it had said 130, because the old detector's boxes away from the labelled
+phone were dropped and the new set-up's were not.
 
 The phone check learned earbuds cases from one case (15 pictures) and no hand-held remote; remote
 controls appear only as COCO and Open Images pictures.
