@@ -849,11 +849,15 @@ pub(crate) fn guarded(name: &str, body: impl FnOnce()) {
     }
 }
 
+/// A development build keeps its own history. It shares the installed app's data folder, and a newer
+/// history file is one the installed version can no longer save to.
+const HISTORY_FILE: &str = if cfg!(debug_assertions) { "sessions-dev.db" } else { "sessions.db" };
+
 fn database_path(app: &tauri::App) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map_err(|error| error.to_string())
-        .map(|dir| dir.join("sessions.db"))
+        .map(|dir| dir.join(HISTORY_FILE))
 }
 
 /// A release build has no console, so every `eprintln!` (and the webcam worker's stderr, which
