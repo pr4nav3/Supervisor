@@ -7,7 +7,9 @@ Nothing here shows a picture or uses the network; it prints counts only.
 
 Shipped: models/yolo26s.onnx (sha256 c43ce2bd...), a frame has a phone when a phone box reaches 0.24.
 New: the worker as it is now (run_tracker.py), models/phone_detector.onnx with the phone check at its
-frozen numbers. Each picture goes through the same rule as in the app, 3 of the last 5 checks to turn the
+frozen numbers.
+Stock and stock+check: the untrained YOLO26s (data/yolo26s-stock.onnx), alone at its old 0.15 and with our
+phone check. They show what the training added and decide no mark. Each picture goes through the same rule as in the app, 3 of the last 5 checks to turn the
 reminder on and 2 clear ones to turn it off (labels.py), at the worker's pace: a check every half second,
 five a second while any of the last five checks saw a phone (the pace after a check is chosen before it,
 as in run_tracker, so a first hit still waits out the half second). Pictures were taken five a second, so the
@@ -60,6 +62,8 @@ from labels import TrackerState  # noqa: E402
 SHIPPED = "yolo26s.onnx"
 SHIPPED_SHA256 = "c43ce2bdc94bc8ed8c4feccf4d3dee953838aff98ef877894963d624e22fb5ed"
 SHIPPED_SCORE = 0.24
+STOCK = HERE / "data" / "yolo26s-stock.onnx"
+STOCK_SCORE = 0.15  # the app's threshold while it shipped the stock model
 IDLE_FPS = 2.0  # run_tracker's --fps default, the app's watch rate
 NOTHING_HELD = "none"
 
@@ -189,7 +193,7 @@ def report(view: str, rows: list[dict], steps: list[StepResult], models: list[st
     c = counts(rows)
     print(f"\n{view} pass: {c['pictures']} pictures, {c['scored']} scored; left out: {c['changing over']} changing over, "
           f"{c['not looked over']} not looked over, {c['not sure']} not sure")
-    print("  step                 kind           scored (phone/none)   " + "   ".join(f"{m:>8}" for m in models))
+    print("  step                 kind           scored (phone/none)   " + "   ".join(f"{m:>11}" for m in models))
     for s in steps:
         if s.kind == "phone":
             cells = ["noticed" if s.on_phone[m] else "missed" for m in models] if s.scored_phone else ["-"] * len(models)
@@ -198,7 +202,7 @@ def report(view: str, rows: list[dict], steps: list[StepResult], models: list[st
         extra = ""
         if s.kind == "phone" and s.scored_none and any(s.on_none[m] for m in models):
             extra = "  (on with the phone out of view: " + ", ".join(m for m in models if s.on_none[m]) + ")"
-        print(f"  {s.step:20} {s.kind:14} {s.scored_phone:5}/{s.scored_none:<5}            " + "   ".join(f"{x:>8}" for x in cells) + extra)
+        print(f"  {s.step:20} {s.kind:14} {s.scored_phone:5}/{s.scored_none:<5}            " + "   ".join(f"{x:>11}" for x in cells) + extra)
     t = {m: tally(steps, m) for m in models}
     for key in ("phone steps noticed", "other object steps set off", "nothing held steps set off"):
         total = t[models[0]][key.replace(" noticed", "").replace(" set off", "")]
@@ -214,7 +218,7 @@ def report(view: str, rows: list[dict], steps: list[StepResult], models: list[st
 
 
 def phone_finders(device: str) -> dict[str, Callable]:
-    """Frame -> phone seen this check, for the shipped detector and for the worker as it is now."""
+    """Frame -> phone seen this check, for the shipped detector, the worker as it is now, and stock without and with the check."""
     import run_tracker as rt
     from detectors import CELL_PHONE_CLASS, UltralyticsYoloDetector
     from download_models import DETECTOR, VERIFIER, verify_models
@@ -225,10 +229,18 @@ def phone_finders(device: str) -> dict[str, Callable]:
     paths = verify_models()
     shipped = UltralyticsYoloDetector(shipped_path, SHIPPED_SCORE, rt.PERSON_SCORE, threads=rt.THREADS, device=device)
     detector = UltralyticsYoloDetector(paths[DETECTOR], rt.PHONE_FLOOR, rt.PERSON_SCORE, threads=rt.THREADS, device=device)
+    stock = UltralyticsYoloDetector(STOCK, STOCK_SCORE, rt.PERSON_SCORE, threads=rt.THREADS, device=device)
+    stock_low = UltralyticsYoloDetector(STOCK, rt.PHONE_FLOOR, rt.PERSON_SCORE, threads=rt.THREADS, device=device)
     check = rt.load_phone_check(paths[VERIFIER], device)
+
+    def phones(det, frame):
+        return [b for b in det.detect(frame) if b.class_id == CELL_PHONE_CLASS]
+
     return {
-        "shipped": lambda frame: any(b.class_id == CELL_PHONE_CLASS for b in shipped.detect(frame)),
-        "new": lambda frame: bool(check.check(frame, [b for b in detector.detect(frame) if b.class_id == CELL_PHONE_CLASS])),
+        "shipped": lambda frame: bool(phones(shipped, frame)),
+        "new": lambda frame: bool(check.check(frame, phones(detector, frame))),
+        "stock": lambda frame: bool(phones(stock, frame)),
+        "stock+check": lambda frame: bool(check.check(frame, phones(stock_low, frame))),
     }
 
 
