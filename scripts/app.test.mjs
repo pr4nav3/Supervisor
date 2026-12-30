@@ -379,6 +379,23 @@ test("a voice sample and a reminder cut each other off without mixing up", async
   }
 });
 
+test("a reminder's card stops saying it speaks when a voice sample is played over it", async () => {
+  const playing = slowAudio(1);
+  const cards = [];
+  backend["plugin:event|emit"] = ({ payload }) => void cards.push(payload.speaking);
+  await voice.playLine({ clip_id: "1", phrase_id: "x", path: "line.wav" }, "nudge");
+  assert.equal(cards.at(-1), true);
+  await press("sample.wav");
+  await wait(5);
+  assert.equal(cards.at(-1), false);
+  // The card's replay plays what this holds: the reminder's own line, not the sample.
+  assert.equal(voice.nudgeAudio.url, "line.wav");
+  voice.stopClip();
+  await wait(5);
+  assert.equal(playing.size, 0);
+  delete backend["plugin:event|emit"];
+});
+
 test("nothing plays into a new recording", async () => {
   const playing = slowAudio(0);
   backend["plugin:event|emit"] = nothing;
