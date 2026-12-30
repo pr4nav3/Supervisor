@@ -898,7 +898,9 @@ export async function saveAppEdit(): Promise<void> {
     paintModalLayer();
     return;
   }
-  appEdit = null;
+  if (appEdit === edit) {
+    appEdit = null;
+  }
   paintModalLayer();
   if (lastError) {
     render(); // the banner over the page: one of the reads just above failed

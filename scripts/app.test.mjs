@@ -881,6 +881,23 @@ test("a deleted session's number given to the next one doesn't hide its report a
   assert.equal(await remove(12), "11");
 });
 
+test("a save that finishes leaves another app's popup open", async () => {
+  const popup = (key) => ({ kind: "app", key, label: key, name: key, address: key, distraction: false, wasDistraction: true, sessionIds: [7], listable: true, allowed: false, error: "" });
+  let finish;
+  backend.get_rules = () => [];
+  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.reclassify_session_app = () => new Promise((done) => (finish = () => done({ id: 7 })));
+  history.setAppEdit(popup("code"));
+  const saving = history.saveAppEdit();
+  await new Promise((done) => setImmediate(done));
+  const second = popup("slack");
+  history.setAppEdit(second);
+  finish();
+  await saving;
+  assert.equal(history.appEdit, second);
+  history.setAppEdit(null);
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
