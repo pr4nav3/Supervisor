@@ -1056,7 +1056,6 @@ async function deleteVoiceFilesOnly(): Promise<void> {
   await runVoiceBusy("delete-voice", async () => {
     const profile = await invoke<VoiceProfileSummary>("delete_voice_profile_clips", { profileId });
     upsertProfile(profile);
-    await refreshVoiceStatus(false);
     stopVoicePreview();
     voiceDeleteTargetId = null;
     if (draft.voiceId === voiceOptionId(profileId)) {
