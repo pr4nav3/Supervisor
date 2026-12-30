@@ -1796,6 +1796,11 @@ fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: boo
     // mix pixel sizes, landing the card on the wrong screen or off it.
     #[cfg(target_os = "macos")]
     if let Some(area) = mac_work_area_under_pointer(app) {
+        // The size first: the window keeps the one it was built with until told otherwise.
+        let height = height + titlebar_inset(&window);
+        window
+            .set_size(tauri::LogicalSize::new(width, height))
+            .map_err(|error| error.to_string())?;
         // Never above or left of the display: a card taller than a short screen keeps its top.
         let (x, y) = if center {
             (area.x + ((area.width - width) / 2.0).max(0.0), area.y + ((area.height - height) / 2.0).max(0.0))
