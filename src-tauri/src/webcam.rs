@@ -38,7 +38,6 @@ pub struct WebcamFrame {
     pub phone_in_frame: bool,
     #[serde(default)]
     pub jpeg: String,
-    #[serde(default)]
     pub error: Option<String>,
     /// False on a preview picture sent between detections: the labels are the last detection's.
     #[serde(default = "yes")]
