@@ -75,7 +75,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26, app: after, accessibility: granted, scenarios: card_buttons card_over_full_screen floats }
+          - { os: macos-26, app: after, accessibility: missing, scenarios: launch first_moments }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: &drive
@@ -116,7 +116,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: card_buttons card_over_full_screen floats }
+          - { os: macos-26-intel, app: after, accessibility: missing, scenarios: launch first_moments }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: *drive

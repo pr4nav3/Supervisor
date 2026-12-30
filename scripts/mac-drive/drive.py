@@ -176,7 +176,7 @@ class App:
 
     def record(self, name, verdict, detail, step=None):
         self.results.append({"check": name, "verdict": verdict, "detail": detail, "step": step})
-        self.log(verdict.upper(), name, "|", json.dumps(detail, default=str)[:600])
+        self.log(verdict.upper(), name, "|", json.dumps(detail, default=str)[:2500])
         (self.out / "results.json").write_text(json.dumps(self.results, indent=1, default=str), encoding="utf-8")
 
     def check(self, name, test):
@@ -295,7 +295,7 @@ class Mac(App):
         subprocess.run(["open", "-n", str(self.app), "--env", f"SUPERVISOR_AUTOMATION={self.hook}",
                         "--stderr", str(self.stderr)], check=True, timeout=60)
         self.wait("the main window", self.main_window, 40)
-        self.shown_after = round(time.time() - opened, 1)
+        self.opened, self.shown_after = opened, round(time.time() - opened, 1)
         self.wait("the app to answer", lambda: self.js("return document.readyState") == "complete", 40)
 
     def skip_first_run(self):
@@ -428,6 +428,13 @@ def launch(mac):
             raise Failed(f"{after:.0f} s since the last input after moving the mouse; every session here would read Away")
         return {"seconds without input before": before, "after": after}
     mac.check("the harness can stand in for a person at the Mac", attended)
+    def note_calls(name):
+        """When the page began, counted from `open`, and when each of its calls to the app went out
+        and came back, counted from the page's beginning."""
+        seen = mac.js("return { began: performance.timeOrigin, calls: performance.getEntriesByType('resource').filter((entry) => entry.name.startsWith('ipc:'))"
+                      ".slice(0, 45).map((entry) => [decodeURIComponent(entry.name.split('/').pop()), Math.round(entry.startTime), Math.round(entry.responseEnd)]) }")
+        mac.note(name, {"page began ms after open": round(seen["began"] - mac.opened * 1000), "calls": seen["calls"]})
+
     def drawn(name):
         times = mac.js("const paint = performance.getEntriesByType('paint')[0]; const page = performance.getEntriesByType('navigation')[0];"
                        "return { page_ready_ms: Math.round(page?.domContentLoadedEventEnd ?? -1), first_paint_ms: Math.round(paint?.startTime ?? -1) }")
@@ -443,6 +450,7 @@ def launch(mac):
             return times
         mac.check(name, in_time)
     drawn("the main window is shown once its page has drawn")
+    note_calls("the first launch, call by call")
     mac.check("the first launch opens Getting started", lambda: mac.wait(
         "Getting started", lambda: mac.text("#first-run-title"), 15))
 
@@ -477,6 +485,7 @@ def launch(mac):
     mac.stop()
     mac.start()
     drawn("so it is at a second launch, with everything in memory")
+    note_calls("the second launch, call by call")
 
 
 BLANK = 0.97
