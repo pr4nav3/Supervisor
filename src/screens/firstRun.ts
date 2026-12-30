@@ -382,25 +382,6 @@ async function startPractice(): Promise<void> {
   render();
 }
 
-/** Stops the practice and removes it from History; once it caught something, on to the end. */
-async function endPractice(): Promise<void> {
-  const run = practice;
-  if (!run) {
-    return;
-  }
-  practice = null;
-  practiceIds.add(run.id);
-  practiceQuietUntil = Date.now() + 5000;
-  if (run.caught) {
-    firstRunStep = "done";
-    localStorage.setItem(FIRST_RUN_KEY, "1");
-  }
-  if (snapshot?.current?.id === run.id) {
-    await invokeSnapshot("stop_session", undefined, false);
-  }
-  await discardPractice(run.id);
-}
-
 export async function discardPractice(id: number): Promise<void> {
   practiceIds.add(id);
   knownHistoryIds.add(id);
@@ -447,7 +428,10 @@ export async function firstRunAction(action: string): Promise<void> {
   }
 
   if (action === "first-run-end-practice") {
-    await endPractice();
+    // applySnapshot sees the practice gone, and tidies up after it.
+    if (practice) {
+      await invokeSnapshot("stop_session", undefined, false);
+    }
     paintFirstRun();
     return;
   }

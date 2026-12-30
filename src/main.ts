@@ -337,7 +337,8 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   if (!next.current) {
     setQuitConfirmOpen(false);
   }
-  // The practice ended without the first run ending it (End session, or it ran out).
+  // The practice ended: End practice, its reminder answered, End session, or it ran out. Once it
+  // caught something, on to the last step.
   if (practice && next.current?.id !== practice.id) {
     const run = practice;
     setPractice(null);
