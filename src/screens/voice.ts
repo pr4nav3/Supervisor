@@ -1422,7 +1422,7 @@ const waveformFailed = new Set<string>();
 export function bindVoiceWaveforms(root: ParentNode = document): void {
   root.querySelectorAll<HTMLCanvasElement>("canvas[data-wave-path]").forEach((canvas) => {
     const path = canvas.dataset.wavePath ?? "";
-    const bars = Number(canvas.dataset.waveBars) || 11;
+    const bars = Number(canvas.dataset.waveBars);
     if (!path || waveformFailed.has(path)) {
       return;
     }
@@ -1502,7 +1502,7 @@ async function fillWaveform(
 
 function peaksForCanvas(canvas: HTMLCanvasElement): number[] | null {
   const path = canvas.dataset.wavePath ?? "";
-  const bars = Number(canvas.dataset.waveBars) || 11;
+  const bars = Number(canvas.dataset.waveBars);
   return waveformPeaks.get(`${path}:${bars}`) ?? null;
 }
 
@@ -1564,8 +1564,8 @@ function drawWaveform(canvas: HTMLCanvasElement, peaks: number[], progress: numb
   const barWidth = Math.max(1, (width - gap * (peaks.length - 1)) / peaks.length);
   const playedUntil = timed ? progress * peaks.length : peaks.length;
   const ink = getComputedStyle(canvas).color;
-  const played = getComputedStyle(document.documentElement).getPropertyValue("--sv-green").trim() || "#a8eb37";
-  const rest = getComputedStyle(document.documentElement).getPropertyValue("--sv-muted").trim() || "#8d8a80";
+  const played = getComputedStyle(document.documentElement).getPropertyValue("--sv-green").trim();
+  const rest = getComputedStyle(document.documentElement).getPropertyValue("--sv-muted").trim();
   peaks.forEach((peak, index) => {
     const barHeight = Math.max(3, peak * (height - 4));
     const x = index * (barWidth + gap);
@@ -1641,7 +1641,7 @@ export function isCustomTone(tone: VoiceTone): boolean {
 function profileTone(profile: VoiceProfileSummary | null): VoiceTone {
   const tones = phraseToneOrder();
   const saved = profile?.tone;
-  return (saved && tones.find((tone) => sameTone(tone, saved))) || tones[0] || toneOrder[0];
+  return (saved && tones.find((tone) => sameTone(tone, saved))) || tones[0];
 }
 
 export function voiceTone(voice: VoiceOption): VoiceTone {

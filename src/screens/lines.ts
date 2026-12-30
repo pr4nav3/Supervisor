@@ -667,7 +667,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
   const reference = profile?.reference_path;
   const lock = clipGenerateLockTitle(voice);
   if (lock || !profile || !reference) {
-    showProblem(lock || "Pick one of your recorded voices first.");
+    showProblem(lock);
     return false;
   }
   dismissVoiceInfo();

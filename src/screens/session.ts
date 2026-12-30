@@ -354,7 +354,7 @@ async function saveSessionReview(): Promise<void> {
   review.saving = true;
   keepTypedName(review, document);
   try {
-    for (const item of review.items.filter((item) => item.name.trim() && item.name !== item.label)) {
+    for (const item of review.items.filter((item) => item.name !== item.label)) {
       if (item.kind === "website") {
         setSiteNames(await invoke<Record<string, string>>("set_site_name", { key: item.key, name: item.name }));
       } else {

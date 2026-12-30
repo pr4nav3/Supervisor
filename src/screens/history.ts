@@ -345,7 +345,7 @@ const PICKER_GRID_DAYS = 42;
 /** A month of days, shaded by focused time, with the viewed week outlined; a click picks that
  * day's week. */
 function renderWeekPicker(weekStart: string, oldestMonday: string): string {
-  const month = pickerMonth || monthKey(weekStart);
+  const month = pickerMonth;
   const today = dayKey(new Date());
   const currentMonth = monthKey(today);
   const weekEnd = addDaysKey(weekStart, 6);
@@ -396,7 +396,7 @@ function renderWeekPicker(weekStart: string, oldestMonday: string): string {
 
 /** Loads the days with sessions for the month the picker shows. */
 async function loadPickerDays(): Promise<void> {
-  const month = pickerMonth || monthKey(historyWeekStart || thisMondayKey());
+  const month = pickerMonth;
   const start = mondayKey(month);
   const request = ++pickerRequest;
   try {
@@ -492,9 +492,9 @@ function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: b
   const current = weekStart === thisMondayKey();
   const todayIndex = (new Date().getDay() + 6) % 7;
   let value = "—";
-  let caption = "Nothing to compare";
+  let caption = "";
   if (!recap) {
-    caption = "";
+    // Still being read: a dash alone.
   } else if (weeks.length === 0 && !trends.has_earlier) {
     value = "No weeks yet";
     caption = "Finish a session and this week starts the chart.";
@@ -505,7 +505,7 @@ function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: b
   } else if (previous.session_count === 0 && recap.session_count === 0) {
     value = "Quiet";
     caption = current ? "no sessions this week or last" : "no sessions either week";
-  } else if (recap && previous && (previous.session_count > 0 || recap.session_count > 0)) {
+  } else {
     const before = current && todayIndex < 6 ? focusThrough(previousStart, todayIndex) : previous.focus_seconds;
     // A running week is measured against last week up to the same weekday; "so far" says so.
     const against = current ? "last week" : "the week before";
@@ -702,7 +702,7 @@ export function renderAppColumns(apps: RecapApp[], sessionId: number | null, per
 
 /** One line per app or site: its name and its time. A real app or site is a quiet button that
  *  opens its popup (see AppEdit); `sessionId` is the report's session, or null for the week. */
-function renderAppRows(items: RecapApp[], sessionId: number | null, allowed = new Set<string>()): string {
+function renderAppRows(items: RecapApp[], sessionId: number | null, allowed: Set<string>): string {
   return items
     .map((app) => {
       const tone = app.group === "Distractions" ? "is-distraction" : "";
@@ -907,7 +907,7 @@ export async function saveAppEdit(): Promise<void> {
 
 /** The report's bar in miniature: each run of a state at its real place and length, gaps left bare. */
 function renderMiniTimeline(item: SessionSummary): string {
-  const segments = item.segments ?? [];
+  const segments = item.segments;
   const end = segments.reduce((max, segment) => Math.max(max, segment.started_offset_seconds + segment.seconds), 0);
   const total = Math.max(item.duration_seconds, end, 1);
   return `

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AppRule, CapturePermissions, CurrentSession, RuleTarget } from "../core/types";
-import { appView, errorText, escapeHtml, modal, toggle } from "../core/dom";
+import { errorText, escapeHtml, modal, toggle } from "../core/dom";
 import {
   draft, history, knownHistoryIds, setActiveTab, setLastError,
   settings, snapshot,
@@ -187,7 +187,7 @@ function practiceVoiceName(): string | null {
 }
 
 export function renderFirstRun(): string {
-  if (!firstRunOpen || appView !== "main") {
+  if (!firstRunOpen) {
     return "";
   }
   const steps = firstRunSteps();
