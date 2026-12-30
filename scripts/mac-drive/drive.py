@@ -304,6 +304,14 @@ class Mac(App):
         self.wait("the main window", self.main_window, 40)
         self.opened, self.shown_after = opened, round(time.time() - opened, 1)
         self.wait("the app to answer", lambda: self.js("return document.readyState") == "complete", 40)
+        self.put_away_the_question()
+
+    def put_away_the_question(self):
+        """Without the permission macOS asks for it, in a window over everything that waits for an
+        answer nobody here gives. Seen, it is put away; whatever is judged under it, `clear` refuses."""
+        time.sleep(1)
+        subprocess.run(["pkill", "-f", "universalAccessAuthWarn"])
+        time.sleep(0.5)
 
     def skip_first_run(self):
         self.js("document.querySelector('[data-action=\"first-run-skip\"]')?.click()")
@@ -577,6 +585,7 @@ def permission_changes(mac):
         change(str(mac.app), "Accessibility")
         # A row written by hand is announced to nobody; this is what running apps listen for.
         mac.look("announce", "com.apple.accessibility.api")
+        mac.put_away_the_question()
         started = time.time()
         try:
             says(wanted)
@@ -1017,8 +1026,10 @@ def card_when_hidden(mac):
         open_stage(mac)
         card = card_up(mac, "Neutral")
         equal(mac.front(), "Neutral", "the app in front")
-        return {**card, "the main window came back too": bool(mac.main_window())}
-    mac.check("a reminder card with Supervisor hidden", over)
+        return card
+    if mac.check("a reminder card with Supervisor hidden", over):
+        mac.check("the card leaves Supervisor's main window hidden", lambda: equal(
+            bool(mac.main_window()), False, "the main window back on the screen"))
     mac.end_session()
     close("Neutral")
 
@@ -1311,7 +1322,7 @@ def serve_stand_ins(mac):
 
 # What draws the system's own questions. One of them in the middle of the screen spoils the
 # pictures and takes the keyboard, so nothing under it is judged.
-DIALOGS = ("SecurityAgent", "UserNotificationCenter", "CoreServicesUIAgent")
+DIALOGS = ("SecurityAgent", "UserNotificationCenter", "CoreServicesUIAgent", "universalAccessAuthWarn")
 
 
 def clear(mac):
