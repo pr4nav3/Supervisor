@@ -40,7 +40,7 @@ jobs:
           cache: pip
           cache-dependency-path: webcam_worker/requirements.txt
       - run: pip install -r webcam_worker/requirements.txt
-      - run: python -m unittest discover -s webcam_worker && python -m unittest scripts/test_build_voice_runtime_manifest.py scripts/test_updater_manifest.py
+      - run: python -m unittest discover -s webcam_worker && python -m unittest discover -s webcam_worker/train && python -m unittest scripts/test_build_voice_runtime_manifest.py scripts/test_updater_manifest.py scripts/test_install_mac.py scripts/test_make_starter_clips.py
       - name: Bundle the debug app (macOS)
         if: runner.os == 'macOS'
         run: npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}'
