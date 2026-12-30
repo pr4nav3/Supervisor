@@ -560,6 +560,8 @@ def permission_changes(mac):
         time.sleep(3)
         change(str(mac.stage_app), "Accessibility")
         change(str(mac.app), "Accessibility")
+        # A row written by hand is announced to nobody; this is what running apps listen for.
+        mac.look("announce", "com.apple.accessibility.api")
         started = time.time()
         try:
             says(wanted)
@@ -589,8 +591,11 @@ def permission_changes(mac):
         mac.check("and given back", given)
     else:
         mac.check("the permission given during a session is noticed", given)
-        # Left as this run found it.
+        # Left as this run found it, and started again: a running app may go on reading "granted".
         grant.revoke(str(mac.app), "Accessibility")
+        mac.stop()
+        mac.start()
+        says("missing")
     mac.end_session()
 
 
@@ -810,7 +815,9 @@ def chrome_opened(mac):
     whether to open it. True once Chrome has a window; anything it shows before that is no
     finding about Supervisor."""
     # Not waited for: `open` itself comes back only once the question is answered.
-    subprocess.Popen(["open", "-g", "-a", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check"])
+    # The stand-in sites are plain http, which Chrome otherwise covers with a warning of its own.
+    subprocess.Popen(["open", "-g", "-a", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check",
+                      "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable,HttpsFirstDialogUi"])
     until = time.time() + 240
     while time.time() < until:
         if any(w["app"] == "Google Chrome" and w["w"] > 300 for w in mac.windows()):
@@ -834,6 +841,9 @@ def sites(mac, browser="Safari"):
         site the app knows by title."""
         mac.start_session(SITE)
         visit(browser, DISTRACTION)
+        time.sleep(4)
+        if browser != "Safari" and any(w["app"] == browser and 300 < w["w"] < 600 for w in mac.windows()):
+            raise RuntimeError(f"not tested: {browser} put a question of its own over the page")
         seen = mac.wait(f"{DISTRACTION} told in {browser}", lambda: (
             lambda f: f if (f.get("activity") or {}).get("key") == DISTRACTION else None)(mac.focus()), 40)
         equal(seen["distracting"], True, "counted as a distraction")

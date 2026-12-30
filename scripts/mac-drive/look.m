@@ -10,6 +10,7 @@
 //   look key CODE [cmd] [ctrl] [alt] [shift]
 //   look click X Y | look move X Y
 //   look frames APP FOLDER SECONDS   the first moments of that app's big window, as fast as they can be pictured
+//   look announce NAME        a system-wide notice, as System Settings sends when a permission changes
 //   look float window|panel|accessory SECONDS   a small window that asks to be over everything
 //   look stage TITLE SECONDS [full]  a plain window of its own, full screen if asked
 // Objective-C for the reason given in ../mac-ui-check/webkit-eval.m.
@@ -252,6 +253,8 @@ int main(int argc, const char **argv) {
         else if ([job isEqual:@"idle"]) say(@{@"seconds": @(CGEventSourceSecondsSinceLastEventType(
             kCGEventSourceStateHIDSystemState, kCGAnyInputEventType))});
         else if ([job isEqual:@"trusted"]) say(trusted(NO));
+        else if ([job isEqual:@"announce"] && argc > 2) [NSDistributedNotificationCenter.defaultCenter
+            postNotificationName:args[2] object:nil userInfo:nil deliverImmediately:YES];
         else if ([job isEqual:@"float"] && argc > 3) floating(args[2], args[3].doubleValue);
         else if ([job isEqual:@"frames"] && argc > 4) say(frames(args[2], args[3], args[4].doubleValue));
         else if ([job isEqual:@"trusted-out"] && argc > 2) {
