@@ -97,8 +97,6 @@ def main() -> int:
     for voice in args.voices:
         takes = generate(args, voice, lines_file, args.work / voice)
         dest = VOICES / voice
-        if not args.ids:
-            shutil.rmtree(dest, ignore_errors=True)
         dest.mkdir(exist_ok=True)
         keep = {p["id"] for p in phrases}
         for stale in sorted(dest.glob("*.wav")):
