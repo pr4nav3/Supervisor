@@ -340,6 +340,21 @@ export function distractionIsActive(): boolean {
   return distractionLatchKey !== "" && distractionDismissedFor !== distractionLatchKey;
 }
 
+function clearLatch(): void {
+  distractionLatchKey = "";
+  distractionLatchLabel = "";
+  distractionLatchRule = null;
+}
+
+/** Closes the card for its own distraction, which may no longer be the one in front. */
+function closeCard(): void {
+  const live = snapshot?.current;
+  distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
+  dismissedAtNudges = live?.metrics.nudges ?? 0;
+  clearLatch();
+  overlayMoreOpen = false;
+}
+
 function updateDistractionLatch(current: CurrentSession | null): void {
   if (!current) {
     // Nothing carries into the next session: not the open More menu, not a Back to my task.
@@ -347,9 +362,7 @@ function updateDistractionLatch(current: CurrentSession | null): void {
     distractionDismissedFor = "";
   }
   if (!current || current.status !== "active") {
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
+    clearLatch();
     return;
   }
   // Dismissed but still there at the next reminder: that reminder has its card too.
@@ -369,9 +382,7 @@ function updateDistractionLatch(current: CurrentSession | null): void {
     return;
   }
   if (distractionLatchKey === PHONE_LATCH || distractionDismissedFor === PHONE_LATCH) {
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
+    clearLatch();
     distractionDismissedFor = "";
   }
   const focus = current.focus;
@@ -394,9 +405,7 @@ function updateDistractionLatch(current: CurrentSession | null): void {
     return;
   }
   if (focus.state === "focused" || focus.state === "idle") {
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
+    clearLatch();
     distractionDismissedFor = "";
   }
 }
@@ -521,14 +530,7 @@ export async function overlayAction(action: string): Promise<void> {
   }
 
   if (action === "dismiss-distraction") {
-    // The card's own distraction, which may no longer be the one in front.
-    const live = snapshot?.current;
-    distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
-    dismissedAtNudges = live?.metrics.nudges ?? 0;
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
-    overlayMoreOpen = false;
+    closeCard();
     render();
     return;
   }
@@ -539,12 +541,7 @@ export async function overlayAction(action: string): Promise<void> {
     const label = distractionLatchLabel || live?.focus?.activity.label || "";
     const rule = distractionLatchRule;
     const latch = [distractionDismissedFor, distractionLatchKey, distractionLatchLabel, distractionLatchRule] as const;
-    distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
-    dismissedAtNudges = live?.metrics.nudges ?? 0;
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
-    overlayMoreOpen = false;
+    closeCard();
     if (await invokeSnapshot("allow_current_for_session", { rule })) {
       showFeedback(`${label || "This window"} is allowed for this session`);
     } else {
