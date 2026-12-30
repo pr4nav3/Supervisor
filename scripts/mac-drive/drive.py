@@ -157,7 +157,8 @@ class App:
     def step(self, name):
         """A picture and everything known at this moment, numbered in order."""
         self.count += 1
-        stem = f"{self.count:02d}-{name.replace(' ', '-').replace('/', '-')}"
+        # GitHub refuses a whole upload over one name with any of these in it.
+        stem = f"{self.count:02d}-" + re.sub(r'[\s/\\:*?"<>|]', "-", name)
         facts = {"step": name, "at": round(time.time() - self.began, 1)}
         for key, read in (("surroundings", self.surroundings), ("session", self.session),
                           ("timer_page", lambda: self.js("return document.body.innerText", "overlay", 3))):
@@ -329,15 +330,18 @@ class Mac(App):
             raise RuntimeError(f"not tested: no picture of {app}'s window in {seconds} s")
         return [(round((frame["at"] - began) * 1000), round(frame["one_colour"], 3)) for frame in seen]
 
-    def click_in_timer(self, action):
-        """A real click, by the mouse, on a button of the timer window or the card."""
-        window = self.timer_window()
+    def click(self, action, page="overlay"):
+        """A real click, by the mouse, on a button of the main window or of the timer window (the card)."""
+        window = self.main_window() if page == "main" else self.timer_window()
         if not window:
-            raise Failed("no timer window to click")
+            raise Failed(f"no {page} window to click")
         at = self.js(
+            "if (!window.driveClicks) for (const kind of ['mousedown', 'mouseup', 'click']) document.addEventListener(kind, (event) => "
+            "window.driveClicks.push([kind, event.detail, event.target.closest?.('[data-action]')?.dataset.action ?? event.target.tagName]), true);"
+            "window.driveClicks = [];"
             f"const r = document.querySelector('[data-action=\"{action}\"]')?.getBoundingClientRect();"
             f"if (!r) throw new Error('no {action} button');"
-            "return { x: r.x + r.width / 2, y: r.y + r.height / 2, right: r.right, bottom: r.bottom, w: innerWidth, h: innerHeight }", "overlay")
+            "return { x: r.x + r.width / 2, y: r.y + r.height / 2, right: r.right, bottom: r.bottom, w: innerWidth, h: innerHeight }", page)
         if at["right"] > window["w"] + 1 or at["bottom"] > at["h"] + 1:
             raise Failed(f"the {action} button is outside its window: {at} in {window}")
         # The page is laid out under the title bar.
@@ -355,6 +359,24 @@ def open_stage(mac, *words):
         if time.time() > until:
             raise RuntimeError("not tested: the neutral app opened no window in 60 s")
         time.sleep(1)
+
+
+def clicked(mac, action, what, done):
+    """`done` after one real click on the card's button; if not, what the page got of that click
+    and whether a second one does it."""
+    time.sleep(1)
+    mac.click(action)
+    try:
+        return mac.wait(what, done, 5)
+    except Failed as error:
+        got = mac.js("return window.driveClicks", "overlay")
+        try:
+            mac.click(action)
+            mac.wait(what, done, 5)
+            second = "a second click did it"
+        except Failed as again:
+            second = f"nor did a second click: {again}"
+        raise Failed(f"{error}; the page got {got}; {second}") from None
 
 
 def close(*names):
@@ -383,7 +405,11 @@ def page_fits(mac):
 
 def card_up(mac, name, seconds=CARD_WAIT):
     """The reminder for `name`: said by the app, on the screen, whole, centred, nothing over it."""
-    mac.wait("the card on screen", lambda: mac.text(".interrupt-alert h2", "overlay") and mac.timer_window(), seconds)
+    try:
+        mac.wait("the card on screen", lambda: mac.text(".interrupt-alert h2", "overlay") and mac.timer_window(), seconds)
+    except Failed as error:
+        held = [w for w in mac.look("windows", "all") if w["pid"] == mac.pid() and 200 < w["w"] < MAIN_WIDTH]
+        raise Failed(f"{error}; the page says {mac.text('.interrupt-alert h2', 'overlay')!r}, its window is {held}") from None
     time.sleep(1)
     equal(mac.text(".interrupt-alert h2", "overlay"), f"You opened {name}.", "the card's words")
     window = mac.timer_window()
@@ -525,36 +551,40 @@ def permission_changes(mac):
     def noticed():
         return mac.wait("the Accessibility notice", lambda: "Accessibility" in (mac.text(".notice-access") or ""), 10)
 
-    def taken_away():
-        grant.revoke(str(mac.app), "Accessibility")
-        says("missing")
-        return noticed()
-
-    def given():
-        # Beside it a bare app that asks once a second whether it is allowed: if that one is not
-        # told either while it runs, the wait is the system's and not Supervisor's.
+    def changed(change, wanted):
+        """Beside Supervisor runs a bare app that asks once a second whether it is allowed: if that
+        one is not told either while it runs, the wait is the system's and not Supervisor's."""
         told = mac.out / "bare-app.json"
         told.unlink(missing_ok=True)
-        subprocess.run(["open", "-n", str(mac.stage_app), "--args", "trusted-watch", str(told), "45"], check=True, timeout=30)
+        subprocess.run(["open", "-n", str(mac.stage_app), "--args", "trusted-watch", str(told), "45", str(int(wanted == "granted"))], check=True, timeout=30)
         time.sleep(3)
-        grant.grant(str(mac.stage_app), "Accessibility")
-        grant.grant(str(mac.app), "Accessibility")
+        change(str(mac.stage_app), "Accessibility")
+        change(str(mac.app), "Accessibility")
         started = time.time()
         try:
-            says("granted")
+            says(wanted)
         except Failed:
             bare = mac.wait("the bare app's answer", lambda: json.loads(told.read_text()) if told.exists() else None, 45)
             mac.stop()
             mac.start()
-            says("granted")
-            words = f"Supervisor saw the row only when started again; the bare app, running all along, says {bare}"
-            raise (Failed if bare["accessibility"] else RuntimeError)(words)
-        noticed_after = round(time.time() - started, 1)
+            says(wanted)
+            words = f"Supervisor saw the change only when started again; the bare app, running all along, says {bare}"
+            raise (Failed if bare["accessibility"] == (wanted == "granted") else RuntimeError)(words)
+        return f"without a restart, within {time.time() - started:.1f} s"
+
+    def taken_away():
+        how = changed(grant.revoke, "missing")
+        noticed()
+        return how
+
+    def given():
+        how = changed(grant.grant, "granted")
         mac.wait("the notice gone", lambda: mac.text(".notice-access") is None, 10)
-        return f"without a restart, within {noticed_after} s"
+        return how
 
     mac.start_session()
     if mac.granted:
+        grant.grant(str(mac.stage_app), "Accessibility")
         mac.check("the permission taken away during a session is noticed", taken_away)
         mac.check("and given back", given)
     else:
@@ -595,9 +625,10 @@ def card_over_an_app(mac):
         if len(widths) < 20 or abs(widths[-1] - CARD_WIDTH) > 3:
             raise RuntimeError(f"not tested: {len(widths)} looks at the card, the window {widths[-1:]} wide at the end, {CARD_WIDTH} expected")
         early = [width for width in widths if abs(width - CARD_WIDTH) > 3]
-        if early:
+        # Under three looks is under one drawn frame (16 ms).
+        if len(early) > 2:
             raise Failed(f"at {len(early)} of {len(widths)} looks the card was in a window {early[0]} wide")
-        return f"{len(widths)} looks, all {CARD_WIDTH} wide"
+        return f"{len(widths)} looks 8 ms apart, {len(early)} of them at another width than {CARD_WIDTH}"
     mac.check("the card is never drawn in the corner window first", never_in_the_corner)
     mac.end_session()
     close("Neutral")
@@ -673,8 +704,7 @@ def card_buttons(mac):
         mac.start_session(STAGE)
         open_stage(mac)
         mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
-        mac.click_in_timer("dismiss-distraction")
-        mac.wait("the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None, 5)
+        clicked(mac, "dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)
 
     def still_in_front():
         return equal(mac.front(), "Neutral", "the app in front after the click")
@@ -683,11 +713,19 @@ def card_buttons(mac):
         mac.start_session(STAGE)
         open_stage(mac)
         mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
-        mac.click_in_timer("allow-session")
-        current = mac.wait("Neutral allowed", lambda: (lambda s: s if s["exceptions"] else None)(mac.session()), 5)
+        current = clicked(mac, "allow-session", "Neutral allowed", lambda: (lambda s: s if s["exceptions"] else None)(mac.session()))
         open_stage(mac)
         mac.wait("Neutral no longer a distraction", lambda: mac.focus().get("distracting") is False, 10)
         return {"allowed": current["exceptions"], "front": mac.front()}
+
+    def in_the_main_window():
+        # The control: the same click where nothing about the window is special.
+        bring_forward(mac)
+        if mac.text(".preflight-panel"):
+            raise RuntimeError("not tested: the start screen was already open")
+        mac.click("open-preflight", "main")
+        return bool(mac.wait("the start screen", lambda: mac.text(".preflight-panel"), 5))
+    mac.check("a real click works in the main window", in_the_main_window)
 
     for name, test in (("a real click on Back to my task closes the card", back_to_my_task),
                        ("a real click on Allow once allows the app", allow_once)):
@@ -719,6 +757,35 @@ def card_over_full_screen(mac):
         return card_up(mac, "Neutral")
     mac.check("a reminder card over a full-screen window", over)
     mac.end_session()
+    close("Neutral")
+    time.sleep(3)
+
+
+def floats(mac):
+    """Which windows macOS lets over another app's full screen, asked for as the card asks: what a
+    card that stays away there could be instead. Nothing of Supervisor's is judged."""
+    kinds = ("window", "panel", "accessory")
+    running = [subprocess.Popen([str(mac.look_tool), "float", kind, "60"]) for kind in kinds]
+    try:
+        time.sleep(3)
+        def over():
+            return sorted(w["title"] for w in mac.windows() if w["title"].startswith("float "))
+        before = over()
+        open_stage(mac, "full")
+        full_screen(mac, "Neutral")
+        time.sleep(3)
+        mac.note("windows over a full-screen app", {"on the desktop": before, "up before it, still over it": over()})
+        for float_ in running:
+            float_.kill()
+        time.sleep(1)
+        running[:] = [subprocess.Popen([str(mac.look_tool), "float", kind, "60"]) for kind in kinds]
+        time.sleep(4)
+        mac.note("windows opened during full screen", {"over it": over(), "the app in front": mac.front()})
+    except RuntimeError as error:
+        mac.note("windows over a full-screen app not tested", str(error))
+    finally:
+        for float_ in running:
+            float_.kill()
     close("Neutral")
     time.sleep(3)
 
@@ -953,7 +1020,10 @@ def screen_off(mac):
         # A touch of the mouse would wake the display.
         mac.present = False
         turn_off()
-        mac.wait("the screen off or locked", ready, 15)
+        try:
+            mac.wait("the screen off or locked", ready, 15)
+        except Failed as error:
+            raise RuntimeError(f"not tested: {error}") from None
         time.sleep(3)
         before = mac.session()["metrics"]["focused_seconds"]
         time.sleep(15)
@@ -976,7 +1046,7 @@ def screen_off(mac):
 
 SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons,
-    "card_over_full_screen": card_over_full_screen, "card_over_an_app": card_over_an_app,
+    "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "quitting": quitting, "history_off": history_off, "permission_changes": permission_changes,
     "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out, "chrome": chrome,

@@ -1,6 +1,6 @@
 // What the macOS check driver needs from the system, one word per job; prints JSON.
 //   clang -fobjc-arc -framework Cocoa -framework ApplicationServices -o look look.m
-//   look windows              every window on the visible Space, front to back
+//   look windows [all]        every window on the visible Space, front to back; all: on any Space, shown or not
 //   look front                the app in front
 //   look session              the login session: on the console, locked
 //   look screens              displays, usable areas, asleep or not
@@ -10,6 +10,7 @@
 //   look key CODE [cmd] [ctrl] [alt] [shift]
 //   look click X Y | look move X Y
 //   look frames APP FOLDER SECONDS   the first moments of that app's big window, as fast as they can be pictured
+//   look float window|panel|accessory SECONDS   a small window that asks to be over everything
 //   look stage TITLE SECONDS [full]  a plain window of its own, full screen if asked
 // Objective-C for the reason given in ../mac-ui-check/webkit-eval.m.
 #import <Cocoa/Cocoa.h>
@@ -28,9 +29,9 @@ static id attribute(AXUIElementRef element, CFStringRef name, AXError *error) {
     return status == kAXErrorSuccess ? CFBridgingRelease(value) : nil;
 }
 
-static NSArray *windows(void) {
+static NSArray *windows(BOOL all) {
     NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
-        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        (all ? kCGWindowListOptionAll : kCGWindowListOptionOnScreenOnly) | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
     NSMutableArray *out = [NSMutableArray array];
     for (NSDictionary *window in list) {
         NSDictionary *bounds = window[(id)kCGWindowBounds];
@@ -41,6 +42,7 @@ static NSArray *windows(void) {
             @"title": window[(id)kCGWindowName] ?: @"",
             @"layer": window[(id)kCGWindowLayer] ?: @0,
             @"alpha": window[(id)kCGWindowAlpha] ?: @1,
+            @"on_screen": window[(id)kCGWindowIsOnscreen] ?: @NO,
             @"x": bounds[@"X"], @"y": bounds[@"Y"], @"w": bounds[@"Width"], @"h": bounds[@"Height"],
         }];
     }
@@ -126,6 +128,8 @@ static CGEventSourceRef hardware(void) {
 
 static void mouse(CGEventType type, CGPoint at) {
     CGEventRef event = CGEventCreateMouseEvent(hardware(), type, at, kCGMouseButtonLeft);
+    // Without a click count of its own WebKit takes the press and the release but makes no click.
+    if (type != kCGEventMouseMoved) CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
     usleep(80000);
@@ -170,6 +174,24 @@ static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
     [NSApp run];
 }
 
+// A small window that asks for what the reminder card asks for: every Space, over full-screen
+// apps, above the rest, without coming to the front. In the three ways an app can own one.
+static void floating(NSString *kind, double seconds) {
+    [NSApplication sharedApplication];
+    NSApp.activationPolicy = [kind isEqual:@"accessory"] ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular;
+    BOOL panel = [kind isEqual:@"panel"];
+    NSWindow *window = [[(panel ? NSPanel.class : NSWindow.class) alloc]
+        initWithContentRect:NSMakeRect(panel ? 320 : [kind isEqual:@"window"] ? 60 : 580, 60, 220, 120)
+        styleMask:NSWindowStyleMaskTitled | (panel ? NSWindowStyleMaskNonactivatingPanel : 0) backing:NSBackingStoreBuffered defer:NO];
+    window.title = [@"float " stringByAppendingString:kind];
+    window.level = NSFloatingWindowLevel;
+    window.hidesOnDeactivate = NO;
+    window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    dispatch_async(dispatch_get_main_queue(), ^{ [window orderFrontRegardless]; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ exit(0); });
+    [NSApp run];
+}
+
 // How much of a window's inside is one single colour: 1 when nothing is drawn in it.
 static double oneColour(CGImageRef image) {
     size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image), side = 160;
@@ -199,7 +221,7 @@ static NSArray *frames(NSString *app, NSString *folder, double seconds) {
     while (picture && NSDate.date.timeIntervalSince1970 < until) {
         @autoreleasepool {
             NSDictionary *window = nil;
-            for (NSDictionary *each in windows())
+            for (NSDictionary *each in windows(NO))
                 if ([each[@"app"] isEqual:app] && [each[@"w"] doubleValue] >= 700) { window = each; break; }
             if (!window) { usleep(4000); continue; }
             double at = NSDate.date.timeIntervalSince1970;
@@ -223,13 +245,14 @@ int main(int argc, const char **argv) {
     @autoreleasepool {
         NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
         NSString *job = argc > 1 ? args[1] : @"";
-        if ([job isEqual:@"windows"]) say(windows());
+        if ([job isEqual:@"windows"]) say(windows([args containsObject:@"all"]));
         else if ([job isEqual:@"front"]) say(front());
         else if ([job isEqual:@"session"]) say(session());
         else if ([job isEqual:@"screens"]) say(screens());
         else if ([job isEqual:@"idle"]) say(@{@"seconds": @(CGEventSourceSecondsSinceLastEventType(
             kCGEventSourceStateHIDSystemState, kCGAnyInputEventType))});
         else if ([job isEqual:@"trusted"]) say(trusted(NO));
+        else if ([job isEqual:@"float"] && argc > 3) floating(args[2], args[3].doubleValue);
         else if ([job isEqual:@"frames"] && argc > 4) say(frames(args[2], args[3], args[4].doubleValue));
         else if ([job isEqual:@"trusted-out"] && argc > 2) {
             NSDictionary *answer = trusted([args containsObject:@"prompt"]);
@@ -237,10 +260,11 @@ int main(int argc, const char **argv) {
             [data writeToFile:args[2] atomically:YES];
             // Long enough for the system to put its prompt up on our behalf.
             sleep([args containsObject:@"prompt"] ? 6 : 1);
-        } else if ([job isEqual:@"trusted-watch"] && argc > 3) {
-            // Asks every second until allowed or out of time, with a run loop as a real app has.
+        } else if ([job isEqual:@"trusted-watch"] && argc > 4) {
+            // Asks every second until the answer is the wanted one (1 or 0) or time is up, with a
+            // run loop as a real app has.
             int second = 0;
-            while (!AXIsProcessTrusted() && second < args[3].intValue) {
+            while ((AXIsProcessTrusted() ? 1 : 0) != args[4].intValue && second < args[3].intValue) {
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
                 usleep(900000);
                 second++;

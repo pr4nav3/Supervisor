@@ -33,8 +33,8 @@ jobs:
         include:
           # main
           - { app: before, commit: 27cd2d877334d2f6afb5c413e94974426b856e81 }
-          # mac-launch: the window opens once its page is drawn, not after 3 s
-          - { app: launch, commit: b71defc8967c78423f7ed99f2f50da71e147ede1 }
+          # mac-fixed: main with every fix that is on GitHub (audit-bugs-rust, audit-bugs-screens, mac-launch)
+          - { app: after, commit: ea6fc1214e68eb3892e1ebf17e44dec30e3d5bee }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -77,8 +77,10 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26, app: before, accessibility: missing, scenarios: launch first_moments }
-          - { os: macos-26, app: launch, accessibility: missing, scenarios: launch first_moments }
+          - { os: macos-26, app: after, accessibility: granted }
+          - { os: macos-26, app: after, accessibility: missing }
+          - { os: macos-15, app: after, accessibility: granted }
+          - { os: macos-26, app: before, accessibility: missing, scenarios: launch first_moments card_over_an_app corner_timer history_off }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: &drive
@@ -119,9 +121,9 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26-intel, app: before, accessibility: missing, scenarios: launch first_moments }
-          - { os: macos-26-intel, app: launch, accessibility: missing, scenarios: launch first_moments }
-          - { os: macos-15-intel, app: launch, accessibility: missing, scenarios: launch first_moments }
+          - { os: macos-15-intel, app: after, accessibility: granted }
+          - { os: macos-26-intel, app: after, accessibility: granted }
+          - { os: macos-15-intel, app: after, accessibility: missing }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: *drive
