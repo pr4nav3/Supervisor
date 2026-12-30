@@ -10,7 +10,7 @@ import { activeTab, draft, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
   bumpClipAsset, canEditPhrases, cleanSlug, clipBelongsToPhrase, clipForPhrase, clipForPhraseId,
-  clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, isCustomTone, MINI_ORB, momentPhrases,
+  clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, freeId, isCustomTone, MINI_ORB, momentPhrases,
   paintVoiceLayer, pickVoice, pickWhenReady, ramLockMessage, refreshVoiceStatus,
   releaseAudio, releaseVoiceWorker, renameVoice, renderVoiceGapNotice, runVoiceBusy, sameTone, setPickWhenReady,
   setVoiceError, stopClip, stopVoicePreview, tonePhrases, upsertProfile, voiceBackend, voiceBusy,
@@ -880,17 +880,10 @@ export function effectivePhrases(): PhraseDefinition[] {
  *  used again, or the new line would speak the old words. */
 function uniqueCustomPhraseId(text: string): string {
   const base = cleanSlug(cleanSlug(text).slice(0, 48)) || "phrase";
-  const existing = new Set([
+  return freeId(`custom_${base}`, new Set([
     ...effectivePhrases().map((phrase) => phrase.id),
     ...(voiceBackend?.profiles ?? []).flatMap((profile) => profile.clips.map((clip) => clip.phrase_id)),
-  ]);
-  let candidate = `custom_${base}`;
-  let suffix = 2;
-  while (existing.has(candidate)) {
-    candidate = `custom_${base}_${suffix}`;
-    suffix += 1;
-  }
-  return candidate;
+  ]));
 }
 
 export function toneLabel(tone: VoiceTone): string {

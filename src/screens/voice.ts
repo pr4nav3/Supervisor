@@ -1859,14 +1859,16 @@ export function ensureSelectedVoice(): void {
 
 function uniqueVoiceProfileId(name: string): string {
   const base = cleanSlug(name).slice(0, 42) || "voice";
-  const existing = new Set(voiceBackend?.profiles.map((profile) => profile.profile_id) ?? []);
-  let candidate = base;
-  let suffix = 2;
-  while (existing.has(candidate)) {
-    candidate = `${base}_${suffix}`;
-    suffix += 1;
+  return freeId(base, new Set(voiceBackend?.profiles.map((profile) => profile.profile_id) ?? []));
+}
+
+/** `base`, or with the first number that makes it one not taken: base_2, base_3. */
+export function freeId(base: string, taken: Set<string>): string {
+  let id = base;
+  for (let suffix = 2; taken.has(id); suffix += 1) {
+    id = `${base}_${suffix}`;
   }
-  return candidate;
+  return id;
 }
 
 export function cleanSlug(value: string): string {
