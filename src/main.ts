@@ -561,6 +561,7 @@ export function editorIsOpen(): boolean {
     sessionRulesOpen ||
     ruleEditor !== null ||
     appEdit !== null ||
+    shareOpen ||
     phraseEditor !== null ||
     newToneDraft !== null ||
     toneRename !== null ||

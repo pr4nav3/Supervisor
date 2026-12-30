@@ -151,6 +151,13 @@ test("Escape on another tab leaves the report open in History", async () => {
   state.setActiveTab("session");
 });
 
+test("a report waits for the Share popup to close", () => {
+  history.setShareOpen(true);
+  const waits = main.editorIsOpen();
+  history.setShareOpen(false);
+  assert.deepEqual([waits, main.editorIsOpen()], [true, false]);
+});
+
 test("an error stays up through the poll, which clears only its own", async () => {
   held.current = 4;
   await main.refreshSnapshotNow();
