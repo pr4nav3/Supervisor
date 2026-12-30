@@ -32,16 +32,9 @@ COPY_METADATA = [
 
 
 def runtime_target() -> str:
-    system = platform.system().lower()
-    machine = platform.machine().lower()
-    os_name = {"darwin": "macos", "windows": "windows"}.get(system, system)
-    arch = {
-        "arm64": "arm64",
-        "aarch64": "arm64",
-        "amd64": "x64",
-        "x86_64": "x64",
-    }.get(machine, machine)
-    return f"{os_name}-{arch}"
+    # The two targets build_voice_runtime_manifest.py takes; any other computer stops here.
+    targets = {("Darwin", "arm64"): "macos-arm64", ("Windows", "AMD64"): "windows-x64"}
+    return targets[platform.system(), platform.machine()]
 
 
 def zip_dir(source: Path, output: Path) -> None:
