@@ -1,4 +1,4 @@
-use crate::voice_runtime::{self, sha256_file, write_json, DownloadStep, DOWNLOAD_CANCELLED};
+use crate::voice_runtime::{self, sha256_file, write_json, DownloadProgress, DownloadStep, DOWNLOAD_CANCELLED};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 use serde::{Deserialize, Serialize};
@@ -1294,13 +1294,6 @@ fn model_file_valid(dir: &Path, file: &ModelFile) -> bool {
     fs::metadata(dir.join(file.path)).is_ok_and(|metadata| metadata.is_file() && metadata.len() == file.bytes)
 }
 
-#[derive(Clone, Debug)]
-struct VoiceDownloadProgress {
-    downloaded_bytes: u64,
-    total_bytes: u64,
-    step: DownloadStep,
-}
-
 fn download_snapshot(state: &VoiceDownloadState, root: &Path) -> VoiceDownloadSnapshot {
     let elapsed_seconds = state
         .started_at
@@ -1347,14 +1340,14 @@ fn pack_required_bytes(root: &Path) -> u64 {
 fn download_pack_to_with_progress(
     root: &Path,
     cancel: Arc<AtomicBool>,
-    mut progress: impl FnMut(VoiceDownloadProgress),
+    mut progress: impl FnMut(DownloadProgress),
 ) -> Result<bool, String> {
     let was_installed = engine_installed_at(root);
     let mut fetched = false;
     let model_bytes = missing_bytes(&model_dir(root), MODEL_FILES);
     let runtime = voice_runtime::install_runtime(root, model_bytes, Arc::clone(&cancel), |runtime_progress| {
         fetched |= runtime_progress.step == DownloadStep::Downloading;
-        progress(VoiceDownloadProgress {
+        progress(DownloadProgress {
             downloaded_bytes: runtime_progress.downloaded_bytes,
             total_bytes: required_model_bytes() + runtime_progress.total_bytes,
             step: runtime_progress.step,
@@ -1364,7 +1357,7 @@ fn download_pack_to_with_progress(
     let runtime_bytes = runtime.required_bytes.unwrap_or(0);
 
     let fetched_model = download_model_files(&model_dir(root), MODEL_FILES, MODEL_RELEASE_URL, cancel, |model_progress| {
-        progress(VoiceDownloadProgress {
+        progress(DownloadProgress {
             downloaded_bytes: runtime_bytes + model_progress.downloaded_bytes,
             total_bytes: runtime_bytes + required_model_bytes(),
             step: model_progress.step,
@@ -1411,13 +1404,13 @@ fn download_model_files(
     files: &[ModelFile],
     release: &str,
     cancel: Arc<AtomicBool>,
-    mut progress: impl FnMut(VoiceDownloadProgress),
+    mut progress: impl FnMut(DownloadProgress),
 ) -> Result<bool, String> {
     let total: u64 = files.iter().map(|file| file.bytes).sum();
     // Every file the right size: each was hashed before it was moved into place, so the daily
     // check does not read 1.9 GB again.
     if files.iter().all(|file| model_file_valid(dir, file)) {
-        progress(VoiceDownloadProgress { downloaded_bytes: total, total_bytes: total, step: DownloadStep::Checking });
+        progress(DownloadProgress { downloaded_bytes: total, total_bytes: total, step: DownloadStep::Checking });
         return Ok(false);
     }
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
@@ -1434,7 +1427,7 @@ fn download_model_files(
         // One hash per file: a valid one is counted and skipped. The hash stops on cancel.
         let size_ok = fs::metadata(&target).map(|meta| meta.len() == file.bytes).unwrap_or(false);
         if size_ok {
-            progress(VoiceDownloadProgress {
+            progress(DownloadProgress {
                 downloaded_bytes: completed_bytes,
                 total_bytes: total,
                 step: DownloadStep::Checking,
@@ -1442,7 +1435,7 @@ fn download_model_files(
         }
         if size_ok && sha256_file(&target, &cancel)? == file.sha256 {
             completed_bytes += file.bytes;
-            progress(VoiceDownloadProgress {
+            progress(DownloadProgress {
                 downloaded_bytes: completed_bytes,
                 total_bytes: total,
                 step: DownloadStep::Checking,
@@ -1456,13 +1449,13 @@ fn download_model_files(
 
         let tmp = part_path(&target);
         voice_runtime::fetch_file(&client, &model_file_url(release, file.path), &tmp, file.bytes, &cancel, |bytes| {
-            progress(VoiceDownloadProgress {
+            progress(DownloadProgress {
                 downloaded_bytes: completed_bytes + bytes,
                 total_bytes: total,
                 step: DownloadStep::Downloading,
             });
         })?;
-        progress(VoiceDownloadProgress {
+        progress(DownloadProgress {
             downloaded_bytes: completed_bytes + file.bytes,
             total_bytes: total,
             step: DownloadStep::Checking,
@@ -1481,7 +1474,7 @@ fn download_model_files(
         }
         fs::rename(&tmp, &target).map_err(|error| error.to_string())?;
         completed_bytes += file.bytes;
-        progress(VoiceDownloadProgress {
+        progress(DownloadProgress {
             downloaded_bytes: completed_bytes,
             total_bytes: total,
             step: DownloadStep::Checking,

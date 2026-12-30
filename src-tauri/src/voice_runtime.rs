@@ -45,7 +45,7 @@ pub struct VoiceRuntimeStatus {
 }
 
 #[derive(Clone, Debug)]
-pub struct VoiceRuntimeDownloadProgress {
+pub struct DownloadProgress {
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
     pub step: DownloadStep,
@@ -125,7 +125,7 @@ pub fn install_runtime(
     root: &Path,
     rest_bytes: u64,
     cancel: Arc<AtomicBool>,
-    mut progress: impl FnMut(VoiceRuntimeDownloadProgress),
+    mut progress: impl FnMut(DownloadProgress),
 ) -> Result<VoiceRuntimeStatus, String> {
     let current = status(root);
     if dev_worker_command().is_some() {
@@ -162,13 +162,13 @@ pub fn install_runtime(
     let client = download_client()?;
     // A failed attempt leaves the partial zip for the next one to resume; a cancel removes it.
     fetch_file(&client, &asset.url, &archive_path, asset.bytes, &cancel, |downloaded| {
-        progress(VoiceRuntimeDownloadProgress {
+        progress(DownloadProgress {
             downloaded_bytes: downloaded,
             total_bytes: asset.bytes,
             step: DownloadStep::Downloading,
         });
     })?;
-    progress(VoiceRuntimeDownloadProgress {
+    progress(DownloadProgress {
         downloaded_bytes: asset.bytes,
         total_bytes: asset.bytes,
         step: DownloadStep::Unpacking,
@@ -219,9 +219,9 @@ fn remove_other_partials(dir: &Path, keep: &Path) {
 
 fn report_installed(
     current: VoiceRuntimeStatus,
-    progress: &mut impl FnMut(VoiceRuntimeDownloadProgress),
+    progress: &mut impl FnMut(DownloadProgress),
 ) -> VoiceRuntimeStatus {
-    progress(VoiceRuntimeDownloadProgress {
+    progress(DownloadProgress {
         downloaded_bytes: current.required_bytes.unwrap_or(0),
         total_bytes: current.required_bytes.unwrap_or(0),
         step: DownloadStep::Checking,
