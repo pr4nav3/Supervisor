@@ -93,7 +93,9 @@ kill $STAGE; sleep 3
 
 say browsers
 mkdir -p site && printf '<title>Stand-in page</title><h1>Stand-in page</h1><p>Served by the runner.' > site/index.html
-(cd site && exec python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1) & SITE=$!
+(cd site && exec python3 -c "import http.server as h, socketserver
+h.HTTPServer.server_bind = socketserver.TCPServer.server_bind  # looking up its own name raises a dialog
+h.HTTPServer(('127.0.0.1', 8765), h.SimpleHTTPRequestHandler).serve_forever()" >/dev/null 2>&1) & SITE=$!
 sleep 1
 for app in Safari "Google Chrome"; do
   try open -a "$app" http://127.0.0.1:8765/

@@ -22,14 +22,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+  # Apple silicon first, and never waiting for Intel. At most four Macs at once: the account
+  # gets five, and main's own checks need one.
+  build-apple:
+    runs-on: macos-26
     timeout-minutes: 45
-    steps:
+    steps: &build
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -61,18 +59,17 @@ jobs:
           path: Supervisor.zip
           retention-days: 7
 
-  drive:
-    needs: build
-    # One processor's failed build must not skip the other's runs.
-    if: ${{ !cancelled() }}
+  drive-apple:
+    needs: build-apple
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        os: [macos-15, macos-26, macos-15-intel, macos-26-intel]
-        accessibility: [missing, granted]
+        os: [macos-26, macos-15]
+        accessibility: [granted, missing]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
+    timeout-minutes: 60
+    steps: &drive
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -96,3 +93,22 @@ jobs:
             !${{ runner.temp }}/out/look
             !${{ runner.temp }}/out/Neutral.app
           retention-days: 14
+
+  build-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps: *build
+
+  drive-intel:
+    needs: [build-intel, drive-apple]
+    # A red check on Apple silicon must not skip these.
+    if: ${{ !cancelled() && needs.build-intel.result == 'success' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [macos-26-intel, macos-15-intel]
+        accessibility: [granted, missing]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps: *drive

@@ -392,6 +392,35 @@ def launch(mac):
     mac.check("the first launch opens Getting started", lambda: mac.wait(
         "Getting started", lambda: mac.text("#first-run-title"), 15))
 
+    def walked():
+        """Every page of it, a practice begun and ended, then the end."""
+        pages = []
+        while True:
+            title = mac.wait("the next page", lambda: (lambda t: t if t and t not in pages else None)(mac.text("#first-run-title")), 10)
+            pages.append(title)
+            mac.step(f"Getting started, page {len(pages)}")
+            if title == "Get caught once":
+                break
+            mac.press("first-run-next")
+        mac.press("first-run-practice")
+        mac.wait("the practice", mac.session, 10)
+        mac.press("first-run-end-practice")
+        mac.wait("the practice over", lambda: not mac.session(), 10)
+        mac.press("first-run-skip")
+        mac.wait("Getting started closed", lambda: not mac.text("#first-run-title"), 10)
+        return pages
+    mac.check("Getting started can be walked through", walked)
+
+    def one_session():
+        mac.start_session(goal="The first session")
+        time.sleep(8)
+        counted = mac.session()["metrics"]
+        mac.step("the first session running")
+        mac.end_session()
+        equal(mac.call("get_history")[0]["goal"], "The first session", "the newest in History")
+        return counted
+    mac.check("a session runs and is kept in History", one_session)
+
 
 def permission(mac):
     wanted = "granted" if mac.granted else "missing"
@@ -608,6 +637,22 @@ def card_when_hidden(mac):
     close("TextEdit")
 
 
+def chrome_opened(mac):
+    """macOS checks a downloaded browser at its first launch, for a minute or more, then asks
+    whether to open it. True once Chrome has a window; anything it shows before that is no
+    finding about Supervisor."""
+    subprocess.run(["open", "-g", "-a", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check"], check=False, timeout=60)
+    until = time.time() + 240
+    while time.time() < until:
+        if any(w["app"] == "Google Chrome" and w["w"] > 300 for w in mac.windows()):
+            return True
+        # Its question has an Open button; the checking window before it has none.
+        subprocess.run(["osascript", "-e", 'tell application "System Events" to tell process "CoreServicesUIAgent" to '
+                        'click (first button of window 1 whose name is "Open")'], check=False, capture_output=True, timeout=30)
+        time.sleep(4)
+    return False
+
+
 def sites(mac):
     serve_stand_ins(mac)
 
@@ -646,6 +691,10 @@ def sites(mac):
         return equal(seen["distracting"], False, "a work site counted as a distraction")
 
     for browser in ("Safari", "Google Chrome"):
+        if browser == "Google Chrome" and not chrome_opened(mac):
+            mac.note("Google Chrome not tested, it never opened a window", [w for w in mac.look("windows") if w["app"] in DIALOGS])
+            clear(mac)
+            break
         if mac.granted:
             if mac.check(f"a site told by its address in {browser}", lambda: told(browser)):
                 mac.check(f"a reminder card over {browser}", lambda: card_up(mac, DISTRACTION))
@@ -820,12 +869,12 @@ def screen_off(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "permission": permission, "permission_changes": permission_changes,
-    "corner_timer": corner_timer, "card_over_an_app": card_over_an_app,
-    "card_buttons": card_buttons, "closed_window": closed_window,
-    "history_off": history_off, "card_over_full_screen": card_over_full_screen, "card_when_hidden": card_when_hidden,
-    "sites": sites, "quitting": quitting, "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out,
-    "screen_off": screen_off,
+    "launch": launch, "permission": permission, "corner_timer": corner_timer,
+    "card_over_an_app": card_over_an_app, "card_over_full_screen": card_over_full_screen,
+    "card_buttons": card_buttons, "card_when_hidden": card_when_hidden, "sites": sites,
+    "closed_window": closed_window, "quitting": quitting, "history_off": history_off,
+    "permission_changes": permission_changes, "recovery": recovery, "one_copy": one_copy,
+    "runs_out": runs_out, "screen_off": screen_off,
 }
 # Without the permission only what it changes is worth the time.
 MISSING = ("launch", "permission", "corner_timer", "card_over_an_app", "sites", "history_off", "permission_changes")
@@ -836,23 +885,41 @@ def serve_stand_ins(mac):
     site.mkdir(exist_ok=True)
     (site / "index.html").write_text("<!doctype html><title>Stand-in page</title><h1>Stand-in page</h1><p>Served by this runner.")
     subprocess.run(["sudo", "sh", "-c", f"printf '127.0.0.1 {DISTRACTION} {WORK}\\n' >> /etc/hosts; dscacheutil -flushcache; killall -HUP mDNSResponder"], check=True)
-    # -I keeps Python from importing out of the folder it serves.
-    subprocess.Popen(["sudo", "python3", "-I", "-m", "http.server", "80", "--bind", "127.0.0.1", "--directory", str(site)],
+    # -I keeps Python from importing out of the folder it serves. Bound without looking up its own
+    # name: that search makes macOS ask whether Python may find devices on the network.
+    serve = ("import functools, http.server as h, socketserver, sys; h.HTTPServer.server_bind = socketserver.TCPServer.server_bind; "
+             "h.HTTPServer(('127.0.0.1', 80), functools.partial(h.SimpleHTTPRequestHandler, directory=sys.argv[1])).serve_forever()")
+    subprocess.Popen(["sudo", "python3", "-I", "-c", serve, str(site)],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     mac.wait("the stand-in site", lambda: "Stand-in" in subprocess.run(
         ["curl", "-s", f"http://{DISTRACTION}/"], capture_output=True, text=True).stdout, 15)
+
+
+# What draws the system's own questions. One of them in the middle of the screen spoils the
+# pictures and takes the keyboard, so nothing under it is judged.
+DIALOGS = ("SecurityAgent", "UserNotificationCenter", "CoreServicesUIAgent")
+
+
+def clear(mac):
+    # The whole list: a password dialog is above the layer `windows` stops at.
+    shown = [(w["app"], w["title"], w["w"], w["h"]) for w in mac.look("windows") if w["app"] in DIALOGS and w["w"] > 100]
+    if shown:
+        raise RuntimeError(f"not tested: a system dialog is on the screen, {shown}")
 
 
 def run(mac, names):
     for name in names:
         mac.log("=====", name)
         try:
+            clear(mac)
             if not mac.pid():
                 mac.start()
             if name != "launch":
                 mac.skip_first_run()
                 mac.end_session()
             SCENARIOS[name](mac)
+            # One that came up on the way makes what was just seen worthless.
+            clear(mac)
         except Exception as error:
             mac.record(name, "failed" if isinstance(error, Failed) else "broken", traceback.format_exc(limit=5), mac.step(f"{name} stopped"))
             # A clean start for the next scenario, however this one left things.

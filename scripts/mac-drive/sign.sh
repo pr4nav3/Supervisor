@@ -29,16 +29,17 @@ if [ ! -f "$KEYCHAIN" ]; then
   security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$KEYCHAIN" >/dev/null
   # shellcheck disable=SC2046
   security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '" ')
-  # Trusted for the whole machine, through sudo: the user's own trust list asks with a dialog.
-  sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$work/cert.pem" \
-    || echo "the certificate could not be trusted; signing is tried without that" >&2
   rm -rf "$work"
 fi
 
+# By its fingerprint: a name is looked up among trusted certificates only, and trusting one asks
+# for a password in a dialog that would then cover the screen under test.
+IDENTITY=$(security find-identity -p codesigning "$KEYCHAIN" | awk '/"Runner Only"/ { print $2; exit }')
+[ -n "$IDENTITY" ] || { echo "the certificate is not in the keychain" >&2; exit 1; }
 if [ $# -gt 1 ]; then
-  codesign --force --sign "$NAME" --entitlements "$2" "$APP"
+  codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --entitlements "$2" "$APP"
 else
-  codesign --force --sign "$NAME" "$APP"
+  codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" "$APP"
 fi
-codesign --verify --strict "$APP"
+codesign --verify --strict "$APP" || echo "signed, but not by anyone this Mac trusts" >&2
 codesign -d -r- "$APP"
