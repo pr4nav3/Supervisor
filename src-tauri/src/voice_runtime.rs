@@ -657,64 +657,18 @@ fn dev_worker_command() -> Option<Command> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    if let Some(worker) = std::env::var_os("SUPERVISOR_VOICE_WORKER").map(PathBuf::from) {
-        let python = std::env::var_os("SUPERVISOR_VOICE_PYTHON").map(PathBuf::from);
-        return worker_command_from_paths(worker, python);
-    }
-    let root = dev_repo_root()?;
+    repo_worker_command(&dev_repo_root()?)
+}
+
+/// `None` without the repo's Python for the engine: the installed engine is used then.
+fn repo_worker_command(root: &Path) -> Option<Command> {
     let worker = root.join("voice_worker").join("chatterbox_nano_worker.py");
-    worker_command_from_paths(worker, debug_worker_python(&root))
-}
-
-/// A script runs under a Python (given, or the venv beside it); anything else runs as is.
-fn worker_command_from_paths(worker: PathBuf, python: Option<PathBuf>) -> Option<Command> {
-    let worker = resolve_dev_path(worker)?;
-    let python = python
-        .and_then(resolve_dev_path)
-        .or_else(|| inferred_python_for_worker(&worker));
-    let is_python_script = worker
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("py"));
-    match (python, is_python_script) {
-        (Some(python), _) => {
-            let mut command = Command::new(python);
-            command.arg(worker);
-            Some(command)
-        }
-        (None, true) => None,
-        (None, false) => Some(Command::new(worker)),
+    if !worker.is_file() {
+        return None;
     }
-}
-
-fn resolve_dev_path(path: PathBuf) -> Option<PathBuf> {
-    let candidates = if path.is_absolute() {
-        vec![path]
-    } else {
-        let mut candidates = Vec::new();
-        if let Ok(cwd) = std::env::current_dir() {
-            candidates.push(cwd.join(&path));
-        }
-        if let Some(root) = dev_repo_root() {
-            candidates.push(root.join(path));
-        }
-        candidates
-    };
-
-    // Not canonicalized: a venv interpreter may be a symlink that must stay as written.
-    candidates.into_iter().find(|candidate| candidate.is_file())
-}
-
-fn inferred_python_for_worker(worker: &Path) -> Option<PathBuf> {
-    let dir = worker.parent()?;
-    let python = if cfg!(target_os = "windows") {
-        dir.join(".venv").join("Scripts").join("python.exe")
-    } else {
-        dir.join(".venv").join("bin").join("python")
-    };
-    // Never canonicalize a venv's python: on macOS and Linux `bin/python` is a symlink to the
-    // base interpreter, and resolving it runs that interpreter without the venv's packages.
-    python.is_file().then_some(python)
+    let mut command = Command::new(debug_worker_python(root)?);
+    command.arg(worker);
+    Some(command)
 }
 
 fn debug_worker_python(root: &Path) -> Option<PathBuf> {
@@ -729,10 +683,9 @@ fn debug_worker_python(root: &Path) -> Option<PathBuf> {
         PathBuf::from("bin").join("python")
     };
 
-    [root.join(platform_venv), root.join(".venv-voice-runtime")]
-        .into_iter()
-        .map(|venv| venv.join(&executable))
-        .find(|python| python.is_file())
+    // Never canonicalize a venv's python: on macOS and Linux `bin/python` is a symlink to the
+    // base interpreter, and resolving it runs that interpreter without the venv's packages.
+    Some(root.join(platform_venv).join(executable)).filter(|python| python.is_file())
 }
 
 fn dev_repo_root() -> Option<PathBuf> {
@@ -1068,29 +1021,27 @@ new bytes!"
     }
 
     #[test]
-    fn python_worker_uses_resolved_sibling_venv() {
-        let root = test_dir("worker-launch");
-        let worker = root.join("worker.py");
-        let python = if cfg!(target_os = "windows") {
-            root.join(".venv").join("Scripts").join("python.exe")
+    fn missing_dev_worker_is_not_reported_available() {
+        let root = test_dir("missing");
+        let python = root.join(if cfg!(target_os = "windows") {
+            ".venv-voice-runtime-windows/Scripts/python.exe"
         } else {
-            root.join(".venv").join("bin").join("python")
-        };
+            ".venv-voice-runtime-macos/bin/python"
+        });
         fs::create_dir_all(python.parent().unwrap()).unwrap();
-        fs::write(&worker, b"print('ok')").unwrap();
         fs::write(&python, b"").unwrap();
+        assert!(repo_worker_command(&root).is_none());
 
-        let command = worker_command_from_paths(worker.clone(), None).unwrap();
-
-        assert_eq!(command.get_program(), python.as_os_str());
+        let worker = root.join("voice_worker").join("chatterbox_nano_worker.py");
+        fs::create_dir_all(worker.parent().unwrap()).unwrap();
+        fs::write(&worker, b"").unwrap();
+        let command = repo_worker_command(&root).unwrap();
+        assert_eq!(Path::new(command.get_program()), python);
         assert_eq!(command.get_args().collect::<Vec<_>>(), [worker.as_os_str()]);
 
+        fs::remove_file(&python).unwrap();
+        assert!(repo_worker_command(&root).is_none(), "without the Python the installed engine is used");
         let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn missing_dev_worker_is_not_reported_available() {
-        assert!(worker_command_from_paths(test_dir("missing").join("worker.py"), None).is_none());
     }
 
     fn manifest_for(target: &str) -> VoicePackManifest {
