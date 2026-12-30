@@ -447,12 +447,6 @@ fn install_archive(
 ) -> Result<(), String> {
     let staging = runtime_root(root).join(STAGING_DIR);
     let result = (|| {
-        let bytes = fs::metadata(archive_path)
-            .map_err(|error| error.to_string())?
-            .len();
-        if bytes != asset.bytes {
-            return Err("The voice engine download was incomplete. Try again.".to_string());
-        }
         if sha256_file(archive_path, cancel)? != asset.sha256 {
             return Err(DOWNLOAD_DAMAGED.to_string());
         }
