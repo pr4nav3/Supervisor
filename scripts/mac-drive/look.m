@@ -11,12 +11,13 @@
 //   look click X Y | look move X Y
 //   look frames APP FOLDER SECONDS   the first moments of that app's big window, as fast as they can be pictured
 //   look announce NAME        a system-wide notice, as System Settings sends when a permission changes
-//   look float window|panel|accessory SECONDS   a small window that asks to be over everything
+//   look float KIND SECONDS FILE   a small window that asks to be over everything; what it is clicked and typed goes to FILE
 //   look stage TITLE SECONDS [full]  a plain window of its own, full screen if asked
 // Objective-C for the reason given in ../mac-ui-check/webkit-eval.m.
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
 
 static void say(id value) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingSortedKeys error:nil];
@@ -176,19 +177,60 @@ static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
 }
 
 // A small window that asks for what the reminder card asks for: every Space, over full-screen
-// apps, above the rest, without coming to the front. In the three ways an app can own one.
-static void floating(NSString *kind, double seconds) {
+// apps, above the rest. By KIND:
+//   window     an ordinary one, ordered front
+//   keyed      an ordinary one, shown the way tao shows a window (makeKeyAndOrderFront)
+//   panel      a panel made to leave its app alone
+//   swapped    an ordinary one turned into such a panel afterwards, all an app can do to tao's
+//   accessory  an ordinary one of an app without a Dock icon
+@interface Float : NSView
+@property NSString *file;
+@end
+@implementation Float
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)add:(NSString *)word {
+    NSString *before = [NSString stringWithContentsOfFile:self.file encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    [[before stringByAppendingFormat:@"%@ ", word] writeToFile:self.file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+- (void)mouseDown:(NSEvent *)event { [self add:@"click"]; }
+- (void)keyDown:(NSEvent *)event { [self add:[@"key-" stringByAppendingString:event.characters]]; }
+@end
+@interface Ordinary : NSWindow
+@end
+@implementation Ordinary { BOOL focusable; }
+- (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+static void floating(NSString *kind, double seconds, NSString *file) {
     [NSApplication sharedApplication];
     NSApp.activationPolicy = [kind isEqual:@"accessory"] ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular;
-    BOOL panel = [kind isEqual:@"panel"];
-    NSWindow *window = [[(panel ? NSPanel.class : NSWindow.class) alloc]
-        initWithContentRect:NSMakeRect(panel ? 320 : [kind isEqual:@"window"] ? 60 : 580, 60, 220, 120)
+    BOOL panel = [kind isEqual:@"panel"], swapped = [kind isEqual:@"swapped"];
+    NSUInteger place = [@[@"window", @"keyed", @"panel", @"swapped", @"accessory"] indexOfObject:kind];
+    NSWindow *window = [[(panel ? NSPanel.class : Ordinary.class) alloc]
+        initWithContentRect:NSMakeRect(20 + 195 * place, 120, 180, 90)
         styleMask:NSWindowStyleMaskTitled | (panel ? NSWindowStyleMaskNonactivatingPanel : 0) backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    if (swapped) {
+        if (class_getInstanceSize(NSPanel.class) > class_getInstanceSize(Ordinary.class)) {
+            fprintf(stderr, "a panel is larger than a window here\n");
+            exit(3);
+        }
+        object_setClass(window, NSPanel.class);
+        window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+    }
+    if (panel || swapped) ((NSPanel *)window).becomesKeyOnlyIfNeeded = YES;
     window.title = [@"float " stringByAppendingString:kind];
     window.level = NSFloatingWindowLevel;
     window.hidesOnDeactivate = NO;
     window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    dispatch_async(dispatch_get_main_queue(), ^{ [window orderFrontRegardless]; });
+    Float *view = [Float new];
+    view.file = file;
+    window.contentView = view;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([kind isEqual:@"window"] || [kind isEqual:@"accessory"]) [window orderFrontRegardless];
+        else [window makeKeyAndOrderFront:nil];
+    });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ exit(0); });
     [NSApp run];
 }
@@ -255,7 +297,7 @@ int main(int argc, const char **argv) {
         else if ([job isEqual:@"trusted"]) say(trusted(NO));
         else if ([job isEqual:@"announce"] && argc > 2) [NSDistributedNotificationCenter.defaultCenter
             postNotificationName:args[2] object:nil userInfo:nil deliverImmediately:YES];
-        else if ([job isEqual:@"float"] && argc > 3) floating(args[2], args[3].doubleValue);
+        else if ([job isEqual:@"float"] && argc > 4) floating(args[2], args[3].doubleValue, args[4]);
         else if ([job isEqual:@"frames"] && argc > 4) say(frames(args[2], args[3], args[4].doubleValue));
         else if ([job isEqual:@"trusted-out"] && argc > 2) {
             NSDictionary *answer = trusted([args containsObject:@"prompt"]);

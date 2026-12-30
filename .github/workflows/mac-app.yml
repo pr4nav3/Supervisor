@@ -31,8 +31,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # main
-          - { app: before, commit: 27cd2d877334d2f6afb5c413e94974426b856e81 }
           # mac-fixed: main with every fix that is on GitHub (audit-bugs-rust, audit-bugs-screens, mac-launch)
           - { app: after, commit: ea6fc1214e68eb3892e1ebf17e44dec30e3d5bee }
     runs-on: macos-26
@@ -77,10 +75,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26, app: after, accessibility: granted }
-          - { os: macos-26, app: after, accessibility: missing }
-          - { os: macos-15, app: after, accessibility: granted }
-          - { os: macos-26, app: before, accessibility: missing, scenarios: launch first_moments card_over_an_app corner_timer history_off }
+          - { os: macos-26, app: after, accessibility: granted, scenarios: card_buttons card_over_full_screen floats }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: &drive
@@ -121,9 +116,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-15-intel, app: after, accessibility: granted }
-          - { os: macos-26-intel, app: after, accessibility: granted }
-          - { os: macos-15-intel, app: after, accessibility: missing }
+          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: card_buttons card_over_full_screen floats }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: *drive

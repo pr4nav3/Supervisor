@@ -767,30 +767,58 @@ def card_over_full_screen(mac):
 
 
 def floats(mac):
-    """Which windows macOS lets over another app's full screen, asked for as the card asks: what a
-    card that stays away there could be instead. Nothing of Supervisor's is judged."""
-    kinds = ("window", "panel", "accessory")
-    running = [subprocess.Popen([str(mac.look_tool), "float", kind, "60"]) for kind in kinds]
+    """What macOS lets over another app's full screen, asked for as the reminder card asks, and what
+    a click on it does to the app underneath: what the card's window could be. The kinds are
+    described in look.m. Nothing of Supervisor's is judged here."""
+    kinds = ("window", "keyed", "panel", "swapped", "accessory")
+    running = {}
+
+    def put_up():
+        for kind in kinds:
+            running[kind] = subprocess.Popen([str(mac.look_tool), "float", kind, "120", str(mac.out / f"float-{kind}.txt")])
+        time.sleep(4)
+
+    def take_down():
+        for window in running.values():
+            window.kill()
+        time.sleep(1)
+
+    def up():
+        return {w["title"].removeprefix("float "): w for w in mac.windows() if w["title"].startswith("float ")}
+
+    def clicks():
+        """Clicks each one that is up, then types a letter: who is in front, and who got what."""
+        seen = {}
+        for kind, window in up().items():
+            open_stage(mac)
+            for file in (mac.typed, mac.out / f"float-{kind}.txt"):
+                file.unlink(missing_ok=True)
+            mac.look("click", window["x"] + window["w"] / 2, window["y"] + window["h"] - 30)
+            time.sleep(1)
+            front = mac.front()
+            mac.look("key", 7)
+            time.sleep(1)
+            got = mac.out / f"float-{kind}.txt"
+            seen[kind] = {"in front after the click": front, "it got": got.read_text().split() if got.exists() else [],
+                          "the letter reached the app underneath": mac.typed.exists()}
+        return seen
+
     try:
-        time.sleep(3)
-        def over():
-            return sorted(w["title"] for w in mac.windows() if w["title"].startswith("float "))
-        before = over()
+        open_stage(mac)
+        put_up()
+        mac.note("windows over an ordinary app", {"up": sorted(up()), "clicked": clicks()})
+        close("Neutral")
         open_stage(mac, "full")
         full_screen(mac, "Neutral")
         time.sleep(3)
-        mac.note("windows over a full-screen app", {"on the desktop": before, "up before it, still over it": over()})
-        for float_ in running:
-            float_.kill()
-        time.sleep(1)
-        running[:] = [subprocess.Popen([str(mac.look_tool), "float", kind, "60"]) for kind in kinds]
-        time.sleep(4)
-        mac.note("windows opened during full screen", {"over it": over(), "the app in front": mac.front()})
+        mac.note("windows over a full-screen app, up before it", {"still over it": sorted(up()), "clicked": clicks()})
+        take_down()
+        put_up()
+        mac.note("windows put up over a full-screen app", {"over it": sorted(up()), "in front": mac.front()})
     except RuntimeError as error:
         mac.note("windows over a full-screen app not tested", str(error))
     finally:
-        for float_ in running:
-            float_.kill()
+        take_down()
     close("Neutral")
     time.sleep(3)
 
