@@ -1459,7 +1459,6 @@ fn download_model_files(
         }
         fs::rename(&tmp, &target).map_err(|error| error.to_string())?;
         completed_bytes += file.bytes;
-        report(completed_bytes, DownloadStep::Checking);
     }
 
     Ok(fetched)
