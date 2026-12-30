@@ -48,6 +48,26 @@ class InstallMac(unittest.TestCase):
         self.assertIn(b"asked for a password", run.stdout)
         self.assertEqual(run.returncode, 1)
 
+    def test_a_first_install_that_fails_does_not_speak_of_an_old_app(self):
+        run = self.install("Applications", "mv() { return 1; }\n")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(b"could not put the new app in place", run.stderr)
+        self.assertNotIn(b"old one", run.stderr)
+
+    def test_an_update_that_fails_puts_the_old_app_back_or_says_where_it_is(self):
+        app = self.home / "Applications/Supervisor.app"
+        for can_restore in (True, False):
+            app.mkdir(parents=True, exist_ok=True)
+            (app / "which").write_text("old")
+            fails = "*.new" if can_restore else "*.new|*.old"
+            run = self.install("Applications", f'mv() {{ case "$1" in {fails}) return 1 ;; esac; command mv "$@"; }}\n')
+            self.assertEqual(run.returncode, 1)
+            if can_restore:
+                self.assertIn(b"the old one is back", run.stderr)
+                self.assertEqual((app / "which").read_text(), "old")
+            else:
+                self.assertIn(b"the old one is in Applications/.Supervisor.app.old", run.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
