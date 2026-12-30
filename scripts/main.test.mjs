@@ -352,3 +352,63 @@ test("a form left open on a Settings page doesn't outlive the page", async () =>
   state.setSettingsView("home");
   assert.deepEqual(left, Object.fromEntries(Object.keys(ways).map((name) => [name, 0])));
 });
+
+test("a microphone that opens after the recording dialog closed is stopped, and reminders still play", async () => {
+  const voice = await import("../src/screens/voice.ts");
+  // What the backend holds: a start waits for the microphone question, and clear stops it.
+  let microphone = false;
+  let answer;
+  const recording = { phase: "recording", path: null, bytes: 0, duration_seconds: 0, elapsed_seconds: 0, message: "" };
+  backend.start_voice_recording = () => new Promise((done) => (answer = () => ((microphone = true), done(recording))));
+  backend.stop_voice_recording = () => ((microphone = false), { ...recording, phase: "error" });
+  backend.clear_voice_recording = async () => {
+    microphone = false;
+    await new Promise((done) => setImmediate(done));
+    return { phase: "idle" };
+  };
+  backend["plugin:event|emit"] = () => null;
+  let played = 0;
+  globalThis.Audio = class extends EventTarget {
+    play() {
+      played += 1;
+      return Promise.resolve();
+    }
+    pause() {}
+    removeAttribute() {}
+  };
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  const spoken = { clip_id: "01_a", phrase_id: "a", path: "a.wav" };
+  const after = {};
+  for (const [name, whenAnswered] of Object.entries({
+    "after it closed": async (closing) => {
+      await closing;
+      answer();
+    },
+    "while it closes": async (closing) => {
+      answer();
+      await closing;
+    },
+  })) {
+    await voice.voiceAction("record-voice");
+    const starting = voice.voiceAction("start-recording");
+    await settle();
+    await whenAnswered(voice.voiceAction("discard-recording"));
+    await starting;
+    await settle();
+    played = 0;
+    await voice.playLine(spoken, "nudge");
+    after[name] = [voice.recordingOpen, microphone, played];
+  }
+  assert.deepEqual(after, { "after it closed": [false, false, 1], "while it closes": [false, false, 1] });
+  // Still open, it records.
+  await voice.voiceAction("record-voice");
+  const starting = voice.voiceAction("start-recording");
+  await settle();
+  answer();
+  await starting;
+  assert.equal(microphone, true);
+  assert.match(voice.renderVoiceDialogs(), /data-action="stop-recording"/);
+  await voice.voiceAction("discard-recording");
+  assert.deepEqual([voice.recordingOpen, microphone], [false, false]);
+});

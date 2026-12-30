@@ -854,9 +854,11 @@ function openRecordingDialog(): void {
 }
 
 async function closeRecordingDialog(): Promise<void> {
+  // Closed first: a microphone still opening finds it so, and is stopped (startVoiceRecording).
+  recordingOpen = false;
+  paintVoiceLayer();
   await stopVoiceRecording(false);
   await clearVoiceRecording();
-  recordingOpen = false;
   recordingState = "idle";
   recordingError = "";
   resetRecordedVoice();
@@ -884,6 +886,11 @@ async function startVoiceRecording(): Promise<void> {
 
   try {
     const recording = await invoke<VoiceRecordingSnapshot>("start_voice_recording");
+    // macOS asks about the microphone first, and the dialog can close before the answer.
+    if (!recordingOpen) {
+      await clearVoiceRecording();
+      return;
+    }
     applyRecordingSnapshot(recording);
     if (recording.phase === "recording" && recordingTickId === undefined) {
       recordingTickId = window.setInterval(paintRecordingClock, 500);

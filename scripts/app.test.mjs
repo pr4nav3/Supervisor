@@ -321,6 +321,7 @@ test("a voice recorded again under a deleted one's name plays the new recording"
   opened.length = 0;
   for (let take = 0; take < 2; take += 1) {
     await voicePage(); // the first take's voice was deleted
+    await voice.voiceAction("record-voice"); // the microphone button is in this dialog
     await voice.voiceAction("start-recording");
     await voice.voiceAction("save-recorded-voice");
     await press(saved.reference_path);
