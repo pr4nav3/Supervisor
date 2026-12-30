@@ -115,11 +115,7 @@ function cameraOptions(): string {
 const HIDDEN_CAMERAS = new Set(["Phone Link"]);
 
 async function refreshCameras(): Promise<void> {
-  try {
-    webcamCameras = await invoke<string[]>("list_cameras");
-  } catch {
-    webcamCameras = [];
-  }
+  webcamCameras = await invoke<string[]>("list_cameras");
   const select = document.getElementById("webcam-camera");
   if (select) {
     select.innerHTML = cameraOptions();
@@ -237,11 +233,7 @@ async function startWebcamPreview(): Promise<void> {
 export async function stopWebcamPreview(): Promise<void> {
   webcamPreviewStarted = false;
   webcamHitStreak = 0;
-  try {
-    await invoke("stop_webcam_preview");
-  } catch {
-    // Worker may already be gone.
-  }
+  await invoke("stop_webcam_preview");
   webcamFrame = null; // the next preview must not open on this one's last picture
 }
 

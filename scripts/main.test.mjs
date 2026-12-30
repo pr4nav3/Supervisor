@@ -37,6 +37,8 @@ Object.assign(backend, {
     ...past(id), strictness: "normal", focus_percent: 100, focused_seconds: 5, nudge_count: 0, phone_seconds: 0, longest_stretch_seconds: 5, spans: [], events: [], apps: [],
   }),
   review_candidates: () => [],
+  stop_webcam_preview: () => null,
+  list_cameras: () => [],
   "plugin:event|listen": () => 0,
   window_painted: () => { asksToShow += 1; },
 });
@@ -432,7 +434,7 @@ test("every way off a Settings page switches the camera off and lets go of the v
       seen[`${page}, ${name}`] = [calls.join(), state.settingsView, voice.voiceInfoId];
     }
   }
-  delete backend.stop_webcam_preview;
+  backend.stop_webcam_preview = () => null;
   delete backend.release_voice_worker;
   state.setActiveTab("session");
   assert.deepEqual(seen, Object.fromEntries(Object.keys(ways).flatMap((name) => [[`webcam, ${name}`, ["camera", "home", null]], [`voice, ${name}`, ["engine", "home", null]]])));
