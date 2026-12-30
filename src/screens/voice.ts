@@ -96,6 +96,8 @@ let recordingDiscardAsked = false;
 let recordingState: RecordingState = "idle";
 let recordingError = "";
 export let recordedVoice: RecordedVoice | null = null;
+/** Asked for and not answered yet: macOS can take as long as its question stays up. */
+let microphoneOpening = false;
 let recordingTickId: number | undefined;
 let recordingStartedAtMs: number | null = null;
 export let voiceError = "";
@@ -910,6 +912,7 @@ async function startVoiceRecording(): Promise<void> {
   stopClip();
   nudgeAudio?.pause();
 
+  microphoneOpening = true;
   try {
     const recording = await invoke<VoiceRecordingSnapshot>("start_voice_recording");
     // macOS asks about the microphone first, and the dialog can close before the answer.
@@ -924,6 +927,8 @@ async function startVoiceRecording(): Promise<void> {
   } catch (error) {
     recordingState = "error";
     recordingError = errorText(error);
+  } finally {
+    microphoneOpening = false;
   }
 
   paintVoiceLayer();
@@ -1142,7 +1147,7 @@ export const MINI_ORB = `<span class="mini-orb" aria-hidden="true"><i></i><i></i
  *  before its audio loads, so a card is drawn once with its voice row sized for that line. */
 export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMoment): Promise<boolean> {
   // Never into a recording: the microphone would take the line into the new voice.
-  const playing = recordingState === "recording" ? null : clip;
+  const playing = recordingState === "recording" || (microphoneOpening && recordingOpen) ? null : clip;
   const phrase = playing && effectivePhrases().find((item) => clipBelongsToPhrase(playing, item.id));
   const chosen = { voice: selectedVoice().name, line: phrase?.text ?? "", moment, turn: ++lineTurn };
   if (playing) {

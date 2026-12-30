@@ -681,6 +681,35 @@ test("keyboard focus stays in a dialog whose pressed button was redrawn", () => 
   }
 });
 
+test("a reminder due while the microphone is still opening stays quiet", async () => {
+  const playing = slowAudio(0);
+  backend["plugin:event|emit"] = nothing;
+  let allow;
+  backend.start_voice_recording = () => new Promise((done) => (allow = () => done({ phase: "recording", elapsed_seconds: 0 })));
+  backend.stop_voice_recording = () => ({ phase: "recorded" });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  const line = { clip_id: "1", phrase_id: "x", path: "line.wav" };
+  await voicePage();
+  await voice.voiceAction("record-voice");
+  const starting = voice.voiceAction("start-recording"); // macOS asks the user first
+  assert.equal(await voice.playLine(line, "nudge"), false);
+  assert.equal(playing.size, 0);
+  allow();
+  await starting;
+  await voice.voiceAction("discard-recording");
+  // With the dialog closed, or the microphone refused, reminders speak again.
+  backend.start_voice_recording = () => {
+    throw "Microphone access is off.";
+  };
+  await voice.voiceAction("record-voice");
+  await voice.voiceAction("start-recording");
+  assert.equal(await voice.playLine(line, "nudge"), true);
+  voice.nudgeAudio.pause();
+  await voice.voiceAction("discard-recording");
+  await wait(5);
+  delete backend["plugin:event|emit"];
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
