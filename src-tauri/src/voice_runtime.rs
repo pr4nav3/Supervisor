@@ -481,7 +481,7 @@ fn install_archive(
         }
         make_executable(&executable_path)?;
 
-        let had_previous = replace_runtime_dir(root, &staging)?;
+        replace_runtime_dir(root, &staging)?;
         if let Err(error) = write_json(
             &runtime_root(root).join(INSTALL_FILE),
             &RuntimeInstall {
@@ -493,10 +493,10 @@ fn install_archive(
                 archive_bytes: asset.bytes,
             },
         ) {
-            restore_previous_runtime(root, had_previous);
+            restore_previous_runtime(root);
             return Err(error);
         }
-        remove_previous_runtime(root);
+        let _ = fs::remove_dir_all(runtime_root(root).join(PREVIOUS_DIR));
         Ok(())
     })();
 
@@ -507,40 +507,27 @@ fn install_archive(
     result
 }
 
-fn replace_runtime_dir(root: &Path, staging: &Path) -> Result<bool, String> {
+fn replace_runtime_dir(root: &Path, staging: &Path) -> Result<(), String> {
     let current = current_runtime_dir(root);
     let previous = runtime_root(root).join(PREVIOUS_DIR);
     if previous.exists() {
         fs::remove_dir_all(&previous).map_err(|error| crate::plain(NOT_REPLACED, error))?;
     }
-    let had_previous = current.exists();
-    if had_previous {
+    if current.exists() {
         fs::rename(&current, &previous).map_err(|error| crate::plain(NOT_REPLACED, error))?;
     }
 
     if let Err(error) = fs::rename(staging, &current) {
-        if previous.exists() {
-            let _ = fs::rename(&previous, &current);
-        }
+        let _ = fs::rename(&previous, &current);
         return Err(crate::plain(NOT_REPLACED, error));
     }
-    Ok(had_previous)
+    Ok(())
 }
 
-fn restore_previous_runtime(root: &Path, had_previous: bool) {
+fn restore_previous_runtime(root: &Path) {
     let current = current_runtime_dir(root);
-    let previous = runtime_root(root).join(PREVIOUS_DIR);
     let _ = fs::remove_dir_all(&current);
-    if had_previous {
-        let _ = fs::rename(previous, current);
-    }
-}
-
-fn remove_previous_runtime(root: &Path) {
-    let previous = runtime_root(root).join(PREVIOUS_DIR);
-    if previous.exists() {
-        let _ = fs::remove_dir_all(previous);
-    }
+    let _ = fs::rename(runtime_root(root).join(PREVIOUS_DIR), current);
 }
 
 fn installed_runtime(root: &Path) -> Result<Option<(RuntimeInstall, PathBuf)>, String> {
