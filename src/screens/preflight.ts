@@ -3,7 +3,7 @@ import { attr, composing, escapeHtml, modal, showProblem } from "../core/dom";
 import { clearLastError, draft, setActiveTab, setSettingsView, settings } from "../core/state";
 import { invokeSnapshot, paintSlot, render, runAction } from "../core/shell";
 import { renderAccessNotice } from "./firstRun";
-import { cloneRules, distractions, renderRuleEditor, ruleEditor, sameRule, savePendingRule, setRuleEditor } from "./rules";
+import { distractions, renderRuleEditor, ruleEditor, sameRule, savePendingRule, setRuleEditor } from "./rules";
 import { STRICTNESS_HELP, strictnessOptions } from "./settings";
 import {
   refreshVoiceStatus, renderVoiceGapNotice, selectedVoice, setClipsVoiceId, updateSelectedVoice,
@@ -204,7 +204,7 @@ async function startSession(source: string): Promise<boolean> {
       goal: draft.goal,
       duration_minutes: draft.duration_minutes,
       strictness: draft.strictness,
-      exceptions: cloneRules(preflightExceptions),
+      exceptions: preflightExceptions,
       pomodoro:
         draft.mode === "pomodoro"
           ? {
@@ -235,7 +235,7 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
     if (group) {
       // The chip's website and app are allowed, or counted again, together.
       const others = preflightExceptions.filter((exception) => !group.rules.some((rule) => sameRule(exception, rule)));
-      preflightExceptions = groupAllowed(group, preflightExceptions) ? others : [...others, ...group.rules.map((rule) => ({ ...rule }))];
+      preflightExceptions = groupAllowed(group, preflightExceptions) ? others : [...others, ...group.rules];
       paintPreflightLayer();
     }
     return;

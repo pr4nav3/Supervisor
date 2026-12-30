@@ -512,7 +512,3 @@ async function saveRuleNames(named: Record<string, string>): Promise<string> {
     return errorText(error);
   }
 }
-
-export function cloneRules(rules: AppRule[]): AppRule[] {
-  return rules.map((rule) => ({ ...rule }));
-}
