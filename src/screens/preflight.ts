@@ -1,13 +1,12 @@
 import type { AppRule, Strictness } from "../core/types";
 import { attr, composing, escapeHtml, modal, showProblem } from "../core/dom";
-import { clearLastError, draft, setActiveTab, setSettingsView, settings } from "../core/state";
+import { clearLastError, draft, setActiveTab, settings } from "../core/state";
 import { invokeSnapshot, paintSlot, render, runAction } from "../core/shell";
 import { renderAccessNotice } from "./firstRun";
 import { distractions, renderRuleEditor, ruleEditor, sameRule, savePendingRule, setRuleEditor } from "./rules";
 import { STRICTNESS_HELP, strictnessOptions } from "./settings";
 import {
-  refreshVoiceStatus, renderVoiceGapNotice, selectedVoice, setClipsVoiceId, updateSelectedVoice,
-  voiceOptions,
+  renderVoiceGapNotice, selectedVoice, setClipsVoiceId, updateSelectedVoice, voiceOptions,
 } from "./voice";
 import { animateOnArrival } from "./history";
 import { allowChip, groupAllowed } from "./session";
@@ -286,13 +285,9 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
 
   if (action === "open-voice-from-start") {
     preflightOpen = false;
-    setRuleEditor(null);
     setClipsVoiceId(draft.voiceId);
     setActiveTab("settings");
-    setSettingsView("voice");
-    // Drawn from the status already read; it repaints in place when the fresh one answers.
-    render();
-    await refreshVoiceStatus();
+    await runAction("open-voice-settings");
     return;
   }
 }
