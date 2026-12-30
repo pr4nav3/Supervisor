@@ -23,8 +23,8 @@ pub struct FocusEngine {
     muted: bool,
     /// From the webcam: nobody has been in view, without input, long enough to be away.
     camera_away: bool,
-    /// The place just left, with its clock, so a quick look elsewhere (a second on the work
-    /// window, a Finder click) is not a fresh arrival with a fresh grace and first reminder.
+    /// The distraction last left, with its clock, so a quick look elsewhere (a second on the
+    /// work window, a new tab) is not a fresh arrival with a fresh grace and first reminder.
     left: Option<LeftPlace>,
 }
 
@@ -63,28 +63,45 @@ impl FocusEngine {
         if self
             .place
             .as_ref()
-            .is_none_or(|place| place.kind != activity.kind || place.key != activity.key)
+            .is_none_or(|place| !place.same_place(activity))
         {
-            // Leaving a place keeps its clock for a while; coming back inside the cooldown
-            // carries on where it left off, the time away not counted, like a hold. Otherwise
-            // (long enough away, or a different place) this is a fresh arrival.
-            let just_left = self.place.take().map(|place| LeftPlace {
+            // Leaving a distraction keeps its clock for a while; coming back inside the cooldown
+            // carries on where it left off, the time away not counted, like a hold. A clock that
+            // has had no reminder yet carries on in another distraction too, or going round a few
+            // sites would never bring one. Otherwise this is a fresh arrival.
+            let was_distracting = self.place_is_distracting();
+            let just_left = self.place.take().filter(|_| was_distracting).map(|place| LeftPlace {
                 place,
-                window_started_at: self.window_started_at + self.held_time(now),
+                window_started_at: self.window_started_at,
                 nudged_here: self.nudged_here,
-                left_at: now,
+                // A pause or a look at Supervisor on the way is time away too.
+                left_at: self.held_since.unwrap_or(now),
             });
-            let back = match self.left.take() {
-                Some(left)
-                    if left.place.kind == activity.kind
-                        && left.place.key == activity.key
-                        && elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds =>
-                {
+            let recent = |left: &LeftPlace| elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds;
+            let just_left = just_left.filter(recent);
+            let before = self
+                .left
+                .take()
+                .filter(recent)
+                // Allowed or taken off the list since: its time was not a distraction after all.
+                .filter(|left| self.matching_rule(&left.place).is_some());
+            let (back, left) = if self.matching_rule(activity).is_none() {
+                (None, just_left.or(before))
+            } else if before.as_ref().is_some_and(|left| left.place.same_place(activity)) {
+                (before, just_left)
+            } else {
+                match just_left.or(before) {
+                    // A clock already past the wait ran while muted: it owes this place nothing.
                     Some(left)
+                        if !left.nudged_here
+                            && elapsed_seconds(left.left_at, left.window_started_at) < self.config.nudge_after_seconds =>
+                    {
+                        (Some(left), None)
+                    }
+                    left => (None, left),
                 }
-                _ => None,
             };
-            self.left = just_left;
+            self.left = left;
             self.place = Some(activity.clone());
             self.held_since = None;
             match back {
@@ -145,11 +162,6 @@ impl FocusEngine {
             self.place = None;
             self.left = None;
         }
-    }
-
-    /// How long the current place's clock has been held, if it is.
-    fn held_time(&self, now: Duration) -> Duration {
-        self.held_since.map_or(Duration::ZERO, |since| now.saturating_sub(since))
     }
 
     fn place_is_distracting(&self) -> bool {
@@ -334,6 +346,14 @@ impl AppRule {
         Self { target: RuleTarget::App, value: value.trim().to_string() }
     }
 
+    /// An app known only by its typed name. Typed in lower case it would read as an app's key
+    /// (see `names_by_label`) and never match the name, so it gets a capital.
+    fn unseen_app(name: &str) -> Self {
+        let mut chars = name.chars();
+        let first = chars.next().into_iter().flat_map(char::to_uppercase);
+        Self::app(&first.chain(chars.clone()).collect::<String>())
+    }
+
     pub fn website(key: &str) -> Self {
         Self { target: RuleTarget::Website, value: key.trim().to_lowercase() }
     }
@@ -348,7 +368,7 @@ impl AppRule {
         if let Some(key) = website::website_from_input(text) {
             return Some(Self::website(&key));
         }
-        is_plain_name(text).then(|| Self::app(text))
+        is_plain_name(text).then(|| Self::unseen_app(text))
     }
 
     /// Like `from_input`, but a known app's key or name becomes a rule on that app's key. A
@@ -357,7 +377,7 @@ impl AppRule {
         text: &str,
         names: &std::collections::HashMap<String, String>,
     ) -> Result<Self, String> {
-        let text = text.trim();
+        let text = without_exe(text.trim());
         if let Some(rule) = known_app(text, names)? {
             return Ok(rule);
         }
@@ -372,7 +392,7 @@ impl AppRule {
         text: &str,
         names: &std::collections::HashMap<String, String>,
     ) -> Result<Self, String> {
-        let text = text.trim();
+        let text = without_exe(text.trim());
         if let Some(rule) = known_app(text, names)? {
             return Ok(rule);
         }
@@ -380,7 +400,7 @@ impl AppRule {
             return Err("That's a website address. Put it in the Website box.".to_string());
         }
         (!text.is_empty() && is_plain_name(text))
-            .then(|| Self::app(text))
+            .then(|| Self::unseen_app(text))
             .ok_or_else(|| "Type the app's name, like Spotify.".to_string())
     }
 
@@ -460,6 +480,13 @@ fn known_app(
     }
 }
 
+/// "Discord.exe", as Task Manager shows it, is the app Discord.
+fn without_exe(text: &str) -> &str {
+    text.rsplit_once('.')
+        .filter(|(stem, extension)| !stem.is_empty() && extension.eq_ignore_ascii_case("exe"))
+        .map_or(text, |(stem, _)| stem)
+}
+
 fn is_plain_name(text: &str) -> bool {
     const SEPARATORS: &[&str] = &[" - ", " — ", " – ", " | ", "/", "\\", ":"];
     text.chars().count() <= 40 && !SEPARATORS.iter().any(|sep| text.contains(sep))
@@ -515,6 +542,22 @@ mod tests {
         assert!(AppRule::app_from_input_with_apps("https://netflix.com/browse", &names).is_err());
         assert!(AppRule::app_from_input_with_apps("Inbox - Gmail", &names).is_err());
         assert!(AppRule::app_from_input_with_apps("   ", &names).is_err());
+    }
+
+    #[test]
+    fn a_program_name_copied_from_task_manager_is_the_app() {
+        let names = std::collections::HashMap::from([("discord".to_string(), "Discord".to_string())]);
+        for rule in [
+            AppRule::from_input_with_apps("Discord.exe", &names),
+            AppRule::app_from_input_with_apps("Discord.EXE", &names),
+        ] {
+            let rule = rule.unwrap();
+            assert_eq!((rule.target, rule.value.as_str()), (RuleTarget::App, "discord"));
+        }
+        // An app not seen yet is still an app, under the name it runs as.
+        let slack = AppRule::from_input_with_apps("Slack.exe", &Default::default()).unwrap();
+        assert_eq!((slack.target, slack.value.as_str()), (RuleTarget::App, "Slack"));
+        assert!(slack.matches(&Activity::app("slack")));
     }
 
     #[test]
@@ -767,6 +810,73 @@ mod tests {
         assert!(observe(&mut engine, &reddit, 0.0, 55).should_nudge);
     }
 
+    #[test]
+    fn moving_between_distractions_does_not_escape_the_reminder() {
+        let sites = ["youtube.com", "reddit.com", "x.com"];
+        let mut engine = test_engine(sites.iter().map(|site| AppRule::website(site)).collect());
+        // 7 s on each in turn, a new tab for a second in between; one site alone is reminded at 10 s.
+        let new_tab = Activity::app("Chrome");
+        let reminded = (0..60u64).find(|at| {
+            let place = if at % 8 == 7 { new_tab.clone() } else { Activity::website("chrome", sites[(*at as usize / 8) % 3]) };
+            observe(&mut engine, &place, 0.0, *at).should_nudge
+        });
+        assert_eq!(reminded, Some(11));
+    }
+
+    #[test]
+    fn looking_at_two_work_windows_does_not_restart_a_distraction() {
+        let mut engine = test_engine(vec![AppRule::website("youtube.com")]);
+        let youtube = Activity::website("chrome", "youtube.com");
+        observe(&mut engine, &youtube, 0.0, 0);
+        observe(&mut engine, &youtube, 0.0, 8);
+        observe(&mut engine, &Activity::app("Code"), 0.0, 9);
+        observe(&mut engine, &Activity::app("Slack"), 0.0, 10);
+        assert_eq!(observe(&mut engine, &youtube, 0.0, 11).seconds_on_current_window, 9);
+        assert!(observe(&mut engine, &youtube, 0.0, 12).should_nudge);
+        // Work for longer than the cooldown is a real return to work.
+        observe(&mut engine, &Activity::app("Code"), 0.0, 13);
+        observe(&mut engine, &Activity::app("Slack"), 0.0, 30);
+        assert_eq!(observe(&mut engine, &youtube, 0.0, 50).seconds_on_current_window, 0);
+    }
+
+    #[test]
+    fn time_on_a_site_since_allowed_does_not_count_toward_the_next() {
+        let mut engine = test_engine(vec![AppRule::website("youtube.com"), AppRule::website("reddit.com")]);
+        observe(&mut engine, &Activity::website("chrome", "youtube.com"), 0.0, 0);
+        observe(&mut engine, &Activity::website("chrome", "youtube.com"), 0.0, 9);
+        observe(&mut engine, &Activity::app("Code"), 0.0, 10);
+        engine.set_exceptions(vec![AppRule::website("youtube.com")]);
+        assert_eq!(observe(&mut engine, &Activity::website("chrome", "reddit.com"), 0.0, 12).seconds_on_current_window, 0);
+    }
+
+    #[test]
+    fn a_long_break_gives_the_next_distraction_its_full_wait() {
+        let sites = vec![AppRule::website("youtube.com"), AppRule::website("reddit.com")];
+        let youtube = Activity::website("chrome", "youtube.com");
+        let reddit = Activity::website("chrome", "reddit.com");
+        // 8 s on YouTube, then a break of 5 or 600 s (a pause, Supervisor in front), then Reddit.
+        for (back, waited) in [(13, 8), (608, 0)] {
+            let mut engine = test_engine(sites.clone());
+            observe(&mut engine, &youtube, 0.0, 0);
+            observe(&mut engine, &youtube, 0.0, 8);
+            engine.hold(Duration::from_secs(8));
+            assert_eq!(observe(&mut engine, &reddit, 0.0, back).seconds_on_current_window, waited);
+        }
+    }
+
+    #[test]
+    fn time_spent_muted_brings_no_reminder_the_moment_another_site_opens() {
+        let mut engine = test_engine(vec![AppRule::website("youtube.com"), AppRule::website("reddit.com")]);
+        engine.set_muted(true);
+        observe(&mut engine, &Activity::website("chrome", "youtube.com"), 0.0, 0);
+        observe(&mut engine, &Activity::website("chrome", "youtube.com"), 0.0, 40);
+        observe(&mut engine, &Activity::app("Code"), 0.0, 41);
+        engine.set_muted(false);
+        let reddit = Activity::website("chrome", "reddit.com");
+        assert!(!observe(&mut engine, &reddit, 0.0, 45).should_nudge);
+        assert!(observe(&mut engine, &reddit, 0.0, 55).should_nudge);
+    }
+
     fn test_engine(rules: Vec<AppRule>) -> FocusEngine {
         FocusEngine::new(
             FocusConfig {
@@ -796,5 +906,15 @@ mod tests {
             browser: None,
         };
         engine.record_sample(&sample, activity, Duration::from_secs(at))
+    }
+
+    #[test]
+    fn an_unseen_app_typed_in_lower_case_is_caught_by_its_name() {
+        let mut whatsapp = Activity::app("WhatsApp");
+        whatsapp.app_id = "whatsapp.root".into();
+        whatsapp.key = "whatsapp.root".into();
+        let none = Default::default();
+        assert!(AppRule::app_from_input_with_apps("whatsapp", &none).unwrap().matches(&whatsapp));
+        assert!(AppRule::from_input_with_apps("whatsapp", &none).unwrap().matches(&whatsapp));
     }
 }

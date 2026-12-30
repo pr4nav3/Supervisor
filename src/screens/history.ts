@@ -4,13 +4,13 @@ import type {
   SessionReport, SessionSummary, Tab, TrendPeriod, WeekRecap,
 } from "../core/types";
 import {
-  addDaysKey, addMonthsKey, dayKey, formatBytes, formatHours, formatRecovery, formatSpan,
+  addDaysKey, addMonthsKey, dayKey, formatBytes, formatHours, formatSpan,
   formatWeekRange, formatWeekStart, mondayKey, monthKey, parseDayKey,
   smartBarHeight, thisMondayKey,
 } from "../core/format";
-import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
+import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import {
-  clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
+  activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
   setLastError, setSettingsView, setSiteNames, settingsView,
 } from "../core/state";
 import { paintSlot, reconcilePolling, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
@@ -51,6 +51,10 @@ let historySearchTimer: number | undefined;
 let historySearchRequest = 0;
 /** The week (and data state) whose charts already played their entrance. */
 let historyChartsFor = "";
+/** Set while a week not yet read is read on arriving: the list draws as an empty frame until
+ *  then. Counted, so only the latest arrival draws its data. */
+let weekArriving = false;
+let weekArrival = 0;
 /** The week picker under the toolbar: open, the month it shows (its first day), and that
  * month's days with sessions. */
 export let weekPickerOpen = false;
@@ -179,22 +183,28 @@ function historyWeekShown(): string {
   return historyWeek?.week_start || historyWeekStart || thisMondayKey();
 }
 
+/** How the empty notes name the week on screen. */
+function shownWeekWords(): string {
+  return historyWeekShown() === thisMondayKey() ? "this week" : "that week";
+}
+
 /** Everything under the toolbar: search results, or the week's charts and lists. */
 function renderHistoryBody(): string {
   if (historySearch.trim()) {
     return renderSearchResults();
   }
   const weekStart = historyWeekShown();
-  const sessions = historyWeek?.sessions ?? [];
-  const recap = weekRecap && weekRecap.start === weekStart ? weekRecap : null;
+  const sessions = weekArriving ? [] : historyWeek?.sessions ?? [];
+  const recap = !weekArriving && weekRecap && weekRecap.start === weekStart ? weekRecap : null;
   // Both charts rise together on arriving at the tab and on the first draw of another week's
-  // data; a pane switch or a poll later leaves the bars standing.
+  // data; a pane switch or a poll later leaves the bars standing. The empty frame drawn while
+  // arriving has no bars, so it leaves the rise to the draw with the data.
   const animate = recap !== null && (takeAnimation("history") || historyChartsFor !== weekStart);
   if (recap) {
     historyChartsFor = weekStart;
   }
   const emptyWeek = historyWeek?.oldest_day
-    ? "No sessions this week."
+    ? `No sessions ${shownWeekWords()}.`
     : "Finish a session and its report shows up here. Nothing leaves this computer.";
   return `
     <div class="history-hero">
@@ -206,11 +216,11 @@ function renderHistoryBody(): string {
     </div>
     <div class="history-seg-row">
       <div class="history-seg" role="group" aria-label="Show">
-        <button type="button" class="${historyPane === "sessions" ? "is-on" : ""}" aria-pressed="${historyPane === "sessions"}" data-action="history-pane" data-pane="sessions">Sessions · ${sessions.length}</button>
-        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites · ${recap?.apps.length ?? 0}</button>
+        <button type="button" class="${historyPane === "sessions" ? "is-on" : ""}" aria-pressed="${historyPane === "sessions"}" data-action="history-pane" data-pane="sessions">Sessions${weekArriving ? "" : ` · ${sessions.length}`}</button>
+        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${weekArriving ? "" : ` · ${recap?.apps.filter((app) => app.group !== "Away").length ?? 0}`}</button>
       </div>
     </div>
-    ${historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
+    ${weekArriving ? `<section class="panel history-list-panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
   `;
 }
 
@@ -222,7 +232,7 @@ function renderShareDoor(weekStart: string, recap: WeekRecap | null): string {
     <button type="button" class="panel share-door" data-action="open-share" ${ready ? "" : 'aria-disabled="true"'}>
       <span class="share-door-text">
         <span class="eyebrow">Share</span>
-        <strong>${ready ? "Week and month cards" : "Nothing to share yet"}</strong>
+        <strong>${ready ? "Week and month cards" : weekArriving ? "&nbsp;" : "Nothing to share yet"}</strong>
       </span>
       ${ready ? '<span class="trend-door-go" aria-hidden="true">Open ›</span>' : ""}
     </button>
@@ -290,7 +300,7 @@ async function fetchShareMonth(): Promise<MonthRecap | null> {
   try {
     return await invoke<MonthRecap>("get_month_recap", { start: historyWeekStart });
   } catch (error) {
-    showFeedback(`Could not load the month: ${errorText(error)}`);
+    showProblem(`Could not load the month: ${errorText(error)}`);
     return null;
   }
 }
@@ -427,10 +437,10 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
   const buckets = recap?.buckets ?? WEEKDAY_LABELS.map((label) => ({ label, focus_seconds: 0 }));
   const max = Math.max(...buckets.map((bucket) => bucket.focus_seconds), 1);
   const todayIndex = current ? (new Date().getDay() + 6) % 7 : -1;
-  const longest = recap?.longest_stretch_seconds ? formatHours(recap.longest_stretch_seconds) : "—";
+  const longest = recap?.longest_stretch_seconds ? formatSpan(recap.longest_stretch_seconds) : "—";
   const recovery =
     recap?.recovery_median_seconds != null
-      ? formatRecovery(recap.recovery_median_seconds)
+      ? formatSpan(recap.recovery_median_seconds)
       : recap && recap.session_count > 0
         ? "None"
         : "—";
@@ -439,12 +449,12 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
       <p class="eyebrow">${current ? "This week" : "Focused time"}</p>
       <div class="week-hero-top">
         <div class="week-hero-figure">
-          <strong class="week-hero-value">${escapeHtml(formatHours(recap?.focus_seconds ?? 0))}</strong>
+          <strong class="week-hero-value">${recap ? escapeHtml(formatHours(recap.focus_seconds)) : "&nbsp;"}</strong>
           ${note ? `<p class="week-hero-note">${escapeHtml(note)}</p>` : ""}
         </div>
         <div class="week-hero-stats">
           ${flipStat("week-hero-stat", "Longest stretch", longest, empty ? "Longest run of work in one go, once there is one." : "Longest run of work without a distraction or stepping away.")}
-          ${flipStat("week-hero-stat", "Recovery", recovery, recovery === "None" ? "No distraction this week, so nothing to recover from." : "Typical time back to work after a distraction.")}
+          ${flipStat("week-hero-stat", "Recovery", recovery, recovery === "None" ? `No distraction ${current ? "this" : "that"} week, so nothing to recover from.` : "Typical time back to work after a distraction.")}
         </div>
       </div>
       <div class="recap-bars week-hero-bars ${animate ? "is-animated" : ""}" style="grid-template-columns: repeat(${buckets.length}, minmax(0, 1fr))">
@@ -505,11 +515,12 @@ function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: b
       caption = `vs ${against}${soFar}`;
     }
   }
-  const shown = weeks.slice(-DOOR_WEEKS);
+  // Without the week (still arriving), the chart is its empty tracks: the bars rise with the week's.
+  const shown = recap ? weeks.slice(-DOOR_WEEKS) : [];
   // The card is the door: a click anywhere on it opens Trends, except on a week's bar, which
   // is its own button and opens that week here. Keyboard: the card takes focus; Enter opens.
   return `
-    <section class="panel trend-door ${shown.length ? "has-chart" : ""}" role="button" tabindex="0" data-action="open-trends" aria-label="View trends">
+    <section class="panel trend-door ${weeks.length ? "has-chart" : ""}" role="button" tabindex="0" data-action="open-trends" aria-label="View trends">
       <div class="trend-door-head">
         <p class="eyebrow">Trends</p>
         <span class="trend-door-go" aria-hidden="true">View trends ›</span>
@@ -518,7 +529,7 @@ function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: b
         <strong class="trend-door-value">${escapeHtml(value)}</strong>
         <span class="trend-door-caption">${escapeHtml(caption)}</span>
       </div>
-      ${shown.length ? renderDoorChart(shown, weekStart, animate) : ""}
+      ${weeks.length ? renderDoorChart(shown, weekStart, animate) : ""}
     </section>
   `;
 }
@@ -616,7 +627,7 @@ const SEARCH_LIMIT = 100;
 
 function renderWeekAppsPane(recap: WeekRecap | null): string {
   if (!recap || recap.session_count === 0) {
-    return `<section class="panel history-list-panel"><p class="empty">No sessions this week, so there are no apps and sites to show yet.</p></section>`;
+    return `<section class="panel history-list-panel"><p class="empty">No sessions ${shownWeekWords()}, so there are no apps and sites to show yet.</p></section>`;
   }
   const work = recap.apps.filter((app) => app.group === "Work");
   const distractions = recap.apps.filter((app) => app.group === "Distractions");
@@ -637,7 +648,7 @@ function renderHistoryItem(item: SessionSummary): string {
       </div>
       <div class="history-item-stats">
         <dl>
-          <div title="Time on work: not on a distraction, your phone or watch, or away"><dt>Focused</dt><dd>${escapeHtml(formatHours(item.focus_seconds))}</dd></div>
+          <div title="Time on work: not on a distraction, your phone or watch, or away"><dt>Focused</dt><dd>${formatSpan(item.focus_seconds)}</dd></div>
           <div title="How long the session ran"><dt>Duration</dt><dd>${formatSpan(item.duration_seconds)}</dd></div>
           <div title="Times Supervisor spoke up about a distraction"><dt>Reminders</dt><dd>${item.nudges}</dd></div>
         </dl>
@@ -670,14 +681,15 @@ export function renderAppColumns(apps: RecapApp[], sessionId: number | null, per
       </div>
     `;
   };
-  const awayLine = away.map((row) => `${row.label} ${formatHours(row.seconds)}`).join(" · ");
+  // Away rows carry the window that was in front, so the line has to say they were away time.
+  const awayLine = away.length ? `Away: ${away.map((row) => `${row.label} ${formatHours(row.seconds)}`).join(" · ")}` : "";
   const editable = apps.some((item) => editableApp(item));
   // With nothing in either column the time was all away (a locked screen, a sleeping Mac).
   const noWork = distractions.length ? "Every minute was on something from the distractions list." : "Nothing was recorded; this time counted as away.";
   return `
     <div class="week-app-cols">
       ${column("Work", work, noWork)}
-      ${column("Distractions", distractions, period === "week" ? "Nothing from the distractions list came up this week." : "Nothing from the distractions list came up.")}
+      ${column("Distractions", distractions, period === "week" ? `Nothing from the distractions list came up ${shownWeekWords()}.` : "Nothing from the distractions list came up.")}
     </div>
     ${awayLine || editable ? `<div class="week-app-foot">${awayLine ? `<span>${escapeHtml(awayLine)}</span>` : ""}${editable ? `<span>${APP_EDIT_HINT}</span>` : ""}</div>` : ""}
   `;
@@ -836,7 +848,10 @@ export async function saveAppEdit(): Promise<void> {
       setPermanentRules(await invoke<AppRule[]>("get_rules"));
       const target: AppRule["target"] = site ? "website" : "app";
       const named = (rule: AppRule, value: string) => rule.target === target && rule.value.toLowerCase() === value.toLowerCase();
-      const others = permanentRules.filter((rule) => !named(rule, edit.key) && !named(rule, ruleValue));
+      // A rule typed by name ("WhatsApp") catches the app whose key is whatsapp.root. Lowercase
+      // with no space it is a key, perhaps of another app that shares the name.
+      const typedName = (rule: AppRule) => !site && named(rule, edit.label) && /[\p{Lu}\s]/u.test(rule.value);
+      const others = permanentRules.filter((rule) => !named(rule, edit.key) && !named(rule, ruleValue) && !typedName(rule));
       const listed = permanentRules.some((rule) => named(rule, edit.key));
       // A new address keeps the item on the list it was on; Counts as decides otherwise.
       const keep = countsChanged ? edit.distraction : listed;
@@ -914,10 +929,21 @@ export function paintWeekPicker(): void {
   label?.setAttribute("aria-expanded", String(weekPickerOpen));
 }
 
+/** The current week at the last read: History left on it moves on when the next week starts. */
+let currentWeekStart = "";
+
+/** The week the user chose stays, even one that was the current week at the last read. */
+function chooseWeek(monday: string): void {
+  historyWeekStart = monday;
+  currentWeekStart = thisMondayKey();
+}
+
 export async function refreshHistoryWeek(shouldRender = true): Promise<void> {
-  if (!historyWeekStart) {
-    historyWeekStart = thisMondayKey();
+  const monday = thisMondayKey();
+  if (!historyWeekStart || historyWeekStart === currentWeekStart) {
+    historyWeekStart = monday;
   }
+  currentWeekStart = monday;
   const request = ++historyWeekRequest;
   try {
     const [week, recap, names] = await Promise.all([
@@ -997,6 +1023,9 @@ export function noteNewHistory(items: SessionSummary[]): number | null {
 
 /** `review`: the session just ended, so ask about what it counted as work first. */
 export async function openHistoryReport(id: number, review = false): Promise<void> {
+  // Seen from the start: the stop reply and the session-end push both find a new session, and
+  // the second must not open the report (and its review) again.
+  knownHistoryIds.add(id);
   if (sessionReport?.id !== id) {
     flippedStats.clear();
   }
@@ -1019,12 +1048,11 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
     historyView = "report";
     setActiveTab("history");
     setLastError("");
-    knownHistoryIds.add(id);
     if (review) {
       localStorage.setItem("review.lastOffered", String(id));
     }
   } catch (error) {
-    setLastError(errorText(error));
+    showProblem(errorText(error));
     historyView = "list";
     sessionReport = null;
   }
@@ -1045,11 +1073,8 @@ async function confirmHistoryAction(): Promise<void> {
     await runHistoryCommand("delete_session", { id }, "Session deleted", () => {
       knownHistoryIds.delete(id);
       practiceIds.delete(id);
+      animateOnArrival("history");
     });
-    historyView = "list";
-    sessionReport = null;
-    animateOnArrival("history");
-    await refreshHistoryWeek();
     return;
   }
   if (confirm.kind === "delete-all") {
@@ -1058,9 +1083,6 @@ async function confirmHistoryAction(): Promise<void> {
       practiceIds.clear();
       localStorage.setItem("review.lastOffered", "0");
     });
-    historyView = "list";
-    sessionReport = null;
-    await refreshHistoryWeek();
   }
 }
 
@@ -1073,13 +1095,16 @@ async function runHistoryCommand(
   try {
     await invoke(command, args ?? {});
     forget();
+    historyView = "list";
+    sessionReport = null;
     await refreshHistory();
     history.forEach((item) => knownHistoryIds.add(item.id));
     setLastError("");
     await refreshTrends(false);
-    await refreshHistoryWeek(false);
+    await refreshHistoryWeek();
     showFeedback(message);
   } catch (error) {
+    // The reason shows; a delete that failed leaves the report open.
     setLastError(errorText(error));
     render();
   }
@@ -1102,6 +1127,36 @@ export function animateOnArrival(tab: Tab): void {
       pendingAnimations.add("trends");
     }
   }
+}
+
+/** Arriving on the week from another tab, a report or Trends: it draws on the next frame from
+ *  what was last read (launch and a session ending read it ahead), so the page has its height
+ *  from the first frame and doesn't shift sideways when the scrollbar comes. Read again, it is
+ *  drawn again only if it changed: a second draw would snap the rising bars. With nothing read
+ *  yet, an empty frame first. */
+export async function arriveAtWeek(): Promise<void> {
+  animateOnArrival("history");
+  const arrival = ++weekArrival;
+  const week = historyWeekShown();
+  weekArriving = historyWeek?.week_start !== week || weekRecap?.start !== week;
+  const before = drawnFrom();
+  render();
+  await Promise.all([refreshTrends(false), refreshHistoryWeek(false)]);
+  if (arrival !== weekArrival) {
+    return;
+  }
+  const changed = weekArriving || drawnFrom() !== before;
+  weekArriving = false;
+  // Not over a report or Trends opened meanwhile: a second draw would snap their bars.
+  if (changed && activeTab === "history" && historyView === "list") {
+    render();
+  }
+}
+
+/** What the week is drawn from, to tell whether a fresh read changed it. The names come in no
+ *  set order. */
+function drawnFrom(): string {
+  return JSON.stringify([historyWeek, weekRecap, trends, Object.entries(appNames).sort()]);
 }
 
 export function takeAnimation(name: "calendar" | "history" | "trends"): boolean {
@@ -1184,8 +1239,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
 
   if (action === "close-recap") {
     historyView = "list";
-    animateOnArrival("history");
-    await refreshHistoryWeek();
+    await arriveAtWeek();
     return;
   }
 
@@ -1214,7 +1268,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     const day = source?.dataset.day;
     closeWeekPicker();
     if (day && day <= dayKey(new Date()) && mondayKey(day) >= oldestWeekMonday()) {
-      historyWeekStart = mondayKey(day);
+      chooseWeek(mondayKey(day));
     }
     await refreshHistoryWeek();
     return;
@@ -1261,7 +1315,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     closeWeekPicker();
     const previous = addDaysKey(historyWeekStart || thisMondayKey(), -7);
     if (previous >= oldestWeekMonday()) {
-      historyWeekStart = previous;
+      chooseWeek(previous);
     }
     await refreshHistoryWeek();
     return;
@@ -1272,7 +1326,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     const current = thisMondayKey();
     const next = addDaysKey(historyWeekStart || current, 7);
     if (next <= current) {
-      historyWeekStart = next;
+      chooseWeek(next);
       await refreshHistoryWeek();
     }
     return;
@@ -1292,8 +1346,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     historyConfirm = null;
     // A row's rename popup belongs to the report; it must not outlive it.
     appEdit = null;
-    animateOnArrival("history");
-    await refreshHistoryWeek();
+    await arriveAtWeek();
     return;
   }
 

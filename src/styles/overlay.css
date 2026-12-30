@@ -1,8 +1,7 @@
-/* Out of flow so it can never grow the fixed-size timer window. */
+/* Floated in the title's top right corner, so the title wraps around it instead of under it. */
 .overlay-muted-tag {
-  position: absolute;
-  top: 10px;
-  right: 10px;
+  float: right;
+  margin-left: 6px;
   border: 1px solid currentColor;
   border-radius: var(--radius-control);
   padding: 2px 6px;
@@ -241,15 +240,28 @@ button.overlay-more.is-open::before {
   box-shadow: var(--shadow-control);
 }
 
+/* Sized for its line, known before the card shows. A later line on the same card keeps the
+   height the first one took (`--lines` lines of text), cut with "…" past it. */
 .interrupt-voice-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   min-width: 0;
+}
+
+.interrupt-voice.is-held .interrupt-voice-text {
+  height: calc(0.72rem * 1.45 + 3px + var(--lines) * 1.3rem);
 }
 
 /* `p.` so the slab's later ink rule (`.state-slab :is(...)`, same weight without it) doesn't win. */
 .state-slab.interrupt-alert p.interrupt-voice-who {
   margin: 0;
+  overflow: hidden;
   color: var(--sv-muted);
   font-size: 0.72rem;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .interrupt-alert .interrupt-voice-line {
@@ -257,6 +269,18 @@ button.overlay-more.is-open::before {
   font-size: 1rem;
   font-weight: 500;
   line-height: 1.3;
+}
+
+.interrupt-voice.is-held .interrupt-voice-line {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--lines);
+}
+
+/* Chosen, not yet spoken: the line keeps its place unseen until the voice says it. */
+.interrupt-voice.is-pending .interrupt-voice-line {
+  visibility: hidden;
 }
 
 /* The orb is the play button: a play triangle at rest; while the voice speaks it turns green

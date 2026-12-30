@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
-import { formatDuration, formatHours } from "../core/format";
-import { appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
+import { cardLineComing, formatHours } from "../core/format";
+import { app, appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { displayName, setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
@@ -16,35 +16,105 @@ export function setOverlayMoreOpen(value: boolean): void {
   overlayMoreOpen = value;
 }
 export let distractionDismissedFor = "";
+/** How many reminders the session had given when the card was dismissed: the next one brings it back. */
+let dismissedAtNudges = 0;
 export let distractionLatchKey = "";
 let distractionLatchLabel = "";
 /** The rule the card is for, so Allow once allows it even after a switch to another window. */
 let distractionLatchRule: AppRule | null = null;
+/** Where the page is to draw: the corner timer, or a card ("interrupt") in the middle. */
 export let overlayPlacement = "corner";
+/** Where the page last drew, and whether the window is out of view for a move from there. */
+let drawnPlacement = "corner";
+let movingOut: "" | "pending" | "done" = "";
+/** What the window was last asked for, so a redraw that changes nothing asks for nothing. */
 let lastOverlayFit = "";
-const OVERLAY_CORNER_WIDTH = 228;
-const OVERLAY_INTERRUPT_WIDTH = 420;
-/** The card's copy of it (overlay window), stamped when it arrived. */
+/** The line the main window last chose (it plays every line) and what it said of it since,
+ *  stamped when it was chosen. */
 let overlayVoice: (NudgeVoice & { at: number }) | null = null;
-export function setOverlayVoice(value: (NudgeVoice & { at: number }) | null): void {
-  overlayVoice = value;
-}
+/** The voice row of the card on screen, settled when the card is first drawn: the line it shows
+ *  (none: no row) and, once drawn, how many lines of text it took, which it keeps for a later
+ *  line so the card never changes size. */
+let cardVoice: { since: number; voice: NudgeVoice | null; lines: number } = { since: 0, voice: null, lines: 0 };
+/** A card waits at most this long, the page keeping what it shows, to hear which line the main
+ *  window chose: it says so one message after the card's own push, before the audio loads. */
+const CARD_LINE_WAIT = 1000;
+let lineWait = 0;
 /** When the current distraction card first showed. */
 let distractionLatchedAt = 0;
 /** The Pomodoro moment card on screen ("<session>:<moment>"), when it showed, and the last one
  *  the user closed. A new moment (the break running out) brings the next card. */
 let momentKey = "";
-export let momentShownAt = 0;
+let momentShownAt = 0;
 let momentDismissed = "";
 
 export function renderOverlay(current: CurrentSession | null): string {
   updateDistractionLatch(current);
-  if (distractionIsActive()) {
+  const distraction = distractionIsActive();
+  const moment = !distraction && Boolean(current) && momentCardActive(current);
+  window.clearTimeout(lineWait);
+  lineWait = 0;
+  if (current && (distraction || moment) && !settleCardVoice(current, distraction)) {
+    return app.innerHTML;
+  }
+  overlayPlacement = distraction || moment ? "interrupt" : "corner";
+  if (distraction) {
     return renderDistractionOverlay(current as CurrentSession);
   }
-  if (current && momentCardActive(current)) {
-    return renderMomentOverlay(current);
+  return moment ? renderMomentOverlay(current as CurrentSession) : renderCornerOverlay(current);
+}
+
+/** Settles the card's voice row before its first draw: the line the main window chose for it,
+ *  or no row when no line comes (no voice picked, reminders muted, no line for the moment, a
+ *  card that came without a reminder). False while the card should wait to hear which. */
+function settleCardVoice(current: CurrentSession, distraction: boolean): boolean {
+  const since = distraction ? distractionLatchedAt : momentShownAt;
+  if (cardVoice.since === since) {
+    return true;
   }
+  // The choice can land a moment before this window has the card.
+  const heard = overlayVoice;
+  const voice = heard && heard.moment === (distraction ? "nudge" : "roundover") && heard.at >= since - 1000 ? heard : null;
+  const left = since + CARD_LINE_WAIT - Date.now();
+  if (!voice && left > 0 && cardLineComing(current, distraction, settings.voice_profile)) {
+    lineWait = window.setTimeout(render, left);
+    return false;
+  }
+  cardVoice = { since, voice: voice?.line ? voice : null, lines: 0 };
+  return true;
+}
+
+/** News of a line from the main window. A card waiting to hear draws now; a card showing its
+ *  row swaps the row alone, at the size it has, so the card's entrance (a new tomato dropping
+ *  in) doesn't replay. A card drawn without a row keeps it that way. */
+export function overlayVoiceArrived(news: NudgeVoice): void {
+  const last = overlayVoice;
+  if (news.pending || !last || news.turn > last.turn) {
+    overlayVoice = { ...news, at: Date.now() };
+  } else if (news.turn === last.turn) {
+    overlayVoice = { ...news, at: last.at };
+  } else {
+    return;
+  }
+  if (lineWait) {
+    render();
+    return;
+  }
+  const row = document.querySelector(".interrupt-voice");
+  if (!row || !cardVoice.voice || news.moment !== cardVoice.voice.moment || !news.line) {
+    return;
+  }
+  cardVoice.voice = news;
+  const holder = document.createElement("div");
+  holder.innerHTML = renderVoiceRow(news, cardVoice.lines);
+  const next = holder.firstElementChild;
+  if (next) {
+    row.replaceWith(next);
+    bindEvents(next);
+  }
+}
+
+function renderCornerOverlay(current: CurrentSession | null): string {
   // Muting keeps recording; only Pause holds the timer.
   const held = current?.status === "paused";
   const nudgesMuted = current?.status === "snoozed";
@@ -119,8 +189,7 @@ function paintOverlayMore(): void {
       bindEvents(added);
     }
   }
-  lastOverlayFit = "";
-  overlayFrame(() => fitOverlayWindow());
+  fitOverlayWindow();
 }
 
 /** A round just ended or its break ran out, and the user hasn't closed that card. */
@@ -165,7 +234,7 @@ function renderMomentOverlay(current: CurrentSession): string {
           ${Array.from({ length: pomodoro.rounds }, (_, index) => `<span class="tomato ${index < pomodoro.round ? "is-done" : ""} ${index === pomodoro.round - 1 ? "is-new" : ""}"></span>`).join("")}
         </div>
         <p class="moment-focused"><b>${escapeHtml(formatHours(focused))}</b> focused</p>
-        ${renderInterruptVoice(momentShownAt)}
+        ${renderCardVoice()}
         <div class="moment-gap"></div>
       </section>
       <div class="interrupt-actions moment-actions">
@@ -183,10 +252,10 @@ function renderDistractionOverlay(current: CurrentSession): string {
       <section class="state-slab interrupt-alert">
         <p class="interrupt-kicker">${phone ? "Phone or watch in view" : "Distraction"}</p>
         <h2>${phone ? "Your phone or watch is out." : `You opened ${escapeHtml(name)}.`}</h2>
-        ${renderInterruptVoice()}
+        ${renderCardVoice()}
         <div class="interrupt-task">
           <strong>${escapeHtml(current.goal)}</strong>
-          <span><span class="interrupt-time">${formatDuration(current.remaining_seconds)}</span> left</span>
+          <span><span class="interrupt-time">${liveTimer(current).label}</span> left</span>
         </div>
       </section>
       <div class="interrupt-actions ${phone ? "" : "is-pair"}">
@@ -197,30 +266,27 @@ function renderDistractionOverlay(current: CurrentSession): string {
   `;
 }
 
-/** The voice that spoke for this card: an orb that is the play button, with bars while it
- *  speaks, and the line under the speaker's name. Nothing when no voice spoke for this card
- *  (no voice picked, or no line generated yet). A line can land a moment before the card. */
-export function renderInterruptVoice(since = distractionLatchedAt): string {
-  const voice = overlayVoice;
-  if (!voice || voice.at < since - 5000) {
-    return "";
-  }
-  return renderVoiceRow(voice);
+function renderCardVoice(): string {
+  return cardVoice.voice ? renderVoiceRow(cardVoice.voice, cardVoice.lines) : "";
 }
 
-/** The orb (play, or bars while speaking) and the line under the speaker's name. */
-export function renderVoiceRow(voice: NudgeVoice): string {
+/** The voice's row: an orb that is the play button, with bars while it speaks, and the line
+ *  under the speaker's name. Chosen but not started, the name shows and the line holds its
+ *  place unseen. Sized for its line, or held at `lines` lines of text (cut with "…"). */
+export function renderVoiceRow(voice: NudgeVoice, lines = 0): string {
   const speaking = voice.speaking;
+  const orb = voice.pending ? "disabled" : `data-action="${speaking ? "nudge-stop" : "nudge-replay"}" aria-label="${speaking ? "Stop" : "Play the line again"}"`;
+  const who = voice.pending ? "" : voice.failed ? " couldn't play this line" : speaking ? " is speaking" : " said";
   return `
-    <div class="interrupt-voice ${speaking ? "is-speaking" : ""}">
-      <button class="voice-orb" type="button" data-action="${speaking ? "nudge-stop" : "nudge-replay"}" aria-label="${speaking ? "Stop" : "Play the line again"}">
+    <div class="interrupt-voice ${speaking ? "is-speaking" : ""} ${voice.pending ? "is-pending" : ""} ${lines ? "is-held" : ""}" ${lines ? `style="--lines: ${lines}"` : ""}>
+      <button class="voice-orb" type="button" ${orb}>
         <span class="voice-orb-core">
           <svg class="voice-orb-play" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1v10L11 6z" fill="currentColor"/></svg>
           <span class="voice-orb-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
         </span>
       </button>
       <div class="interrupt-voice-text">
-        <p class="interrupt-voice-who">${escapeHtml(voice.voice)} ${voice.failed ? "couldn't play this line" : speaking ? "is speaking" : "said"}</p>
+        <p class="interrupt-voice-who">${escapeHtml(voice.voice)}${who}</p>
         <p class="interrupt-voice-line">“${escapeHtml(voice.line)}”</p>
       </div>
     </div>
@@ -275,15 +341,24 @@ export function distractionIsActive(): boolean {
 }
 
 function updateDistractionLatch(current: CurrentSession | null): void {
+  if (!current) {
+    // Nothing carries into the next session: not the open More menu, not a Back to my task.
+    overlayMoreOpen = false;
+    distractionDismissedFor = "";
+  }
   if (!current || current.status !== "active") {
     distractionLatchKey = "";
     distractionLatchLabel = "";
     distractionLatchRule = null;
     return;
   }
+  // Dismissed but still there at the next reminder: that reminder has its card too.
+  if (current.metrics.nudges > dismissedAtNudges) {
+    distractionDismissedFor = "";
+  }
   const key = distractionIdentity(current);
   if (current.camera.phone) {
-    // Shown once past the strictness grace; a dismissal lasts until the phone is put down.
+    // Shown past the strictness grace; a dismissal lasts until the next reminder or the phone is put down.
     if (current.camera.phone_distracted && distractionDismissedFor !== key) {
       if (distractionLatchKey !== key) {
         distractionLatchedAt = Date.now();
@@ -326,76 +401,91 @@ function updateDistractionLatch(current: CurrentSession | null): void {
   }
 }
 
-export function syncOverlayPlacement(current: CurrentSession | null): void {
-  if (appView !== "overlay") {
-    return;
+/** Whether render may draw what renderOverlay just made. Moving between the corner and a card,
+ *  a window in view goes out of view first, then render runs again and draws: drawn first, one
+ *  screen frame showed the card cut off in the corner window, or the timer in the card's. */
+export function overlayMayDraw(): boolean {
+  if (movingOut === "pending") {
+    return false;
   }
-  const interrupt = distractionIsActive() || momentCardActive(current);
-  const next = interrupt ? "interrupt" : "corner";
-  if (next !== overlayPlacement) {
-    overlayPlacement = next;
+  if (overlayPlacement !== drawnPlacement && movingOut === "") {
+    movingOut = "pending";
+    void invoke("cloak_status_window")
+      .catch(() => undefined)
+      .then(() => {
+        movingOut = "done";
+        render();
+      });
+    return false;
+  }
+  if (movingOut === "done") {
+    // Out of view: the next fit must ask for its place, or the window waits on the fallback.
+    movingOut = "";
     lastOverlayFit = "";
-    void invoke("set_status_window_size", {
-      width: interrupt ? OVERLAY_INTERRUPT_WIDTH : OVERLAY_CORNER_WIDTH,
-      height: interrupt ? 380 : 220,
-      center: interrupt,
-    }).catch((error) => {
-      setLastError(errorText(error));
-    });
   }
-  overlayFrame(() => fitOverlayWindow());
+  drawnPlacement = overlayPlacement;
+  return true;
 }
 
-/** Next frame, or a timer while the window is hidden: WebKit stops animation frames for a hidden
- *  window, and the status window is hidden whenever the timer is off, so a card due then would
- *  only be measured once it was already on screen at the wrong size. */
-function overlayFrame(run: () => void): void {
-  if (document.hidden) {
-    window.setTimeout(run, 16);
-  } else {
-    requestAnimationFrame(run);
+/** After every redraw of the timer window's page (main.ts's render). */
+export function syncOverlayPlacement(_current: CurrentSession | null): void {
+  if (appView === "overlay") {
+    holdCardVoiceLines();
+    fitOverlayWindow();
   }
 }
 
-function fitOverlayWindow(attempt = 0): void {
-  if (appView !== "overlay") {
-    return;
+/** The card's row just drew sized for its first line: how many lines of text that took. */
+function holdCardVoiceLines(): void {
+  const line = document.querySelector<HTMLElement>(".interrupt-voice-line");
+  if (line && cardVoice.voice && !cardVoice.lines) {
+    cardVoice.lines = Math.round(line.offsetHeight / parseFloat(getComputedStyle(line).lineHeight));
   }
+}
+
+/** The window takes the size of what the page just drew, measured now: the shell has its
+ *  placement's width in CSS, so its height doesn't wait on the window's width. The setting and
+ *  the session are in the key because they decide whether the corner timer shows at all. */
+function fitOverlayWindow(): void {
   const shell = document.querySelector<HTMLElement>(".overlay-shell");
   if (!shell) {
     return;
   }
-  const interrupt = overlayPlacement === "interrupt";
-  const width = interrupt ? OVERLAY_INTERRUPT_WIDTH : OVERLAY_CORNER_WIDTH;
-  // Measure only once the window has this placement's width: at another width the text
-  // wraps differently and the height is wrong. Ask for the width first (the window opens at
-  // its config size), then wait for it; WebKit applies a resize a few frames late.
-  if (Math.round(window.innerWidth) !== width) {
-    if (attempt === 0) {
-      lastOverlayFit = "";
-      void invoke("set_status_window_size", {
-        width,
-        height: Math.ceil(shell.getBoundingClientRect().height),
-        center: interrupt,
-      }).catch((error) => {
-        setLastError(errorText(error));
-      });
-    }
-    if (attempt < 60) {
-      overlayFrame(() => fitOverlayWindow(attempt + 1));
-    }
-    return;
-  }
-  const height = Math.ceil(shell.getBoundingClientRect().height);
-  const key = `${width}x${height}`;
+  const { width, height } = shell.getBoundingClientRect();
+  const center = drawnPlacement === "interrupt";
+  const size = { width: Math.round(width), height: Math.ceil(height) };
+  const key = [size.width, size.height, center, settings.status_window_enabled, Boolean(snapshot?.current)].join();
   if (key === lastOverlayFit) {
     return;
   }
   lastOverlayFit = key;
-  void invoke("set_status_window_size", { width, height, center: interrupt }).catch((error) => {
-    lastOverlayFit = "";
-    setLastError(errorText(error));
-  });
+  // Whether the page will be resized: then it waits for that before it says it drew.
+  const resized = Math.abs(innerWidth - size.width) > 3 || Math.abs(innerHeight - size.height) > 3;
+  const before = [innerWidth, innerHeight].join();
+  invoke<number>("set_status_window_size", { ...size, center })
+    .then((request) => {
+      if (request) {
+        revealWhenDrawn(request, resized ? before : "");
+      }
+    })
+    .catch((error) => {
+      lastOverlayFit = "";
+      setLastError(errorText(error));
+    });
+}
+
+/** The window doesn't show the page's new size yet: it does once a frame at that size has been
+ *  drawn, two animation frames after the page is no longer at its old size (`before`). */
+function revealWhenDrawn(request: number, before: string): void {
+  const until = performance.now() + 300;
+  const check = () => {
+    if ([innerWidth, innerHeight].join() === before && performance.now() < until) {
+      requestAnimationFrame(check);
+      return;
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => void invoke("reveal_status_window", { request })));
+  };
+  requestAnimationFrame(check);
 }
 
 function renderOverlayProgress(current: CurrentSession): string {
@@ -434,6 +524,7 @@ export async function overlayAction(action: string): Promise<void> {
     // The card's own distraction, which may no longer be the one in front.
     const live = snapshot?.current;
     distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
+    dismissedAtNudges = live?.metrics.nudges ?? 0;
     distractionLatchKey = "";
     distractionLatchLabel = "";
     distractionLatchRule = null;
@@ -445,15 +536,22 @@ export async function overlayAction(action: string): Promise<void> {
   if (action === "allow-session") {
     const live = snapshot?.current;
     // The card's own distraction, which may no longer be the one in front.
-    const name = distractionLatchLabel || live?.focus?.activity.label || "This window";
+    const label = distractionLatchLabel || live?.focus?.activity.label || "";
     const rule = distractionLatchRule;
+    const latch = [distractionDismissedFor, distractionLatchKey, distractionLatchLabel, distractionLatchRule] as const;
     distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
+    dismissedAtNudges = live?.metrics.nudges ?? 0;
     distractionLatchKey = "";
     distractionLatchLabel = "";
     distractionLatchRule = null;
     overlayMoreOpen = false;
     if (await invokeSnapshot("allow_current_for_session", { rule })) {
-      showFeedback(`${name} is allowed for this session`);
+      showFeedback(`${label || "This window"} is allowed for this session`);
+    } else {
+      // Nothing was allowed: the card comes back, and the sentence replaces the raw error.
+      [distractionDismissedFor, distractionLatchKey, distractionLatchLabel, distractionLatchRule] = latch;
+      setLastError(`Couldn't allow ${label || "it"}. Reminders will continue.`);
+      render();
     }
     return;
   }

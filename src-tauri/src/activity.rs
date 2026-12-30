@@ -149,8 +149,7 @@ fn capture_foreground(
                 sample.shell_surface = true;
                 return Ok(sample);
             }
-            // Without Screen Recording the window list gives no titles; Accessibility does.
-            // Before classifying: a Finder folder is told from the desktop by its title. A
+            // Without Screen Recording the window list gives no titles; Accessibility does. A
             // browser's title always comes from its focused window: the window list puts a
             // browser's small windows first (a picture-in-picture video, a bubble, a menu),
             // whose titles are blank or not the page's.
@@ -162,11 +161,7 @@ fn capture_foreground(
             }
             let core_services = crate::macos::core_services_dir()
                 .ok_or("macOS did not report its CoreServices folder")?;
-            match classify_macos_surface(
-                &sample.process_path,
-                sample.window_title.as_deref(),
-                core_services,
-            ) {
+            match classify_macos_surface(&sample.process_path, core_services) {
                 ForegroundDisposition::NoSample => {
                     return Err("the login window is in front".to_string());
                 }
@@ -335,7 +330,7 @@ fn accessibility_permission() -> PermissionState {
 
 #[cfg(target_os = "macos")]
 fn screen_recording_permission() -> PermissionState {
-    if macos_screen_recording_granted() {
+    if crate::macos::screen_recording_granted() {
         PermissionState::Granted
     } else {
         PermissionState::Missing
@@ -373,10 +368,6 @@ fn idle_seconds() -> Option<f64> {
     None
 }
 
-#[cfg(target_os = "macos")]
-fn macos_screen_recording_granted() -> bool {
-    crate::macos::screen_recording_granted()
-}
 #[cfg(test)]
 mod tests {
     #[allow(unused_imports)]

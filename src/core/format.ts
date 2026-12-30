@@ -18,18 +18,6 @@ export function addMonthsKey(monthStart: string, months: number): string {
   return monthKey(dayKey(date));
 }
 
-export function formatRecovery(totalSeconds: number): string {
-  const seconds = Math.max(0, Math.round(totalSeconds));
-  if (seconds < 60) {
-    return `${seconds}s`;
-  }
-  if (seconds >= 3600) {
-    return formatHours(seconds);
-  }
-  const rest = seconds % 60;
-  return rest ? `${Math.floor(seconds / 60)}m ${rest}s` : `${seconds / 60}m`;
-}
-
 export function averageOf(values: number[]): number | null {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }
@@ -79,6 +67,16 @@ export function dayKey(date: Date): string {
 export function parseDayKey(key: string): Date {
   const [year, month, day] = key.split("-").map(Number);
   return new Date(year, month - 1, day);
+}
+
+/** Whole days from one local midnight to another; a daylight-saving change makes one day 23 or 25 hours. */
+export function daysBetween(from: Date, to: Date): number {
+  return Math.round((to.getTime() - from.getTime()) / 86400000);
+}
+
+/** 1 on 1 January: which day of its year a moment falls on. */
+export function dayOfYear(date: Date): number {
+  return daysBetween(new Date(date.getFullYear(), 0, 0), new Date(date.getFullYear(), date.getMonth(), date.getDate()));
 }
 
 export function mondayOf(date: Date): Date {
@@ -154,9 +152,9 @@ export function formatDuration(totalSeconds: number): string {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-/** "1h 40m", "13m 05s", "13s": a report's duration and phone time, down to the second. */
+/** "1h 40m", "13m 05s", "13s": a report's duration and phone time, and a recovery, down to the second. */
 export function formatSpan(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(totalSeconds));
+  const safe = Math.max(0, Math.round(totalSeconds));
   const hours = Math.floor(safe / 3600);
   const minutes = Math.floor((safe % 3600) / 60);
   const seconds = safe % 60;
@@ -173,6 +171,36 @@ export function formatSpan(totalSeconds: number): string {
  *  answer. An idle timer window hears of a new session from the backend's session-start push. */
 export function pollsSnapshot(snapshot: { current: unknown } | null): boolean {
   return snapshot?.current !== null;
+}
+
+/** Whether a round-over line stays silent: reminders are muted. The round's end pauses the
+ *  session first, so the status reads paused; the mute's end time outlives the pause. */
+export function roundOverMuted(current: { status: string; snoozed_until_seconds: number | null } | null | undefined): boolean {
+  return current?.snoozed_until_seconds != null;
+}
+
+/** Whether the main window plays a line with a card, so the card waits to hear which: a
+ *  distraction card's first reminder plays with it (a phone's may come a second later), but a
+ *  window come back to inside the reminder cooldown gets its card without one. A round's end
+ *  plays a line unless reminders are muted; a break running out plays nothing. */
+export function cardLineComing(
+  current: {
+    status: string;
+    snoozed_until_seconds: number | null;
+    focus?: { should_nudge: boolean } | null;
+    camera: { phone: boolean };
+    pomodoro?: { phase: string } | null;
+  },
+  distraction: boolean,
+  voiceProfile: string,
+): boolean {
+  if (voiceProfile === "none") {
+    return false;
+  }
+  if (distraction) {
+    return Boolean(current.focus?.should_nudge || current.camera.phone);
+  }
+  return current.pomodoro?.phase !== "break_over" && !roundOverMuted(current);
 }
 
 /**

@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::time::{Duration, Instant};
-use windows::core::Interface;
+use windows::core::{Interface, BSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -16,7 +16,7 @@ use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCondition, IUIAutomationElement,
     IUIAutomationTreeWalker, IUIAutomationValuePattern, TreeScope_Descendants,
-    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
     UIA_ValuePatternId,
 };
 
@@ -30,6 +30,7 @@ const MAX_WINDOWS: usize = 8;
 struct Reader {
     automation: IUIAutomation,
     edit: IUIAutomationCondition,
+    omnibox: IUIAutomationCondition,
     walker: IUIAutomationTreeWalker,
     bars: HashMap<isize, IUIAutomationElement>,
     failed: HashMap<isize, Instant>,
@@ -42,11 +43,12 @@ thread_local! {
         const { ManuallyDrop::new(RefCell::new(None)) };
 }
 
-pub fn read_browser(hwnd: HWND) -> BrowserRead {
+/// `named_bar`: Chrome and Edge, whose address bar goes by a name of its own.
+pub fn read_browser(hwnd: HWND, named_bar: bool) -> BrowserRead {
     READER.with(|cell| {
         let mut cell = cell.borrow_mut();
         match cell.get_or_insert_with(|| unsafe { Reader::new() }.ok()) {
-            Some(reader) => unsafe { reader.read(hwnd) },
+            Some(reader) => unsafe { reader.read(hwnd, named_bar) },
             None => BrowserRead::default(),
         }
     })
@@ -63,24 +65,28 @@ impl Reader {
         }
         let edit = automation
             .CreatePropertyCondition(UIA_ControlTypePropertyId, &variant_i32(UIA_EditControlTypeId.0))?;
+        // What Chrome and Edge call their address bar.
+        let omnibox = automation
+            .CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from(BSTR::from("OmniboxViewViews")))?;
         let walker = automation.ControlViewWalker()?;
         Ok(Self {
             automation,
             edit,
+            omnibox,
             walker,
             bars: HashMap::new(),
             failed: HashMap::new(),
         })
     }
 
-    unsafe fn read(&mut self, hwnd: HWND) -> BrowserRead {
+    unsafe fn read(&mut self, hwnd: HWND, named_bar: bool) -> BrowserRead {
         let id = hwnd.0 as isize;
         if self.failed.get(&id).is_some_and(|at| at.elapsed() < RETRY_AFTER) {
             return BrowserRead::default();
         }
         let bar = match self.bars.get(&id) {
             Some(bar) => bar.clone(),
-            None => match self.find_address_bar(hwnd) {
+            None => match self.find_address_bar(hwnd, named_bar) {
                 Some(bar) => {
                     remember(&mut self.bars, id, bar.clone());
                     bar
@@ -101,10 +107,14 @@ impl Reader {
         }
     }
 
-    /// The first Edit in the window that is not inside the page. Toolbars come before page
-    /// content in the tree, so this stops early on a normal browser window.
-    unsafe fn find_address_bar(&self, hwnd: HWND) -> Option<IUIAutomationElement> {
+    /// By name where it has one: in Edge's F11, or with Chrome's find box open, the first Edit
+    /// is some other box. Elsewhere, the first Edit in the window that is not inside the page.
+    /// Toolbars come before page content in the tree, so both stop early on a normal window.
+    unsafe fn find_address_bar(&self, hwnd: HWND, named_bar: bool) -> Option<IUIAutomationElement> {
         let root = self.automation.ElementFromHandle(hwnd).ok()?;
+        if named_bar {
+            return root.FindFirst(TreeScope_Descendants, &self.omnibox).ok();
+        }
         let bar = root.FindFirst(TreeScope_Descendants, &self.edit).ok()?;
         let mut parent = self.walker.GetParentElement(&bar).ok();
         for _ in 0..32 {
@@ -176,7 +186,7 @@ mod tests {
         for hwnd in windows {
             for pass in ["find", "cached"] {
                 let started = Instant::now();
-                let read = read_browser(hwnd);
+                let read = read_browser(hwnd, true);
                 println!("{:?} {pass:>6} {:>4}ms {read:?}", hwnd.0, started.elapsed().as_millis());
             }
         }

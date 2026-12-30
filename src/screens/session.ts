@@ -3,8 +3,8 @@ import type {
   AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp, RulesSaved,
   SessionReport, SessionSummary,
 } from "../core/types";
-import { formatDuration, formatHours, monthLabel } from "../core/format";
-import { attr, composing, confirmModal, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
+import { formatDuration, formatHours, formatSpan, monthLabel, roundOverMuted } from "../core/format";
+import { attr, composing, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import {
   clearLastError, draft, history, knownHistoryIds, lastSessionId, setAppNames, setSiteNames,
   snapshot,
@@ -17,7 +17,8 @@ import {
   renderUnreadableBrowserNotice,
 } from "./firstRun";
 import {
-  chipContent, type Distraction, distractions, renderRuleManager, sameRule, setPermanentRules, setRuleEditor,
+  chipContent, type Distraction, distractions, renderRuleManager, sameRule, savePendingRule,
+  setPermanentRules, setRuleEditor,
 } from "./rules";
 import { preflightOpen, renderPreflightModal } from "./preflight";
 import { lastNudgeVoice, nudgeAudio, playLine, readyClips, selectedNudgeClip, selectedVoice } from "./voice";
@@ -27,7 +28,7 @@ import {
   setDayCardKey, streakDays, stripOffTask, stripOnTask,
 } from "./home";
 
-/** Quit was picked from the tray while a session runs. */
+/** Quit (the tray, the main window's X or Cmd-Q) was picked while a session runs. */
 export let quitConfirmOpen = false;
 export function setQuitConfirmOpen(value: boolean): void {
   quitConfirmOpen = value;
@@ -254,8 +255,8 @@ function renderSoFarTiles(current: CurrentSession): string {
   const tile = (label: string, value: string, title: string) =>
     `<div class="sofar-tile" title="${attr(title)}"><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`;
   return [
-    tile("Focused", formatHours(current.metrics.focused_seconds), "Time on work: not on a distraction, your phone or watch, or away"),
-    tile("Longest", formatHours(longest), "Longest unbroken run of work"),
+    tile("Focused", formatSpan(current.metrics.focused_seconds), "Time on work: not on a distraction, your phone or watch, or away"),
+    tile("Longest", formatSpan(longest), "Longest unbroken run of work"),
     tile("Reminders", String(current.metrics.nudges), "Times Supervisor spoke up"),
   ].join("");
 }
@@ -271,7 +272,7 @@ export function groupAllowed(group: Distraction, exceptions: AppRule[]): boolean
 function renderSessionDistractions(exceptions: AppRule[]): string {
   const groups = distractions();
   if (groups.length === 0) {
-    return `<p class="session-rules-empty">Nothing on the list yet.</p>`;
+    return `<div class="chips session-rule-chips"><span class="no-session-rules">Nothing on the list yet.</span></div>`;
   }
   // Six fit the card, whatever the list holds; the rest are behind Edit distractions. Nothing here
   // moves when a chip is allowed or counted again; an allowed chip past the six is named in the
@@ -363,7 +364,7 @@ async function saveSessionReview(): Promise<void> {
     await openHistoryReport(review.id);
   } catch (error) {
     review.saving = false;
-    showFeedback(errorText(error));
+    showProblem(errorText(error));
     paintReviewLayer();
   }
 }
@@ -584,7 +585,7 @@ export async function playNudge(current: CurrentSession | null): Promise<void> {
   if (!current || current.status !== "active" || draft.voiceId === "none") {
     return;
   }
-  await playLine(selectedNudgeClip(current.metrics.nudges, current.camera.phone));
+  await playLine(selectedNudgeClip(current.metrics.nudges, current.camera.phone), "nudge");
 }
 
 /** A Pomodoro round ended: a round-over line. A break ending plays nothing: the green card and
@@ -592,7 +593,7 @@ export async function playNudge(current: CurrentSession | null): Promise<void> {
  *  line plays whatever the session's status. */
 export async function playMoment(phase: string): Promise<void> {
   // Mute means silence: the card still shows the moment.
-  if (phase === "break_over" || snapshot?.current?.status === "snoozed") {
+  if (phase === "break_over" || roundOverMuted(snapshot?.current)) {
     return;
   }
   // The round just finished takes the next line; moments also count break ends.
@@ -620,7 +621,7 @@ async function playMomentLine(moment: PhraseMoment, turn: number): Promise<boole
     return false;
   }
   const ready = readyClips(selectedVoice(), moment);
-  return playLine(ready.length ? ready[turn % ready.length] : null);
+  return playLine(ready.length ? ready[turn % ready.length] : null, moment);
 }
 
 export async function sessionAction(action: string, source?: HTMLElement): Promise<void> {
@@ -651,9 +652,11 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   }
 
   if (action === "close-session-rules") {
+    if (!(await savePendingRule())) {
+      return;
+    }
     clearLastError();
     sessionRulesOpen = false;
-    setRuleEditor(null);
     paintSessionRulesLayer();
     return;
   }
@@ -701,7 +704,6 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   const commands: Record<string, string> = {
     pause: "pause_session",
     resume: "resume_session",
-    snooze: "snooze_session",
     stop: "stop_session",
     "mark-distracting": "flag_current_distracting",
   };
@@ -712,7 +714,7 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
 
   const focus = snapshot?.current?.focus;
   if (action.startsWith("mark-") && focus && !focus.markable) {
-    showFeedback(
+    showProblem(
       focus.activity.kind === "app"
         ? "A browser can't be a distraction on its own. Mark the website instead."
         : `${focus.activity.label} can't be marked. Mark a website or an app.`,
@@ -721,7 +723,7 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   }
   const ok = await invokeSnapshot(command, undefined, !action.startsWith("mark-"));
   if (ok && action.startsWith("mark-")) {
-    const name = snapshot?.current?.focus?.activity.label || "last window";
-    showFeedback(`Distraction: ${name}`);
+    const name = snapshot?.current?.focus?.activity.label;
+    showFeedback(name ? `${name} added to distractions` : "Added to distractions");
   }
 }

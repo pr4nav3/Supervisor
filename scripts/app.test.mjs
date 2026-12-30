@@ -1,0 +1,609 @@
+// What the screens do with typing, answers and data, run on the screens themselves
+// (load-screens.mjs stands in for the page and the backend).
+import { mock, test } from "node:test";
+import assert from "node:assert/strict";
+import { backend, element, toast } from "./load-screens.mjs";
+
+const rules = await import("../src/screens/rules.ts");
+const shell = await import("../src/core/shell.ts");
+const dom = await import("../src/core/dom.ts");
+const state = await import("../src/core/state.ts");
+const history = await import("../src/screens/history.ts");
+const report = await import("../src/screens/report.ts");
+const voice = await import("../src/screens/voice.ts");
+const lines = await import("../src/screens/lines.ts");
+const cards = await import("../src/core/cards.ts");
+const webcam = await import("../src/screens/webcam.ts");
+const home = await import("../src/screens/home.ts");
+const trends = await import("../src/screens/trends.ts");
+const preflight = await import("../src/screens/preflight.ts");
+const session = await import("../src/screens/session.ts");
+const firstRun = await import("../src/screens/firstRun.ts");
+const settingsPage = await import("../src/screens/settings.ts");
+const { addDaysKey, dayKey } = await import("../src/core/format.ts");
+
+const nothing = () => {};
+shell.wire({ applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, render: nothing, runAction: nothing });
+state.setActiveTab("settings");
+
+/** A new rule's editor, with `values` typed into the Name box one after another. */
+async function typeName(...values) {
+  await rules.handleRuleAction({ dataset: { ruleAction: "add" } });
+  for (const value of values) rules.ruleEditorInput({ id: "rule-name", value });
+  return rules.ruleEditor;
+}
+/** Every step of typing `text` a letter at a time, then of backspacing over it. */
+const typed = (text) => [...text].map((_, index) => text.slice(0, index + 1));
+const backspaced = (text) => typed(text).slice(0, -1).reverse().concat("");
+
+test("a rule named by its address keeps the address when it is renamed", async () => {
+  const kept = { site: "reddit.com", siteOn: true, appOn: false };
+  const parts = ({ site, siteOn, appOn }) => ({ site, siteOn, appOn });
+  assert.deepEqual(parts(await typeName(...typed("reddit.com"), "R", "Reddit stuff")), kept);
+  assert.deepEqual(parts(await typeName(...typed("reddit.com"), ...backspaced("reddit.com"), ...typed("Front page"))), kept);
+  // A letter too many, corrected before the rename.
+  assert.deepEqual(parts(await typeName("reddit.comm", "reddit.com", "R", "Reddit stuff")), kept);
+  // A guess still follows the name, and a name alone is still an app.
+  assert.deepEqual(parts(await typeName("reddit.com", "old.reddit.com")), { ...kept, site: "old.reddit.com" });
+  assert.deepEqual(parts(await typeName(...typed("Steam"))), { site: "", siteOn: false, appOn: true });
+});
+
+test("an app whose name goes on after what looked like an address is an app", async () => {
+  const app = (name) => ({ site: "", siteOn: false, app: name, appOn: true });
+  const parts = ({ site, siteOn, app, appOn }) => ({ site, siteOn, app, appOn });
+  assert.deepEqual(parts(await typeName(...typed("Paint.NET 5"))), app("Paint.NET 5"));
+  assert.deepEqual(parts(await typeName(...typed("Paint.NET 5"), "Paint.NET ", "Paint.NET 4")), app("Paint.NET 4"));
+});
+
+test("an address typed over a guessed one stays on when the rule is renamed", async () => {
+  state.setSiteNames({ "netflix.com": "Netflix" });
+  const editor = await typeName("Netflix");
+  assert.equal(editor.site, "netflix.com");
+  rules.ruleEditorInput({ id: "rule-site", value: "netflix.com/browse" });
+  rules.ruleEditorInput({ id: "rule-name", value: "Shows" });
+  assert.deepEqual([editor.site, editor.siteOn], ["netflix.com/browse", true]);
+});
+
+/** Everything a canvas was asked to write. */
+function writtenOn(draw) {
+  const words = [];
+  const context = element();
+  context.fillText = (text) => words.push(text);
+  context.measureText = () => ({ width: 10 });
+  const createElement = document.createElement;
+  document.createElement = () => Object.assign(element(), { getContext: () => context });
+  try {
+    draw();
+  } finally {
+    document.createElement = createElement;
+  }
+  return words;
+}
+
+const week = {
+  start: "2026-12-21", focus_seconds: 684, session_count: 2, longest_stretch_seconds: 342, recovery_median_seconds: null, apps: [],
+  buckets: ["2026-12-21", "2026-12-22"].map((label) => ({ label, focus_seconds: 342 })),
+};
+const row = (id) => ({ id, goal: `Session ${id}`, started_at: "2026-12-21T10:00:00Z", duration_seconds: 342, focus_seconds: 342, nudges: 0, top_hints: [], segments: [] });
+
+test("a session's row never shows more focused time than the session ran", async () => {
+  backend.get_history_week = () => ({ week_start: week.start, oldest_day: week.start, sessions: [row(1), row(2)] });
+  backend.get_week_recap = () => week;
+  backend.get_app_names = () => ({});
+  await history.refreshHistoryWeek(false);
+  const page = history.renderHistory();
+  const figures = (name) => [...page.matchAll(new RegExp(`<dt>${name}</dt><dd>([^<]*)</dd>`, "g"))].map((match) => match[1]);
+  assert.deepEqual(figures("Duration"), ["5m 42s", "5m 42s"]);
+  assert.deepEqual(figures("Focused"), ["5m 42s", "5m 42s"]);
+  // The day's total, from the seconds the rows show: 11m 24s.
+  assert.match(page, /11m focused · 2 sessions/);
+});
+
+test("the longest stretch reads the same in the report, the week and the share card",  () => {
+  assert.match(history.renderHistory(), /Longest stretch<\/span><strong>5m 42s</);
+  assert.match(
+    report.renderSessionReport({ ...row(1), strictness: "normal", focus_percent: 100, nudge_count: 0, phone_seconds: 0, longest_stretch_seconds: 342, spans: [], events: [], apps: [] }),
+    /Longest stretch<\/span><strong>5m 42s</,
+  );
+  const card = writtenOn(() => cards.drawWeekCard(week));
+  assert.equal(card[card.indexOf("LONGEST") + 1], "5m 42s");
+});
+
+test("a refusal's toast is red, and the next good one is green again", () => {
+  dom.showProblem("Name the session");
+  assert.deepEqual(toast(), { text: "Name the session", problem: true });
+  dom.showFeedback("Line saved");
+  assert.deepEqual(toast(), { text: "Line saved", problem: false });
+});
+
+test("picking a personality asks for Generate only when lines lack audio, and says how many", async () => {
+  const stern = lines.phraseBank.filter((phrase) => phrase.tone === "stern");
+  const pick = async (ready) => {
+    const clips = stern.slice(0, ready).map((phrase) => ({ phrase_id: phrase.id, path: `${phrase.id}.wav` }));
+    const profile = { profile_id: "elise", display_name: "Elise", profile_dir: "", reference_path: "r.wav", tone: "stern", clips };
+    backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [profile] });
+    backend.set_voice_tone = () => profile;
+    await voice.refreshVoiceStatus(false);
+    await lines.linesAction("use-tone", { dataset: { tone: "stern" } });
+    return toast().text;
+  };
+  assert.equal(await pick(stern.length), "Elise speaks like Stern");
+  assert.equal(await pick(stern.length - 1), "Elise speaks like Stern. 1 line has no audio yet. Generate it below.");
+  assert.equal(await pick(stern.length - 3), "Elise speaks like Stern. 3 lines have no audio yet. Generate them below.");
+});
+
+test("History left on this week moves on when a new week starts", async () => {
+  const asked = [];
+  backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
+  backend.get_week_recap = ({ start }) => ({ ...week, start });
+  backend.get_app_names = () => ({});
+  mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 20, 18) }); // Sunday
+  try {
+    await history.historyAction("history-week-today");
+    mock.timers.setTime(new Date(2026, 11, 21, 9).getTime()); // Monday
+    await history.refreshHistoryWeek(false);
+    // A week the user went back to stays.
+    await history.historyAction("history-week-prev");
+    await history.refreshHistoryWeek(false);
+  } finally {
+    mock.timers.reset();
+  }
+  assert.deepEqual(asked, ["2026-12-14", "2026-12-21", "2026-12-14", "2026-12-14"]);
+});
+
+test("the copied day card has the streak the card shows", async () => {
+  const ago = (days) => addDaysKey(dayKey(new Date()), -days);
+  const started_at = new Date(`${ago(3)}T12:00:00`).toISOString();
+  backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [5, 4, 3].map((days) => ({ date: ago(days), focus_seconds: 3000 })) });
+  backend.get_history = () => [{ ...row(1), started_at }];
+  backend.get_session_report = () => ({ ...row(1), started_at, focused_seconds: 3000, spans: [], events: [], apps: [] });
+  await trends.refreshTrends(false);
+  await shell.refreshHistory();
+  await home.ensureDayCard();
+  const shown = home.renderDayCard(home.streakDays()).match(/Streak<\/small><strong>([^<]*)</)[1];
+  const card = writtenOn(() => void home.homeAction("copy-card"));
+  assert.equal(card[card.indexOf("STREAK") + 1], shown);
+});
+
+test("the Apps & sites count is the rows it lists", async () => {
+  const app = (group, key, seconds) => ({ group, kind: "app", key, label: key, seconds });
+  backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: weekStart, sessions: [row(1)] });
+  backend.get_week_recap = ({ start }) => ({
+    ...week, start,
+    apps: [app("Distractions", "steam", 300), app("Work", "code", 3000), app("Away", "code", 300), app("Away", "untracked", 180)],
+  });
+  await history.refreshHistoryWeek(false);
+  await history.historyAction("history-pane", { dataset: { pane: "apps" } });
+  const page = history.renderHistory();
+  await history.historyAction("history-pane", { dataset: { pane: "sessions" } });
+  assert.equal(Number(page.match(/Apps &amp; sites · (\d+)/)[1]), page.match(/class="recap-app-row/g).length);
+});
+
+/** The Voice page on Elise as Stern, with `clips` on disk. */
+async function voicePage(clips = []) {
+  const profile = { profile_id: "elise", display_name: "Elise", profile_dir: "", reference_path: "r.wav", tone: "stern", clips };
+  backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [profile] });
+  backend.update_phrase_library = ({ library }) => library;
+  await voice.refreshVoiceStatus(false);
+}
+
+/** Adds a line without generating it; the line as saved. */
+async function addLine(text) {
+  lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text });
+  await lines.linesAction("save-line");
+  return lines.effectivePhrases().at(-1);
+}
+
+test("a long line's id comes back from the voice engine unchanged", async () => {
+  await voicePage();
+  // chatterbox_nano_worker.py slugify(): what the engine names the line's file.
+  const engineName = (id) => id.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const { id } = await addLine("You told yourself you would finish this chapter before dinner, so finish it.");
+  assert.equal(engineName(id), id);
+  const again = await addLine("You told yourself you would finish this chapter before dinner, now go.");
+  assert.equal(engineName(again.id), again.id);
+  assert.notEqual(again.id, id);
+});
+
+test("a new line never picks up the audio of a deleted one", async () => {
+  lines.setCustomPhrases([]);
+  await voicePage();
+  const old = await addLine("Вернись к работе");
+  await voicePage([{ clip_id: `01_${old.id}`, phrase_id: old.id, path: `01_${old.id}.wav` }]);
+  lines.setPhraseEditor({ phraseId: old.id, tone: "stern", moment: "nudge", text: old.text, confirmDelete: true });
+  await lines.linesAction("delete-phrase", { dataset: { phraseId: old.id } });
+  const added = await addLine("Положи телефон");
+  assert.equal(voice.clipForPhrase(voice.clipsVoice(), added), null, "the old line's audio plays under the new words");
+});
+
+test("the camera preview comes back on the processor when the GPU can't run the models", async () => {
+  const calls = [];
+  backend.start_webcam_preview = () => void calls.push("start");
+  backend.stop_webcam_preview = () => void calls.push("stop");
+  backend.list_cameras = () => ["Camera"];
+  state.settings.webcam_enabled = true;
+  state.settings.webcam_gpu = true;
+  await webcam.webcamAction("open-webcam-settings");
+  webcam.applyWebcamFrame({ error: "GPU mode: DmlExecutionProvider could not start", jpeg: "", face_in_frame: false, phone_in_frame: false, detected: true });
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(calls, ["start", "stop", "start"]);
+  await webcam.stopWebcamPreview();
+});
+
+/** Audio elements that take `ms` to start and refuse play() when paused before that. */
+const opened = [];
+function slowAudio(ms) {
+  const playing = new Set();
+  globalThis.Audio = class extends EventTarget {
+    paused = true;
+    constructor(url) {
+      super();
+      opened.push(url);
+    }
+    removeAttribute() {}
+    play() {
+      this.paused = false;
+      return new Promise((resolve, reject) => {
+        this.stop = () => reject(new DOMException("interrupted by pause()", "AbortError"));
+        setTimeout(() => {
+          if (!this.paused) {
+            playing.add(this);
+            resolve();
+          }
+        }, ms);
+      });
+    }
+    pause() {
+      if (this.paused) return;
+      this.paused = true;
+      playing.delete(this);
+      this.stop?.();
+      this.dispatchEvent(new Event("pause"));
+    }
+  };
+  return playing;
+}
+const press = (path) => voice.voiceAction("play-clip", { dataset: { clipPath: path } });
+/** Unlike the page's own timers, this one keeps the test waiting. */
+const wait = (ms) => new Promise((done) => setTimeout(done, ms).ref());
+
+test("a second press while a line is starting plays one voice and shows no error", async (t) => {
+  const playing = slowAudio(20);
+  const errors = t.mock.method(console, "error", () => {});
+  const first = press("a.wav");
+  await wait(5);
+  await Promise.race([Promise.all([first, press("b.wav")]), wait(500)]);
+  assert.equal(errors.mock.callCount(), 0);
+  assert.equal(playing.size, 1);
+  await Promise.race([Promise.all([press("c.wav"), press("d.wav")]), wait(500)]);
+  assert.equal(playing.size, 1);
+});
+
+test("a voice recorded again under a deleted one's name plays the new recording", async () => {
+  slowAudio(0);
+  const saved = { profile_id: "voice_3", display_name: "Voice 3", profile_dir: "", reference_path: "voice_3/reference.wav", tone: null, clips: [] };
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "recordings/1.wav", bytes: 9, duration_seconds: 20, elapsed_seconds: 20, message: "" });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  backend.save_voice_reference_from_path = () => saved;
+  opened.length = 0;
+  for (let take = 0; take < 2; take += 1) {
+    await voicePage(); // the first take's voice was deleted
+    await voice.voiceAction("start-recording");
+    await voice.voiceAction("save-recorded-voice");
+    await press(saved.reference_path);
+    await press(saved.reference_path); // stops it
+    await wait(5);
+  }
+  assert.equal(new Set(opened).size, 2);
+});
+
+test("a program's name with a dot is an app, not a website", async () => {
+  state.setAppNames({ discord: "Discord", "battle.net": "Battle.net" });
+  for (const name of ["Discord.exe", "Battle.net"]) {
+    const { site, siteOn, app, appOn } = await typeName(...typed(name));
+    assert.deepEqual({ site, siteOn, app, appOn }, { site: "", siteOn: false, app: name, appOn: true });
+  }
+});
+
+test("Counts as Work takes an app off the list when its rule was typed by name", async () => {
+  const work = async (listed, key, label) => {
+    let saved = null;
+    state.setAppNames({ [key]: label });
+    backend.get_rules = () => listed.map((value) => ({ target: "app", value }));
+    backend.update_rules = ({ rules: list }) => ({ rules: (saved = list) });
+    backend.reclassify_session_app = () => ({ id: 7 });
+    history.setAppEdit({ kind: "app", key, label, name: label, address: key, distraction: false, wasDistraction: true, sessionIds: [7], listable: true, allowed: false, error: "" });
+    await history.saveAppEdit();
+    return saved?.map((rule) => rule.value);
+  };
+  assert.deepEqual(await work(["WhatsApp"], "whatsapp.root", "WhatsApp"), []);
+  // "code" is another app's own key, which only shares the name.
+  assert.deepEqual(await work(["code", "code_fork"], "code_fork", "Code"), ["code"]);
+});
+
+test("a distraction whose app shares its name can still be renamed", async () => {
+  const teams = { target: "app", value: "ms-teams" };
+  state.setAppNames({ teams: "Microsoft Teams", "ms-teams": "Microsoft Teams" });
+  rules.setPermanentRules([teams]);
+  rules.setRuleNames({});
+  backend.resolve_app_input = () => {
+    throw "More than one app is called Microsoft Teams. Rename one of them from a session report first.";
+  };
+  backend.get_rules = () => [teams];
+  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  let named = null;
+  backend.set_rule_names = ({ names }) => (named = names);
+  await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
+  rules.ruleEditorInput({ id: "rule-name", value: "Work chat" });
+  await rules.saveRuleForm();
+  assert.deepEqual(named, { "app:ms-teams": "Work chat" });
+});
+
+test("Cancel as a line finishes makes no more lines", async () => {
+  await voicePage();
+  let made = 0;
+  backend.cancel_voice_generation = () => null;
+  backend.get_voice_generation_status = () => null;
+  backend.generate_voice_clips = async () => {
+    made += 1;
+    await lines.linesAction("cancel-clip-queue"); // the line was already done
+    return { profile_id: "elise", display_name: "Elise", profile_dir: "", reference_path: "r.wav", tone: "stern", clips: [] };
+  };
+  await lines.linesAction("generate-missing");
+  assert.equal(made, 1);
+  assert.equal(lines.clipQueue, null);
+});
+
+test("switching the webcam off while it starts stops it", async () => {
+  const calls = [];
+  let started;
+  backend.start_webcam_preview = () => (calls.push("start"), new Promise((done) => (started = done)));
+  backend.stop_webcam_preview = () => void calls.push("stop");
+  backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+  state.settings.webcam_enabled = true;
+  void webcam.webcamAction("open-webcam-settings");
+  await new Promise((done) => setImmediate(done));
+  await webcam.setWebcamEnabled(false);
+  calls.length = 0;
+  started(); // the camera came on after the switch went off
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(calls, ["stop"]);
+});
+
+test("a week picked in a History left open since Sunday is the week shown", async () => {
+  const asked = [];
+  backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
+  backend.get_week_recap = ({ start }) => ({ start, apps: [], buckets: [] });
+  backend.get_app_names = () => ({});
+  mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 20, 18) });
+  const monday = () => mock.timers.setTime(new Date(2026, 11, 21, 9).getTime());
+  const sunday = async () => {
+    mock.timers.setTime(new Date(2026, 11, 20, 18).getTime());
+    await history.historyAction("history-week-today");
+  };
+  try {
+    await sunday();
+    monday();
+    await history.historyAction("pick-week", { dataset: { day: "2026-12-16" } });
+    assert.equal(asked.at(-1), "2026-12-14");
+    // The same with the arrows, from the week before.
+    await sunday();
+    await history.historyAction("history-week-prev");
+    monday();
+    await history.historyAction("history-week-next");
+    assert.equal(asked.at(-1), "2026-12-14");
+    // Left alone, it still moves on to the new week.
+    await sunday();
+    monday();
+    await history.refreshHistoryWeek(false);
+    assert.equal(asked.at(-1), "2026-12-21");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("the card comes back with the next reminder when Back to my task didn't take you back", async () => {
+  const overlay = await import("../src/screens/overlay.ts");
+  const activity = { kind: "website", key: "youtube.com", label: "YouTube" };
+  const on = (nudges, more = {}) => {
+    const current = {
+      id: 1, goal: "Read", status: "active", strictness: "normal", elapsed_seconds: 5, duration_seconds: 900, remaining_seconds: 895, snoozed_until_seconds: null,
+      exceptions: [], pomodoro: null, metrics: { focused_seconds: 5, phone_seconds: 0, nudges }, camera: { live: true, phone: false, phone_distracted: false },
+      focus: { activity, interrupt: true, distracting: true, markable: true, state: "distracted", should_nudge: false, matched_rule: { target: "website", value: "youtube.com" } }, ...more,
+    };
+    state.setSnapshot({ current, settings: state.settings, storage_notice: null });
+    overlay.renderOverlay(current);
+    return overlay.distractionIsActive();
+  };
+  assert.equal(on(1), true);
+  await overlay.overlayAction("dismiss-distraction");
+  assert.equal(on(1), false, "dismissed until the next reminder");
+  assert.equal(on(2), true, "still on YouTube at the next reminder");
+  await overlay.overlayAction("dismiss-distraction");
+  const phone = { camera: { live: true, phone: true, phone_distracted: true } };
+  assert.equal(on(3, phone), true);
+  await overlay.overlayAction("dismiss-distraction");
+  assert.equal(on(3, phone), false);
+  assert.equal(on(4, phone), true, "the phone is still out at the next reminder");
+  state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+});
+
+test("a save that is refused says so where the user is, and keeps what was typed", async () => {
+  await voicePage();
+  const refuse = () => {
+    throw "The disk is full.";
+  };
+  Object.assign(backend, {
+    get_rules: () => [], resolve_app_input: ({ text }) => ({ target: "app", value: text }), update_rules: refuse, check_app_update: refuse,
+    open_problem_form: refuse, update_phrase_library: refuse, update_settings: refuse, start_voice_model_download: refuse, app_version: () => "1.0.0", system_line: () => "Windows",
+  });
+  const red = async (act) => {
+    dom.showFeedback("");
+    await act();
+    return toast().problem ? toast().text : "";
+  };
+  await typeName("Steam");
+  await rules.saveRuleForm();
+  const editor = [rules.ruleEditor?.name, rules.ruleEditor?.error];
+  rules.setPermanentRules([{ target: "app", value: "Steam" }]);
+  await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
+  await rules.handleRuleAction({ dataset: { ruleAction: "delete" } });
+  lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back to it." });
+  assert.deepEqual(
+    {
+      editor,
+      deleting: await red(() => rules.handleRuleAction({ dataset: { ruleAction: "delete" } })),
+      updates: await red(() => settingsPage.settingsAction("check-app-update")),
+      problemForm: await red(() => settingsPage.settingsAction("report-problem")),
+      line: [await red(() => lines.linesAction("save-line")), lines.phraseEditor?.text],
+      voice: await red(() => voice.updateSelectedVoice("none")),
+      engine: await red(() => voice.voiceAction("download-model-pack")),
+    },
+    {
+      editor: ["Steam", "The disk is full."],
+      deleting: "The disk is full.",
+      updates: "The disk is full.",
+      problemForm: "The disk is full.",
+      line: ["The disk is full.", "Back to it."],
+      voice: "The disk is full.",
+      engine: "The disk is full.",
+    },
+  );
+  assert.deepEqual(rules.permanentRules, [{ target: "app", value: "Steam" }], "the distraction is still there");
+  lines.setPhraseEditor(null);
+});
+
+test("a distraction whose name is refused keeps its editor, and Save again finishes it", async () => {
+  rules.setPermanentRules([]);
+  rules.setRuleNames({});
+  backend.resolve_app_input = ({ text }) => ({ target: "app", value: text });
+  backend.get_rules = () => [];
+  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.set_rule_names = () => {
+    throw "The disk is full.";
+  };
+  await typeName("Steam");
+  rules.ruleEditorInput({ id: "rule-app", value: "steamwebhelper" });
+  await rules.saveRuleForm();
+  assert.deepEqual([rules.ruleEditor?.name, rules.ruleEditor?.error], ["Steam", "The disk is full."]);
+  backend.set_rule_names = ({ names }) => names;
+  dom.showFeedback("");
+  await rules.savePendingRule(); // as Start focus session does; Save is the same
+  assert.equal(rules.ruleEditor, null);
+  assert.deepEqual(rules.distractions(), [{ name: "Steam", rules: [{ target: "app", value: "steamwebhelper" }] }]);
+  assert.equal(toast().text, "", "nothing moved");
+});
+
+test("going on saves the distraction still being typed, and a refused one stays open", async () => {
+  const calls = [];
+  backend.get_rules = () => [];
+  backend.resolve_app_input = ({ text }) => ({ target: "app", value: text });
+  backend.set_rule_names = ({ names }) => names;
+  backend.start_session = () => (calls.push("start"), { current: null, settings: state.settings, storage_notice: null });
+  const ways = {
+    "Start focus session": {
+      open: async () => {
+        await preflight.preflightAction("open-preflight");
+        state.draft.goal = "Read";
+      },
+      go: () => preflight.preflightAction("confirm-start-session"),
+      left: () => !preflight.preflightOpen && calls.at(-1) === "start",
+    },
+    Done: {
+      open: async () => {
+        state.setSnapshot({ current: { id: 1 }, settings: state.settings, storage_notice: null });
+        await session.sessionAction("open-session-rules");
+        state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+      },
+      go: () => session.sessionAction("close-session-rules"),
+      left: () => !session.sessionRulesOpen,
+    },
+    Next: {
+      open: () => {
+        firstRun.setFirstRunOpen(true);
+        firstRun.setFirstRunStep("list");
+      },
+      go: () => firstRun.firstRunAction("first-run-next"),
+      left: () => firstRun.currentFirstRunStep() === "catch",
+    },
+    Back: {
+      open: () => {
+        firstRun.setFirstRunOpen(true);
+        firstRun.setFirstRunStep("list");
+      },
+      go: () => firstRun.firstRunAction("first-run-back"),
+      left: () => firstRun.currentFirstRunStep() === "voice",
+    },
+  };
+  for (const [name, { open, go, left }] of Object.entries(ways)) {
+    rules.setPermanentRules([]);
+    calls.length = 0;
+    backend.update_rules = () => {
+      throw "The disk is full.";
+    };
+    await open();
+    await typeName("Steam");
+    await go();
+    assert.deepEqual([left(), rules.ruleEditor?.name, rules.ruleEditor?.error], [false, "Steam", "The disk is full."], `${name}, refused`);
+    backend.update_rules = ({ rules: list }) => (calls.push(list.map((rule) => rule.value).join()), { rules: list });
+    // Pressed twice, it goes on once.
+    await Promise.all([go(), go()]);
+    assert.deepEqual([left(), rules.ruleEditor, calls], [true, null, name === "Start focus session" ? ["Steam", "start"] : ["Steam"]], `${name}, saved`);
+    calls.length = 0;
+    await open();
+    await typeName("Steam", "");
+    await go();
+    assert.deepEqual([left(), rules.ruleEditor, calls.includes("Steam")], [true, null, false], `${name}, empty`);
+    await open();
+    await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
+    await go();
+    assert.deepEqual([left(), rules.ruleEditor, calls.includes("Steam")], [true, null, false], `${name}, untouched`);
+    firstRun.setFirstRunOpen(false);
+  }
+});
+
+test("a voice engine download that fails part-way says why", async () => {
+  await voicePage();
+  const download = { phase: "downloading", downloaded_bytes: 1, total_bytes: 9, eta_seconds: null, message: "", up_to_date: false, check_failed: false, model: { installed: false }, runtime: { installed: false } };
+  const fail = async (answer) => {
+    dom.showFeedback("");
+    backend.start_voice_model_download = () => download;
+    backend.get_voice_model_download = answer;
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      await voice.voiceAction("download-model-pack");
+      mock.timers.tick(750);
+      await new Promise((done) => setImmediate(() => setImmediate(done)));
+    } finally {
+      mock.timers.reset();
+    }
+    return [toast(), voice.voiceError];
+  };
+  const said = (text) => [{ text, problem: true }, text];
+  assert.deepEqual(await fail(() => ({ ...download, phase: "error", message: "The connection was lost." })), said("The connection was lost."));
+  assert.deepEqual(await fail(() => { throw "Restart Supervisor."; }), said("Restart Supervisor."));
+});
+
+test("a report that can't be opened says so", async () => {
+  backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [] });
+  backend.get_session_report = () => {
+    throw "This session could not be read.";
+  };
+  dom.showFeedback("");
+  await history.openHistoryReport(1);
+  assert.deepEqual(toast(), { text: "This session could not be read.", problem: true });
+});
+
+test("a second click where Delete was lands on Keep it", async () => {
+  rules.setPermanentRules([{ target: "app", value: "Steam" }]);
+  await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
+  // The buttons sit against the right edge, so a button's place is its count from there.
+  const fromRight = (action) => {
+    const buttons = [...rules.renderRuleEditor(rules.ruleEditor).matchAll(/data-rule-action="(delete|keep|cancel)"/g)].map((match) => match[1]);
+    return buttons.length - buttons.indexOf(action);
+  };
+  const place = fromRight("delete");
+  await rules.handleRuleAction({ dataset: { ruleAction: "delete" } });
+  assert.equal(fromRight("keep"), place);
+  rules.setRuleEditor(null);
+});

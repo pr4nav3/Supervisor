@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 /// may be several apps mixed, and no new identity inherits it.
 const SHARED_HOSTS: &[&str] = &[
     "java", "javaw", "python", "pythonw", "py", "pyw", "node", "electron", "wscript", "cscript",
-    "mshta", "rundll32", "dllhost", "applicationframehost",
+    "mshta", "rundll32", "dllhost",
 ];
 
 /// Keys Supervisor's own rows use. A captured app never takes one.
@@ -128,9 +128,10 @@ fn is_version_word(word: &str) -> bool {
     !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit() || b == b'.')
 }
 
-fn file_stem(path: &str) -> &str {
+/// A program's name without its folder or extension: `C:\Apps\Code.exe` is `Code`.
+pub fn file_stem(path: &str) -> &str {
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
-    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+    name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map_or(name, |(stem, _)| stem)
 }
 
 /// What a shared host runs, from its command line: the jar, module, main class, or script.

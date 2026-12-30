@@ -13,15 +13,6 @@
   background: var(--sv-coral);
 }
 
-.state-idle {
-  background: var(--sv-panel-alt);
-  color: var(--sv-ink);
-}
-
-.state-waiting {
-  background: var(--sv-soft-white);
-}
-
 :is(.active-session-grid, .overlay-shell) .state-waiting {
   background: #fff7df;
 }

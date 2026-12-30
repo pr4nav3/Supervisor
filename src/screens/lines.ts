@@ -5,13 +5,13 @@ import type {
   VoiceProfileSummary, VoiceTone,
 } from "../core/types";
 import { formatQueueTime } from "../core/format";
-import { appView, attr, composing, errorText, escapeHtml, modal, showFeedback } from "../core/dom";
+import { appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import { activeTab, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
   bumpClipAsset, canEditPhrases, cleanSlug, clipBelongsToPhrase, clipForPhrase, clipForPhraseId,
   clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, isCustomTone, MINI_ORB, momentPhrases,
-  paintVoiceLayer, pickVoice, pickWhenReady, profileToneReady, refreshVoiceStatus,
+  paintVoiceLayer, pickVoice, pickWhenReady, ramLockMessage, refreshVoiceStatus,
   releaseAudio, releaseVoiceWorker, renameVoice, renderVoiceGapNotice, runVoiceBusy, sameTone, setPickWhenReady,
   setVoiceError, stopClip, stopVoicePreview, tonePhrases, upsertProfile, voiceBackend, voiceBusy,
   voiceError, voiceTone,
@@ -60,6 +60,8 @@ export let clipQueue: ClipQueue | null = null;
 let clipQueueTicker: number | undefined;
 /** A one-line job started from the line popup reopens that line when its clip lands. */
 let reopenLineAfterQueue: string | null = null;
+/** A Line popup save is on its way: Enter pressed again adds nothing. */
+let savingLine = false;
 
 /** The first clip waits for the worker to load the model and the voice (about 90 s on a typical
  *  laptop); the worker stays loaded, so each later clip takes seconds (3-6 s measured on a Mac
@@ -344,7 +346,7 @@ function renderLineRow(voice: VoiceOption, phrase: PhraseDefinition): string {
 function clipElapsedText(): string {
   const seconds = clipQueue ? Math.max(0, Math.round((performance.now() - clipQueue.startedAt) / 1000)) : 0;
   const expected = clipQueue && clipQueue.index > 0 ? NEXT_CLIP_SECONDS : FIRST_CLIP_SECONDS;
-  return `Making · ${seconds} s of ~${expected} s`;
+  return `Generating · ${seconds} s of ~${expected} s`;
 }
 
 function paintClipQueue(): void {
@@ -390,7 +392,7 @@ function renderClipsFooter(voice: VoiceOption, phrases: PhraseDefinition[]): str
     <div class="clips-foot">
       <div class="clips-foot-actions">
         <button class="primary small-button clips-generate" type="button" data-action="generate-missing" ${lock || clipQueue?.phase === "working" ? "disabled" : ""}>Generate ${missing.length} ${missing.length === 1 ? "line" : "lines"} · ~${escapeHtml(formatQueueTime(clipQueueSeconds(missing.length)))}</button>
-        <span class="clips-hint ${failed || lock ? "is-bad" : ""}" role="${failed ? "alert" : "status"}">${escapeHtml(hint)}</span>
+        <span class="clips-hint ${failed || lock ? "is-bad" : ""}" role="${failed ? "alert" : "status"}" ${lock && lock === ramLockMessage() ? "data-ram-lock" : ""}>${escapeHtml(hint)}</span>
       </div>
     </div>
   `;
@@ -456,7 +458,7 @@ export function renderLinePopup(): string {
                 </div>`
           }
         </form>
-        ${lock ? `<p class="quiet">${escapeHtml(lock)}</p>` : ""}
+        ${lock ? `<p class="quiet" ${lock === ramLockMessage() ? "data-ram-lock" : ""}>${escapeHtml(lock)}</p>` : ""}
       `);
 }
 
@@ -487,7 +489,8 @@ export function leaveVoiceScreen(): void {
   releaseVoiceWorker();
 }
 
-/** Edits the line library and saves it. A failed save puts the library back and redraws. */
+/** Edits the line library and saves it. A failed save puts the library back and
+ *  says why; an open popup keeps what was typed. */
 async function editLibrary(mutate: () => void): Promise<boolean> {
   const backup = {
     customPhrases: customPhrases.map((phrase) => ({ ...phrase })),
@@ -512,9 +515,9 @@ async function editLibrary(mutate: () => void): Promise<boolean> {
     setVoiceError("");
     return true;
   } catch (error) {
-    setVoiceError(errorText(error));
+    showProblem(errorText(error));
     ({ customPhrases, customPhraseSets, phraseOverrides, hiddenPhrases } = backup);
-    render();
+    paintClipsPanel();
     return false;
   }
 }
@@ -523,18 +526,19 @@ async function editLibrary(mutate: () => void): Promise<boolean> {
  * Saving never waits on the model: a changed line keeps its old clip until a new one exists. */
 async function saveLine(regenerate: boolean): Promise<void> {
   const editor = phraseEditor;
-  if (!editor || !canEditPhrases()) {
+  if (!editor || !canEditPhrases() || savingLine) {
     return;
   }
   const text = editor.text.replace(/\s+/g, " ").trim();
   const tone = phraseToneOrder().find((item) => sameTone(item, editor.tone)) ?? editor.tone;
   const moment = editor.moment;
   if (!text) {
-    showFeedback("The line needs words");
+    showProblem("The line needs words");
     return;
   }
   const existing = editor.phraseId ? effectivePhrases().find((item) => item.id === editor.phraseId) : null;
   let id = "";
+  savingLine = true;
   const saved = await editLibrary(() => {
     if (!phraseToneOrder().some((item) => sameTone(item, tone))) {
       customPhraseSets.push(tone);
@@ -552,13 +556,15 @@ async function saveLine(regenerate: boolean): Promise<void> {
       customPhrases.push({ id, tone, moment, text });
     }
   });
+  savingLine = false;
   if (!saved) {
     return;
   }
+  // Closed before anything else waits, so the popup can't be saved twice.
+  phraseEditor = null;
   if (existing && existing.text !== text) {
     await dropLineAudio(id);
   }
-  phraseEditor = null;
   paintLines();
   if (regenerate) {
     reopenLineAfterQueue = id;
@@ -601,7 +607,7 @@ async function createTone(): Promise<void> {
   const name = (newToneDraft ?? "").trim().slice(0, 80);
   const problem = toneNameProblem(name);
   if (problem) {
-    showFeedback(problem);
+    showProblem(problem);
     return;
   }
   const from = (document.getElementById("new-tone-from") as HTMLSelectElement | null)?.value ?? "";
@@ -657,7 +663,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
   const reference = profile?.reference_path;
   const lock = clipGenerateLockTitle(voice);
   if (lock || !profile || !reference) {
-    showFeedback(lock || "Pick one of your recorded voices first.");
+    showProblem(lock || "Pick one of your recorded voices first.");
     return false;
   }
   dismissVoiceInfo();
@@ -702,6 +708,12 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
         break;
       }
       if (!clipQueue) {
+        break;
+      }
+      // Cancelled just as the line finished: it is kept, and the rest are not made.
+      if (clipQueueCancelled) {
+        clipQueue = null;
+        showFeedback("Stopped");
         break;
       }
       clipQueue = { ...clipQueue, index: clipQueue.index + 1 };
@@ -754,10 +766,12 @@ async function setVoiceTone(voice: VoiceOption, tone: VoiceTone): Promise<void> 
     const saved = await invoke<VoiceProfileSummary>("set_voice_tone", { profileId: profile.profile_id, tone });
     upsertProfile(saved);
     setVoiceError("");
+    const missing = tonePhrases(tone).filter((phrase) => !clipForPhraseId(saved.clips, phrase.id)).length;
+    const speaks = `${voice.name} speaks like ${toneLabel(tone)}`;
     showFeedback(
-      profileToneReady(saved)
-        ? `${voice.name} speaks like ${toneLabel(tone)}`
-        : `${voice.name} speaks like ${toneLabel(tone)}. Generate the lines below to hear ${voice.name}.`,
+      missing === 0
+        ? speaks
+        : `${speaks}. ${missing === 1 ? "1 line has no audio yet. Generate it below." : `${missing} lines have no audio yet. Generate them below.`}`,
     );
   } catch (error) {
     setVoiceError(errorText(error));
@@ -780,7 +794,7 @@ async function renameTone(): Promise<void> {
   }
   const problem = toneNameProblem(next);
   if (problem) {
-    showFeedback(problem);
+    showProblem(problem);
     return;
   }
   const saved = await editLibrary(() => {
@@ -865,9 +879,15 @@ export function effectivePhrases(): PhraseDefinition[] {
   ];
 }
 
+/** The voice engine names a line's audio file by its id, cleaned: an id it would change (one cut
+ *  to end in "_") never finds its audio. A deleted line's audio stays on disk, so its id is not
+ *  used again, or the new line would speak the old words. */
 function uniqueCustomPhraseId(text: string): string {
-  const base = cleanSlug(text).slice(0, 48) || "phrase";
-  const existing = new Set(effectivePhrases().map((phrase) => phrase.id));
+  const base = cleanSlug(cleanSlug(text).slice(0, 48)) || "phrase";
+  const existing = new Set([
+    ...effectivePhrases().map((phrase) => phrase.id),
+    ...(voiceBackend?.profiles ?? []).flatMap((profile) => profile.clips.map((clip) => clip.phrase_id)),
+  ]);
   let candidate = `custom_${base}`;
   let suffix = 2;
   while (existing.has(candidate)) {

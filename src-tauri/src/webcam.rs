@@ -420,7 +420,8 @@ fn read_worker<R: std::io::Read>(
             continue;
         }
         match serde_json::from_str::<WebcamFrame>(line) {
-            Ok(frame) => {
+            Ok(mut frame) => {
+                frame.error = frame.error.map(|error| plain_worker_error(&error));
                 if frame.error.as_deref().is_some_and(|error| error.contains("GPU mode")) {
                     gpu_failed.store(true, Ordering::SeqCst);
                     gpu_broke = true;
@@ -444,6 +445,17 @@ fn read_worker<R: std::io::Read>(
             let _ = app.emit(WORKER_EVENT, WebcamFrame::error_frame("The camera stopped."));
         }
     }
+}
+
+/// The worker's own sentences (a camera it cannot open, a camera that stopped, GPU mode that
+/// failed, which the page words itself) reach the page; anything else is onnxruntime or OpenCV
+/// talking, which goes to the log.
+fn plain_worker_error(error: &str) -> String {
+    let known = ["Could not open camera ", "The camera stopped sending frames.", "GPU mode"];
+    if known.iter().any(|start| error.starts_with(start)) {
+        return error.to_string();
+    }
+    crate::plain("Camera tracking could not start. Restart Supervisor, and reinstall it if this keeps happening.", error)
 }
 
 /// Release builds run the frozen worker that the installer put next to the app
@@ -530,6 +542,17 @@ mod tests {
         assert!(frame.present);
         assert!(!frame.phone_in_frame);
         assert!(frame.jpeg.is_empty());
+    }
+
+    #[test]
+    fn only_the_workers_own_sentences_reach_the_page() {
+        let open = "Could not open camera 1. Check that no other app is using it.";
+        assert_eq!(super::plain_worker_error(open), open);
+        assert_eq!(super::plain_worker_error("The camera stopped sending frames."), "The camera stopped sending frames.");
+        let gpu = "GPU mode: DmlExecutionProvider could not start on this computer (no usable GPU?)";
+        assert_eq!(super::plain_worker_error(gpu), gpu);
+        let raw = "[ONNXRuntimeError] : 7 : INVALID_PROTOBUF : Load model from yolo.onnx failed";
+        assert!(super::plain_worker_error(raw).starts_with("Camera tracking could not start."));
     }
 
     #[test]

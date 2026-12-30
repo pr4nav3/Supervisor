@@ -78,35 +78,6 @@ struct AppState {
     webcam: webcam::WebcamPreview,
     started_at: SessionClock,
     identity: SupervisorIdentity,
-    /// The tray's pause item, renamed by the ticker to what it would do now.
-    tray_pause: Mutex<Option<MenuItem<tauri::Wry>>>,
-}
-
-/// What the tray's pause item would do for this session.
-fn tray_pause_label(beat: Option<&Beat>) -> String {
-    let Some(current) = beat else {
-        return "Pause".to_string();
-    };
-    match current.status {
-        session::SessionStatus::Paused => match current.pomodoro.as_ref() {
-            Some(pomodoro) if pomodoro.phase != "work" => format!("Start round {}", pomodoro.round + 1),
-            _ => "Resume".to_string(),
-        },
-        _ => "Pause".to_string(),
-    }
-}
-
-fn set_tray_pause_label(app: &AppHandle, last: &mut String, label: String) {
-    if *last == label {
-        return;
-    }
-    let state = app.state::<AppState>();
-    if let Ok(item) = state.tray_pause.lock() {
-        if let Some(item) = item.as_ref() {
-            let _ = item.set_text(&label);
-        }
-    }
-    *last = label;
 }
 
 #[tauri::command]
@@ -128,14 +99,12 @@ async fn start_session(
     if let Err(error) = status_window(&app) {
         eprintln!("Could not open the timer window: {error}");
     }
-    // The timer window doesn't poll while idle; this is how it hears a session began.
+    // The timer window doesn't poll while idle; this is how it hears a session began. It shows
+    // itself once its page has drawn the session (`set_status_window_size`).
     let _ = app.emit(SESSION_START_EVENT, ());
 
     if should_show_status {
-        show_status_window_internal(&app)?;
         show_main_window(&app);
-    } else {
-        hide_status_window(&app);
     }
     Ok(snapshot)
 }
@@ -174,7 +143,7 @@ async fn snooze_session(state: State<'_, AppState>) -> Result<SessionSnapshot, S
     Ok(sessions.snooze(now, 5 * 60))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
@@ -193,7 +162,7 @@ fn stop_session(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSna
 
 /// The practice's reminder was answered: the practice is over, and Supervisor comes to the
 /// front so the person sees Getting started finish.
-#[tauri::command]
+#[tauri::command(async)]
 fn finish_practice(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let snapshot = stop_session(app.clone(), state)?;
     show_main_window(&app);
@@ -204,7 +173,7 @@ fn finish_practice(app: AppHandle, state: State<'_, AppState>) -> Result<Session
 async fn flag_current_distracting(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
-    let snapshot = sessions.flag_current(now);
+    let snapshot = sessions.flag_current(now)?;
     // The timer window changed the rules; the main window's Rules list reloads on this.
     let _ = app.emit(RULES_CHANGED_EVENT, ());
     Ok(snapshot)
@@ -275,7 +244,13 @@ async fn get_history_size(state: State<'_, AppState>) -> Result<u64, String> {
 
 #[tauri::command]
 async fn delete_all_history(state: State<'_, AppState>) -> Result<(), String> {
-    sessions(&state).delete_all_history()
+    // The sessions lock is released at the end of this statement (not so in an `if let`):
+    // compacting a large file must not keep every window waiting.
+    let path = sessions(&state).delete_all_history()?;
+    if let Some(path) = path {
+        storage::finish_deleting_history(&path);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -283,11 +258,6 @@ async fn dismiss_storage_notice(state: State<'_, AppState>) -> Result<SessionSna
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     Ok(sessions.dismiss_storage_notice(now))
-}
-
-#[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Result<SessionSettings, String> {
-    Ok(sessions(&state).settings())
 }
 
 #[derive(serde::Serialize)]
@@ -543,7 +513,7 @@ async fn update_rules(
 ) -> Result<session::RulesSaved, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
-    let saved = sessions.update_rules(rules, now);
+    let saved = sessions.update_rules(rules, now)?;
     let _ = app.emit(RULES_CHANGED_EVENT, ());
     Ok(saved)
 }
@@ -586,7 +556,7 @@ async fn update_settings(
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_status_window_enabled(
     enabled: bool,
     app: AppHandle,
@@ -596,17 +566,16 @@ fn set_status_window_enabled(
     let now = state.started_at.elapsed();
     let snapshot = sessions.set_status_window_enabled(enabled, now);
     drop(sessions);
-    let should_show_status = enabled && snapshot.current.is_some();
-
-    if should_show_status {
-        show_status_window_internal(&app)?;
+    if enabled {
+        // The timer window reads the setting now and shows itself once drawn.
+        let _ = app.emit(SESSION_START_EVENT, ());
     } else {
         hide_status_window(&app);
     }
     Ok(snapshot)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_status_window_on_top(
     enabled: bool,
     app: AppHandle,
@@ -616,10 +585,10 @@ fn set_status_window_on_top(
     let now = state.started_at.elapsed();
     let snapshot = sessions.set_status_window_on_top(enabled, now);
     drop(sessions);
-
-    set_status_window_on_top_internal(&app, enabled)?;
-    if enabled {
-        show_status_window_internal(&app)?;
+    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        if let Err(error) = window.set_always_on_top(enabled) {
+            eprintln!("Could not pin the timer window: {error}");
+        }
     }
     Ok(snapshot)
 }
@@ -724,7 +693,7 @@ async fn generate_voice_clips(
     let worker = state.voice_worker.clone();
     tauri::async_runtime::spawn_blocking(move || voice::generate_clips(app, &worker, input))
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| crate::plain("Generating stopped unexpectedly. Try again.", error))?
 }
 
 #[tauri::command]
@@ -798,8 +767,9 @@ fn list_cameras() -> Vec<String> {
     webcam::camera_names()
 }
 
-/// A session that still wants the camera gets a worker without pictures back.
-#[tauri::command]
+/// A session that still wants the camera gets a worker without pictures back. Off the main
+/// thread: stopping waits for the worker to exit.
+#[tauri::command(async)]
 fn stop_webcam_preview(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     webcam::stop_preview(&state.webcam);
     sync_session_webcam(&app);
@@ -811,9 +781,10 @@ fn stop_webcam_preview(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 fn on_webcam_frame(app: &AppHandle, frame: &webcam::WebcamFrame) {
     // A preview picture between detections repeats the last labels; only a detection is news.
     if frame.error.is_none() && frame.detected {
-        with_sessions(app, |sessions, now| {
-            sessions.record_webcam(frame.phone_in_frame, frame.present, now);
-        });
+        let state = app.state::<AppState>();
+        let mut sessions = sessions(&state);
+        let now = state.started_at.elapsed();
+        sessions.record_webcam(frame.phone_in_frame, frame.present, now);
     }
 }
 
@@ -858,8 +829,6 @@ fn sessions(state: &AppState) -> std::sync::MutexGuard<'_, SessionManager> {
     state.sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// One turn of a background loop. A panic inside is logged and swallowed, so the thread goes on
-/// to its next turn instead of dying with the UI still showing a session nothing tracks.
 /// An error for the screen: `message` is the sentence the person reads; `detail` (an OS or
 /// parser error, a path) goes to log.txt, which Report a problem attaches.
 pub(crate) fn plain(message: &str, detail: impl std::fmt::Display) -> String {
@@ -867,6 +836,8 @@ pub(crate) fn plain(message: &str, detail: impl std::fmt::Display) -> String {
     message.to_string()
 }
 
+/// One turn of a background loop. A panic inside is logged and swallowed, so the thread goes on
+/// to its next turn instead of dying with the UI still showing a session nothing tracks.
 pub(crate) fn guarded(name: &str, body: impl FnOnce()) {
     if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
         let message = payload
@@ -878,11 +849,15 @@ pub(crate) fn guarded(name: &str, body: impl FnOnce()) {
     }
 }
 
+/// A development build keeps its own history. It shares the installed app's data folder, and a newer
+/// history file is one the installed version can no longer save to.
+const HISTORY_FILE: &str = if cfg!(debug_assertions) { "sessions-dev.db" } else { "sessions.db" };
+
 fn database_path(app: &tauri::App) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map_err(|error| error.to_string())
-        .map(|dir| dir.join("sessions.db"))
+        .map(|dir| dir.join(HISTORY_FILE))
 }
 
 /// A release build has no console, so every `eprintln!` (and the webcam worker's stderr, which
@@ -955,8 +930,15 @@ pub fn run() {
                 webcam: webcam::WebcamPreview::default(),
                 started_at: SessionClock::now(),
                 identity: supervisor_identity(),
-                tray_pause: Mutex::new(None),
             });
+
+            if let Ok(path) = database_path(app) {
+                std::thread::spawn(move || {
+                    // After the launch's own reads, which would wait on the disk with it.
+                    std::thread::sleep(Duration::from_secs(30));
+                    storage::look_for_damage(&path);
+                });
+            }
 
             // A focus tracker works while it is out of sight. Without this, App Nap slows the
             // 1 s ticker and the hidden page that plays nudges once Supervisor is covered.
@@ -973,6 +955,15 @@ pub fn run() {
             if let Some(main) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 size_page_exactly(&main);
                 show_animation(&main, false);
+                // A hidden webview draws nothing, so shown at its first paint it could stay black
+                // for half a second. Shown cloaked, it draws out of sight until the first show,
+                // and has no taskbar button until then either.
+                #[cfg(windows)]
+                {
+                    cloak(&main, true);
+                    let _ = main.show();
+                    let _ = main.set_skip_taskbar(true);
+                }
             }
             text_scale::watch(app.handle(), MAIN_SIZE, MAIN_MIN_SIZE);
             // The Mac install script (an update) sends TERM and waits ten seconds. Nothing
@@ -1026,7 +1017,6 @@ pub fn run() {
             delete_all_history,
             get_history_size,
             dismiss_storage_notice,
-            get_settings,
             get_capture_access,
             open_accessibility_settings,
             open_problem_form,
@@ -1052,6 +1042,8 @@ pub fn run() {
             update_phrase_library,
             update_settings,
             set_status_window_size,
+            reveal_status_window,
+            cloak_status_window,
             set_status_window_enabled,
             set_status_window_on_top,
             get_voice_backend_status,
@@ -1082,28 +1074,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to run Supervisor")
         .run(|app, event| match event {
-            // Closing the main window hides it, as on any Mac app: the session keeps running,
-            // nudges keep playing (the page plays them), and the tray or Dock brings it back.
-            // Destroying it would leave nothing for "Show Supervisor" to show.
-            // The session timer too: Task View and Alt-Tab offer a close button for it on
-            // Windows, and a destroyed timer window would mean no cards until a restart.
+            // No window closes by itself; see `close_action`.
             tauri::RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
-            } if label == MAIN_WINDOW_LABEL || label == OVERLAY_WINDOW_LABEL => {
+            } => {
                 api.prevent_close();
-                if let Some(window) = app.get_webview_window(&label) {
-                    let _ = window.hide();
-                }
-                if label != MAIN_WINDOW_LABEL {
-                    return;
-                }
-                // A Settings camera preview has no reason to run with nothing showing it.
-                let state = app.state::<AppState>();
-                if state.webcam.is_preview() {
-                    webcam::stop_preview(&state.webcam);
-                }
+                close_window(app, &label);
             }
             // A Dock click (or a second launch, which macOS turns into this) shows the window.
             #[cfg(target_os = "macos")]
@@ -1130,10 +1108,12 @@ pub fn run() {
 }
 
 /// The session timer's window, built once the main window is up rather than before it, so
-/// launch does not wait on it; whatever first needs it (a session starting, the tray's Show
-/// session timer) builds it if that has not happened yet. Never from a sync command: building a
-/// webview there deadlocks on Windows.
+/// launch does not wait on it; a session starting builds it if that has not happened yet.
+/// Never from a sync command: building a webview there deadlocks on Windows.
 fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    // Launch and a session's start can both get here at once; one builds, the other waits.
+    static BUILDING: Mutex<()> = Mutex::new(());
+    let _building = BUILDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         return Ok(window);
     }
@@ -1147,7 +1127,8 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     .inner_size(overlay_size.width, overlay_size.height)
     .resizable(false)
     .maximizable(false)
-    // Minimized from its own title bar it would never show a card again.
+    // Minimized or closed from its own title bar it would never show a card again; the session
+    // timer is turned off in Settings.
     .minimizable(false)
     .closable(false)
     .decorations(true)
@@ -1169,6 +1150,8 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     #[cfg(windows)]
     let builder = builder.focusable(false);
     let window = builder.build()?;
+    // No zoom in or fade out: a card comes and goes in one frame.
+    show_animation(&window, false);
 
     // AppKit is main-thread only, and a session starts on another thread.
     #[cfg(target_os = "macos")]
@@ -1222,34 +1205,14 @@ fn take_over_quit_menu(app: &mut tauri::App) -> tauri::Result<()> {
 }
 
 fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show Supervisor", true, None::<&str>)?;
-    let show_status =
-        MenuItem::with_id(app, "show_status", "Show session timer", true, None::<&str>)?;
-    let pin_status = MenuItem::with_id(app, "pin_status", "Pin session timer", true, None::<&str>)?;
-    let pause = MenuItem::with_id(app, "pause_resume", "Pause", true, None::<&str>)?;
-    let snooze = MenuItem::with_id(app, "snooze", "Mute for 5 min", true, None::<&str>)?;
-    let stop = MenuItem::with_id(app, "stop", "End session", true, None::<&str>)?;
-    if let Ok(mut slot) = app.state::<AppState>().tray_pause.lock() {
-        *slot = Some(pause.clone());
-    }
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &show,
-            &show_status,
-            &pin_status,
-            &pause,
-            &snooze,
-            &stop,
-            &quit,
-        ],
-    )?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&quit_item])?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| tray_action(app, event.id.as_ref()))
+        // Quit is its only item.
+        .on_menu_event(|app, _| quit(app))
         .on_tray_icon_event(|tray, event| {
             if matches!(
                 event,
@@ -1271,55 +1234,16 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// What each tray menu item does. One function so the debug hook can run the same code.
-fn tray_action(app: &AppHandle, id: &str) {
-    match id {
-        "show" => show_main_window(app),
-        "show_status" => {
-            with_sessions(app, |sessions, now| {
-                sessions.set_status_window_enabled(true, now);
-            });
-            let _ = status_window(app);
-            let _ = show_status_window_internal(app);
-        }
-        "pin_status" => {
-            with_sessions(app, |sessions, now| {
-                sessions.set_status_window_enabled(true, now);
-                sessions.set_status_window_on_top(true, now);
-            });
-            let _ = status_window(app);
-            let _ = set_status_window_on_top_internal(app, true);
-            let _ = show_status_window_internal(app);
-        }
-        "pause_resume" => with_sessions(app, |sessions, now| sessions.toggle_pause(now)),
-        "snooze" => with_sessions(app, |sessions, now| {
-            sessions.snooze(now, 5 * 60);
-        }),
-        "stop" => {
-            let mut ended = false;
-            with_sessions(app, |sessions, now| {
-                ended = sessions.has_current();
-                sessions.stop(now);
-            });
-            if ended {
-                session_ended(app);
-            } else {
-                hide_status_window(app);
-            }
-        }
-        "quit" => quit(app),
-        _ => {}
-    }
-}
-
-/// Debug builds only, for the automation hook: runs a tray menu item by id. Async, since Show
-/// session timer may build the timer window.
+/// Debug builds only, for the automation hook: clicks the tray's Quit, its only item.
 #[tauri::command]
 async fn automation_tray(id: String, app: AppHandle) -> Result<(), String> {
     if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
         return Err("automation is off".to_string());
     }
-    tray_action(&app, &id);
+    if id != "quit" {
+        return Err(format!("no tray item {id}"));
+    }
+    quit(&app);
     Ok(())
 }
 
@@ -1437,9 +1361,9 @@ fn unhide_app(app: &tauri::AppHandle) {
     let _ = app;
 }
 
-/// The main window starts hidden (tauri.conf.json), so launch never shows an empty frame: the
-/// page shows it once its first real frame is drawn (`window_painted`), or this long after
-/// launch if the page never gets that far.
+/// The main window starts hidden (tauri.conf.json; on Windows, cloaked), so launch never shows
+/// an empty frame: the page shows it once its first real frame is on screen (`window_painted`),
+/// or this long after launch if the page never gets that far.
 const MAIN_WINDOW_SHOW_FALLBACK: Duration = Duration::from_secs(3);
 /// Set the first time the main window is shown, by whichever path gets there first.
 static MAIN_WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1479,9 +1403,15 @@ fn show_animation(window: &tauri::WebviewWindow, on: bool) {
     let _ = (window, on);
 }
 
-/// The main window is on screen: the timer window is built now, off the launch path and before
-/// any session needs it, and the show animation comes back once the first show is over.
+/// The main window was just shown for the first time: it comes out of cloak, the timer window is
+/// built now, off the launch path and before any session needs it, and the show animation comes
+/// back once the first show is over.
 fn after_first_show(window: tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        cloak(&window, false);
+        let _ = window.set_skip_taskbar(false);
+    }
     std::thread::spawn(move || {
         if let Err(error) = status_window(window.app_handle()) {
             eprintln!("Could not open the timer window: {error}");
@@ -1502,31 +1432,6 @@ fn show_main_window(app: &tauri::AppHandle) {
             after_first_show(window);
         }
     }
-}
-
-fn show_status_window_internal(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        let pin = sessions(&app.state::<AppState>()).status_window_on_top();
-        unhide_app(app);
-        let _ = window.unminimize();
-        let _ = window.set_always_on_bottom(false);
-        window
-            .set_always_on_top(pin)
-            .map_err(|error| error.to_string())?;
-        place_status_window(app, None, false)?;
-        window.show().map_err(|error| error.to_string())?;
-        // The frame can only be measured once it is on screen.
-        place_status_window(app, None, false)?;
-    }
-    Ok(())
-}
-
-fn set_status_window_on_top_internal(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        let _ = window.set_always_on_bottom(false);
-        window.set_always_on_top(enabled).map_err(|error| error.to_string())?;
-    }
-    Ok(())
 }
 
 fn hide_status_window(app: &AppHandle) {
@@ -1587,15 +1492,42 @@ fn raise_main_window(app: &AppHandle) {
 /// quit?"); its answer comes back as `quit_app`. With no session it quits at once.
 const QUIT_REQUESTED_EVENT: &str = "quit-requested";
 
-fn quit(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let running = sessions(&state).has_current();
-    if !running {
-        app.exit(0);
-        return;
+#[derive(Debug, PartialEq)]
+enum CloseAction {
+    Quit,
+    AskFirst,
+    Hide,
+}
+
+/// What closing a window does. The main window's X is Quit, on every OS. The session timer has
+/// no close button, but Task View and Alt-Tab offer one on Windows: that only hides it, since a
+/// destroyed timer window would mean no cards until a restart, and a close must not turn the
+/// timer off either; the next card or session brings it back.
+fn close_action(label: &str, has_session: bool) -> CloseAction {
+    if label == OVERLAY_WINDOW_LABEL {
+        CloseAction::Hide
+    } else if has_session {
+        CloseAction::AskFirst
+    } else {
+        CloseAction::Quit
     }
-    show_main_window(app);
-    let _ = app.emit(QUIT_REQUESTED_EVENT, ());
+}
+
+fn close_window(app: &AppHandle, label: &str) {
+    let running = sessions(&app.state::<AppState>()).has_current();
+    match close_action(label, running) {
+        CloseAction::Quit => app.exit(0),
+        CloseAction::AskFirst => {
+            show_main_window(app);
+            let _ = app.emit(QUIT_REQUESTED_EVENT, ());
+        }
+        CloseAction::Hide => hide_status_window(app),
+    }
+}
+
+/// The tray's and the menu's Quit: the main window's close.
+fn quit(app: &AppHandle) {
+    close_window(app, MAIN_WINDOW_LABEL);
 }
 
 /// "End and quit": the exit handler ends the session as stopped, without a closing line.
@@ -1604,48 +1536,178 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Whether the timer window was last placed as a card in the middle of the screen.
+static STATUS_WINDOW_CENTRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The window size to grow to once the page has drawn, or None: the window is cloaked, and is
+/// uncloaked then.
+type StatusWindowStep = Option<(f64, f64)>;
+/// A change waiting on the page to draw it, by request.
+static STATUS_WINDOW_PENDING: Mutex<Option<(u64, StatusWindowStep)>> = Mutex::new(None);
+/// If the page never says it drew, the change finishes anyway after this long.
+const STATUS_WINDOW_REVEAL_FALLBACK: Duration = Duration::from_millis(400);
+
+/// The page drew new content and measured it: the window takes that size and place in one step,
+/// shown or hidden for what it holds. Whatever the page has not drawn yet stays out of view:
+/// coming out, or jumping between the corner and a card in the middle (`cloak_status_window`
+/// took it out of view before the page drew), the window is cloaked until the page has drawn
+/// itself at the new size (shown at once, it showed a stale frame of the old content or size);
+/// growing in place, the page is drawn at the new height inside the old window first (grown at
+/// once, the new strip showed black until the page caught up).
+/// Returns the request the page passes to `reveal_status_window` once it has drawn, or 0.
 #[tauri::command]
-fn set_status_window_size(
-    width: f64,
-    height: f64,
-    center: bool,
-    app: AppHandle,
-) -> Result<(), String> {
+fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle) -> Result<u64, String> {
+    use std::sync::atomic::Ordering;
     let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-        return Ok(());
+        return Ok(0);
     };
     // The page measured itself in its own pixels; the window grows with Windows' Text size.
-    let size = text_scale::scaled(width.clamp(200.0, 800.0), height.clamp(120.0, 960.0));
-    let (width, height) = (size.width, size.height);
-    window
-        .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(&window)))
-        .map_err(|error| error.to_string())?;
+    // As short as the page's content: idle, the window holds one small card.
+    let size = text_scale::scaled(width.clamp(200.0, 800.0), height.clamp(40.0, 960.0));
+    let size = (size.width, size.height);
+    let (timer_shown, pin) = {
+        let state = app.state::<AppState>();
+        let sessions = sessions(&state);
+        (sessions.status_window_enabled() && sessions.has_current(), sessions.status_window_on_top())
+    };
+    let mut pending = STATUS_WINDOW_PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = pending.take();
+    let cloaked = matches!(previous, Some((_, None)));
+    // A grow cut short leaves the page taller than its window; this request sizes both.
+    if matches!(previous, Some((_, Some(_)))) {
+        let _ = window.as_ref().set_size(tauri::LogicalSize::new(size.0, size.1));
+    }
     // A card (centred) shows whether or not the session timer is on: with the timer off the
     // window is hidden the rest of the time, so it comes out for the card and goes back after.
-    let timer_shown = app
-        .try_state::<AppState>()
-        .map(|state| sessions(&state).status_window_enabled())
-        .unwrap_or(true);
-    if center {
-        // Show desktop (Win+D) can still minimize it, and on a Mac Hide (Cmd-H) or another
-        // app's Hide Others can hide it; a card must come back from all of those.
-        unhide_app(&app);
-        let _ = window.unminimize();
-        let _ = window.set_always_on_top(true);
-        #[cfg(windows)]
-        bring_card_forward(&window);
-        let _ = window.show();
-    } else if !timer_shown {
+    if !center && !timer_shown {
         let _ = window.hide();
-    } else if let Some(state) = app.try_state::<AppState>() {
-        let pin = state
-            .sessions
-            .lock()
-            .map(|sessions| sessions.status_window_on_top())
-            .unwrap_or(true);
-        let _ = window.set_always_on_top(pin);
+        return Ok(0);
     }
-    place_status_window(&app, Some((width, height)), center)
+    let in_view = window.is_visible().unwrap_or(false) && !cloaked;
+    let moved = STATUS_WINDOW_CENTRED.swap(center, Ordering::SeqCst) != center;
+    if in_view && !moved {
+        #[cfg(windows)]
+        {
+            let page = window.inner_size().map_err(|error| error.to_string())?;
+            let scale = window.scale_factor().map_err(|error| error.to_string())?;
+            if size.1 * scale > f64::from(page.height) + 0.5 {
+                window
+                    .as_ref()
+                    .set_size(tauri::LogicalSize::new(size.0, size.1))
+                    .map_err(|error| error.to_string())?;
+                let request = next_status_request();
+                *pending = Some((request, Some(size)));
+                drop(pending);
+                finish_status_window_later(request, window);
+                return Ok(request);
+            }
+        }
+        place_status_window(&app, size, center)?;
+        return Ok(0);
+    }
+    // Show desktop (Win+D) can still minimize it, and on a Mac Hide (Cmd-H) or another app's
+    // Hide Others can hide it; a card must come back from all of those.
+    unhide_app(&app);
+    let _ = window.unminimize();
+    let _ = window.set_always_on_top(center || pin);
+    #[cfg(windows)]
+    {
+        let request = next_status_request();
+        *pending = Some((request, None));
+        drop(pending);
+        cloak(&window, true);
+        if center {
+            bring_card_forward(&window);
+        }
+        // Shown (still cloaked) before it is placed: the frame's border is measured on screen.
+        let _ = window.show();
+        place_status_window(&app, size, center)?;
+        finish_status_window_later(request, window);
+        Ok(request)
+    }
+    #[cfg(not(windows))]
+    {
+        drop(pending);
+        place_status_window(&app, size, center)?;
+        let _ = window.show();
+        Ok(0)
+    }
+}
+
+/// The page is about to draw the other placement (the corner timer or a card): a window in view
+/// goes out of view first, or a frame could show the new layout in the old window. The page's
+/// next `set_status_window_size` finds it cloaked, places it and brings it back once drawn.
+/// Off the main thread: it waits up to a screen frame for the cloak to be composed (without
+/// that wait the page's next frame could still reach the screen first).
+#[tauri::command]
+async fn cloak_status_window(window: tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if window.is_visible().unwrap_or(false) {
+        let request = next_status_request();
+        *STATUS_WINDOW_PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((request, None));
+        cloak(&window, true);
+        unsafe {
+            let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+        }
+        finish_status_window_later(request, window);
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
+#[cfg(windows)]
+fn next_status_request() -> u64 {
+    static REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    REQUESTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+/// The page drew itself for `request`: the window grows to show it, or comes into view.
+#[tauri::command]
+fn reveal_status_window(request: u64, window: tauri::WebviewWindow) {
+    let done = {
+        let mut pending = STATUS_WINDOW_PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !matches!(*pending, Some((waiting, _)) if waiting == request) {
+            return;
+        }
+        pending.take()
+    };
+    match done {
+        Some((_, Some(size))) => {
+            let center = STATUS_WINDOW_CENTRED.load(std::sync::atomic::Ordering::SeqCst);
+            if let Err(error) = place_status_window(window.app_handle(), size, center) {
+                eprintln!("Could not size the timer window: {error}");
+            }
+        }
+        #[cfg(windows)]
+        _ => cloak(&window, false),
+        #[cfg(not(windows))]
+        _ => {}
+    }
+}
+
+/// A page that never says it drew (a stalled webview) still gets its window shown.
+fn finish_status_window_later(request: u64, window: tauri::WebviewWindow) {
+    std::thread::spawn(move || {
+        std::thread::sleep(STATUS_WINDOW_REVEAL_FALLBACK);
+        reveal_status_window(request, window);
+    });
+}
+
+/// Out of view without being hidden: a hidden webview draws nothing, and showed its last frame
+/// (old content, the old size) when it came back.
+#[cfg(windows)]
+fn cloak(window: &tauri::WebviewWindow, on: bool) {
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    if let Ok(handle) = window.hwnd() {
+        let value = i32::from(on);
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                windows::Win32::Foundation::HWND(handle.0 as *mut _),
+                DWMWA_CLOAK,
+                &value as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
 }
 
 /// Windows: the timer window belongs to the virtual desktop it was last shown on (tao's
@@ -1710,11 +1772,12 @@ fn size_page_exactly(window: &tauri::WebviewWindow) {
 }
 
 /// AppKit's screen list is main-thread only. A sync command is already there; an async one
-/// (`start_session`) and the ticker are not, so the read is sent over and waited for.
+/// (`start_session`) and the ticker are not, so the read is sent over and waited for. On the
+/// main thread that wait would be on itself.
 #[cfg(target_os = "macos")]
 fn mac_work_area_under_pointer(app: &AppHandle) -> Option<crate::macos::ScreenArea> {
-    if let Some(area) = crate::macos::work_area_under_pointer() {
-        return Some(area);
+    if objc2::MainThreadMarker::new().is_some() {
+        return crate::macos::work_area_under_pointer();
     }
     let (sender, receiver) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
@@ -1724,11 +1787,7 @@ fn mac_work_area_under_pointer(app: &AppHandle) -> Option<crate::macos::ScreenAr
     receiver.recv_timeout(Duration::from_secs(2)).ok().flatten()
 }
 
-fn place_status_window(
-    app: &AppHandle,
-    logical: Option<(f64, f64)>,
-    center: bool,
-) -> Result<(), String> {
+fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: bool) -> Result<(), String> {
     let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
         return Ok(());
     };
@@ -1737,18 +1796,9 @@ fn place_status_window(
     // mix pixel sizes, landing the card on the wrong screen or off it.
     #[cfg(target_os = "macos")]
     if let Some(area) = mac_work_area_under_pointer(app) {
-        let (width, height) = logical.unwrap_or_else(|| {
-            let scale = window.scale_factor().unwrap_or(1.0);
-            window
-                .outer_size()
-                .map(|size| {
-                    let size: tauri::LogicalSize<f64> = size.to_logical(scale);
-                    (size.width, size.height)
-                })
-                .unwrap_or((OVERLAY_WIDTH, OVERLAY_HEIGHT))
-        });
+        // Never above or left of the display: a card taller than a short screen keeps its top.
         let (x, y) = if center {
-            (area.x + (area.width - width) / 2.0, area.y + (area.height - height) / 2.0)
+            (area.x + ((area.width - width) / 2.0).max(0.0), area.y + ((area.height - height) / 2.0).max(0.0))
         } else {
             (area.x + area.width - width, area.y)
         };
@@ -1769,22 +1819,24 @@ fn place_status_window(
     let area = monitor.work_area();
     // The target display's scale: the window may still be on another display.
     let scale = monitor.scale_factor();
-    let overlay = text_scale::scaled(OVERLAY_WIDTH, OVERLAY_HEIGHT);
-    let fallback_size = tauri::PhysicalSize::new(
-        (overlay.width * scale).round() as u32,
-        (overlay.height * scale).round() as u32,
-    );
-    let size = if let Some((width, height)) = logical {
-        tauri::PhysicalSize::new((width * scale).round() as u32, (height * scale).round() as u32)
-    } else {
-        window.outer_size().unwrap_or(fallback_size)
-    };
+    let size = tauri::PhysicalSize::new((width * scale).round() as u32, (height * scale).round() as u32);
+    // One call for both: a resize at the old spot followed by a move was seen as the window
+    // shrinking in place and then jumping to the corner. Only on the display the window is on
+    // already: moved to one at another scale, Windows rescales it on arrival, so there the size
+    // is set where it is (in its own scale) and the move follows.
+    #[cfg(windows)]
+    if window.scale_factor().ok() == Some(scale) {
+        return move_and_resize(&window, area, size, center);
+    }
+    window
+        .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(&window)))
+        .map_err(|error| error.to_string())?;
     let min_x = area.position.x;
     let max_x = area.position.x + area.size.width as i32 - size.width as i32;
     let (x, y) = if center {
         (
-            area.position.x + (area.size.width as i32 - size.width as i32) / 2,
-            area.position.y + (area.size.height as i32 - size.height as i32) / 2,
+            centred(area.position.x, area.size.width, size.width as i32),
+            centred(area.position.y, area.size.height, size.height as i32),
         )
     } else {
         (max_x.max(min_x), area.position.y)
@@ -1807,6 +1859,48 @@ fn place_status_window(
         }
     }
     Ok(())
+}
+
+/// The window's frame set to hold a `page` of this many pixels, centred in `area` or in its top
+/// right corner, in one `SetWindowPos`. The frame's invisible resize border can only be measured
+/// on a shown window (cloaked will do), so its visible edges touch the corner.
+#[cfg(windows)]
+fn move_and_resize(
+    window: &tauri::WebviewWindow,
+    area: &tauri::PhysicalRect<i32, u32>,
+    page: tauri::PhysicalSize<u32>,
+    center: bool,
+) -> Result<(), String> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    let hwnd = HWND(window.hwnd().map_err(|error| error.to_string())?.0 as *mut _);
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut rect) }.map_err(|error| error.to_string())?;
+    let inner = window.inner_size().map_err(|error| error.to_string())?;
+    let outer_width = page.width as i32 + (rect.right - rect.left) - inner.width as i32;
+    let outer_height = page.height as i32 + (rect.bottom - rect.top) - inner.height as i32;
+    let (border_right, border_top) = visible_frame(window)
+        .map(|frame| (rect.right - frame.right, frame.top - rect.top))
+        .unwrap_or((0, 0));
+    let (x, y) = if center {
+        (
+            centred(area.position.x, area.size.width, outer_width),
+            centred(area.position.y, area.size.height, outer_height),
+        )
+    } else {
+        (
+            (area.position.x + area.size.width as i32 - outer_width + border_right).max(area.position.x),
+            area.position.y - border_top,
+        )
+    };
+    unsafe { SetWindowPos(hwnd, None, x, y, outer_width, outer_height, SWP_NOZORDER | SWP_NOACTIVATE) }
+        .map_err(|error| error.to_string())
+}
+
+/// Where a window `size` long starts, centred in `room` from `start`; never before `start`, so a
+/// card taller than a short screen (large Text size) keeps its title bar and top on it.
+fn centred(start: i32, room: u32, size: i32) -> i32 {
+    start + ((room as i32 - size) / 2).max(0)
 }
 
 struct FrameEdges {
@@ -1851,7 +1945,8 @@ fn start_voice_update_check(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(120));
         guarded("voice update check", || {
             let state = app.state::<AppState>();
-            let in_session = sessions(&state).should_poll_activity();
+            // Paused and on a break too: a session is still running.
+            let in_session = sessions(&state).has_current();
             if in_session
                 || state.voice_worker.is_busy()
                 || voice::download_active(&state.voice_download)
@@ -1982,7 +2077,6 @@ fn start_session_ticker(app: AppHandle) {
     let mut nudges_seen = (0, 0);
     let mut moments_seen = (0, 0);
     let mut was_running = false;
-    let mut tray_label = String::new();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
         if TERM_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1992,10 +2086,11 @@ fn start_session_ticker(app: AppHandle) {
         }
         // One tick; a panic in it is logged and the next second's tick runs anyway.
         guarded("session ticker", || {
-            let (ended_after_tick, should_poll, pause_label) = {
+            let (ended_after_tick, should_poll) = {
                 let state = app.state::<AppState>();
-                // The lock first, then the clock: a command holding the lock for long (a VACUUM)
-                // must not read as the machine having slept.
+                // The lock first, then the clock, as every command does: `now` is never older than
+                // a time a command already used. A command that held the lock for long (a VACUUM)
+                // still reads here as lost time, since `last_loop` is from before the wait.
                 let mut sessions = sessions(&state);
                 let now = state.started_at.elapsed();
                 // This loop runs every second; a long silence means the machine slept or froze.
@@ -2013,13 +2108,8 @@ fn start_session_ticker(app: AppHandle) {
                 let beat = sessions.tick(now);
                 // A phone nudge can come from a webcam frame or this tick; both show up here.
                 announce(&app, beat.as_ref(), &mut nudges_seen, &mut moments_seen);
-                (
-                    had_current && beat.is_none(),
-                    sessions.should_poll_activity(),
-                    tray_pause_label(beat.as_ref()),
-                )
+                (had_current && beat.is_none(), sessions.should_poll_activity())
             };
-            set_tray_pause_label(&app, &mut tray_label, pause_label);
             if ended_after_tick {
                 session_ended(&app);
             }
@@ -2073,21 +2163,12 @@ fn supervisor_identity() -> SupervisorIdentity {
     }
 }
 
-fn with_sessions(
-    app: &tauri::AppHandle,
-    action: impl FnOnce(&mut SessionManager, std::time::Duration),
-) {
-    let state = app.state::<AppState>();
-    // The lock first, then the clock (see the commands); and a panic under the lock must not
-    // make every tray action and webcam frame vanish for the rest of the run.
-    let mut sessions = sessions(&state);
-    let now = state.started_at.elapsed();
-    action(&mut sessions, now);
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{arch_line, counted_new_nudge, guarded, system_line_from};
+    use super::{
+        arch_line, centred, close_action, counted_new_nudge, guarded, system_line_from, CloseAction,
+        MAIN_WINDOW_LABEL, OVERLAY_WINDOW_LABEL,
+    };
 
     #[test]
     fn the_system_line_names_the_real_os_version() {
@@ -2121,14 +2202,35 @@ mod tests {
     }
 
     #[test]
-    fn launch_does_not_build_the_timer_window() {
+    fn closing_the_main_window_quits_asking_first_during_a_session() {
+        assert_eq!(close_action(MAIN_WINDOW_LABEL, false), CloseAction::Quit);
+        assert_eq!(close_action(MAIN_WINDOW_LABEL, true), CloseAction::AskFirst);
+    }
+
+    #[test]
+    fn closing_the_timer_window_only_hides_it() {
+        assert_eq!(close_action(OVERLAY_WINDOW_LABEL, false), CloseAction::Hide);
+        assert_eq!(close_action(OVERLAY_WINDOW_LABEL, true), CloseAction::Hide);
+        // And it has no close button of its own.
         let source = include_str!("lib.rs");
-        let setup = &source[source.find(".setup(|app| {").unwrap()..source.find(".invoke_handler(").unwrap()];
-        assert!(!setup.contains("status_window"), "the timer window is built at launch");
-        // A session starting builds it (cards need its page even with the timer off), and so
-        // does the tray's Show session timer.
-        let start = &source[source.find("async fn start_session(").unwrap()..source.find("fn get_session_snapshot(").unwrap()];
-        assert!(start.contains(" status_window(&app)"), "a session start must build it");
+        let builder = &source[source.find("fn status_window(").unwrap()..source.find(".build()?").unwrap()];
+        assert!(builder.contains(".closable(false)"), "no close button");
+    }
+
+    #[test]
+    fn the_tray_menu_holds_only_quit() {
+        let source = include_str!("lib.rs");
+        let start = source.find("fn setup_tray(").unwrap();
+        let tray = &source[start..start + source[start..].find("\n}").unwrap()];
+        assert_eq!(tray.matches("MenuItem::with_id(").count(), 1, "one tray item");
+        assert!(tray.contains("MenuItem::with_id(app, \"quit\", \"Quit\""));
+    }
+
+    #[test]
+    fn a_centred_card_keeps_its_top_on_a_short_screen() {
+        assert_eq!(centred(100, 1000, 400), 400);
+        // Taller than the display: its top at the display's, not above it.
+        assert_eq!(centred(-1080, 700, 900), -1080);
     }
 
     #[test]

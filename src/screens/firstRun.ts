@@ -7,7 +7,7 @@ import {
 } from "../core/state";
 import { invokeSnapshot, paintSlot, refreshHistory, render } from "../core/shell";
 import { refreshTrends } from "./trends";
-import { permanentRules, renderRuleManager, ruleName, setRuleEditor } from "./rules";
+import { permanentRules, renderRuleManager, ruleName, savePendingRule, setRuleEditor } from "./rules";
 import { availableVoices, momentPhrases, renderVoiceCard, selectedVoice, stopClip, voiceTone } from "./voice";
 
 /** What the OS lets Supervisor see; null until the backend answers. */
@@ -306,7 +306,7 @@ function renderReminderPreview(target: string, voice: string | null): string {
       </div>
       <dl class="reminder-preview-keys">
         <div><dt>Back to my task</dt><dd>Closes the reminder. Open any distraction again and a reminder will reappear.</dd></div>
-        <div><dt>Allow once</dt><dd>Removes this website or app from your distractions list for this session, allowing you to use it freely.</dd></div>
+        <div><dt>Allow once</dt><dd>Lets you use this website or app freely until the session ends. It stays on your distractions list.</dd></div>
       </dl>
     </div>
   `;
@@ -423,7 +423,11 @@ export async function firstRunAction(action: string): Promise<void> {
   }
 
   if (action === "first-run-next" || action === "first-run-back") {
-    moveFirstRun(action === "first-run-next" ? 1 : -1);
+    const step = currentFirstRunStep();
+    // Pressed twice, or skipped while the distraction is saved: it moves on once, or not at all.
+    if ((await savePendingRule()) && firstRunOpen && currentFirstRunStep() === step) {
+      moveFirstRun(action === "first-run-next" ? 1 : -1);
+    }
     return;
   }
 

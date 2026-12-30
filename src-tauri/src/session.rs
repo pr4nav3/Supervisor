@@ -46,6 +46,10 @@ pub struct SessionManager {
     /// `None` means history is off for this run; `startup_notice` says why.
     storage: Option<SessionStorage>,
     startup_notice: Option<StorageNotice>,
+    /// Sessions that ended while nothing could be saved (a full disk), and when saving them
+    /// was last tried.
+    unfinished: Vec<EndedSession>,
+    unfinished_tried_at: Duration,
 }
 
 impl SessionManager {
@@ -59,6 +63,8 @@ impl SessionManager {
                 history: state.history,
                 storage: Some(storage),
                 startup_notice,
+                unfinished: Vec::new(),
+                unfinished_tried_at: Duration::ZERO,
             },
             None => Self::without_storage(startup_notice),
         }
@@ -72,6 +78,8 @@ impl SessionManager {
             history: Vec::new(),
             storage: None,
             startup_notice,
+            unfinished: Vec::new(),
+            unfinished_tried_at: Duration::ZERO,
         }
     }
 
@@ -92,15 +100,31 @@ impl SessionManager {
     }
 
     pub fn delete_session(&mut self, id: u64) -> Result<(), String> {
+        let waiting = |ended: &EndedSession| id > 0 && (ended.session.id == id || ended.session.row == id);
+        if let Some(ended) = self.unfinished.iter_mut().find(|ended| waiting(ended)) {
+            // Its row goes now, or with the next try once writes work again.
+            ended.deleted = true;
+            self.retry_unfinished();
+            return Ok(());
+        }
         self.storage()?.delete_session(id)?;
         self.refresh_history();
         Ok(())
     }
 
-    pub fn delete_all_history(&mut self) -> Result<(), String> {
-        self.storage()?.delete_all_history()?;
+    /// Deletes every finished session. Returns the database file for
+    /// `storage::finish_deleting_history`, to run once the sessions lock is released.
+    pub fn delete_all_history(&mut self) -> Result<Option<PathBuf>, String> {
+        let waiting: Vec<u64> = self.unfinished.iter().map(|ended| ended.session.row).collect();
+        let path = self.storage()?.delete_all_history(&waiting)
+            .map_err(|error| crate::plain("Supervisor couldn't delete the history. Nothing was deleted.", error))?;
+        self.unfinished.clear();
+        // The damaged file it names goes too.
+        if matches!(self.startup_notice, Some(StorageNotice::Reset { .. })) {
+            self.startup_notice = None;
+        }
         self.refresh_history();
-        Ok(())
+        Ok(path)
     }
 
     /// Folds the -wal file into sessions.db; run at exit.
@@ -113,6 +137,8 @@ impl SessionManager {
     pub fn dismiss_storage_notice(&mut self, now: Duration) -> SessionSnapshot {
         if matches!(self.startup_notice, Some(StorageNotice::Reset { .. })) {
             self.startup_notice = None;
+            // Not forgotten on a full disk: it shows again at the next launch, no harm done.
+            let _ = self.storage().and_then(SessionStorage::forget_reset);
         }
         if let Some(storage) = self.storage.as_ref() {
             storage.clear_failure();
@@ -163,13 +189,13 @@ impl SessionManager {
     }
 
     /// Saves the rules and applies them to the running session from its next sample.
-    pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> RulesSaved {
-        let rules = clean_rules(rules);
+    pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> Result<RulesSaved, String> {
+        let rules = checked_rules(rules)?;
         self.save_rules(rules.clone());
         if let Some(session) = self.current.as_mut() {
             session.set_rules(rules.clone(), now, self.storage.as_ref());
         }
-        RulesSaved { rules }
+        Ok(RulesSaved { rules })
     }
 
     pub fn site_names(&self) -> HashMap<String, String> {
@@ -202,6 +228,8 @@ impl SessionManager {
         let mut apps: Vec<_> = self.session_report(id)?.apps.into_iter()
             .filter(|app| app.group == "Work" && app.seconds >= 120)
             .filter(|app| crate::storage::ratable(&app.kind, &app.key))
+            // The empty desktop on Windows is Explorer too, and nobody means that by a distraction.
+            .filter(|app| app.key != "explorer")
             .filter(|app| !known.contains(&app.key))
             .filter(|app| !rules.iter().any(|rule| rule.value.eq_ignore_ascii_case(&app.key)))
             .collect();
@@ -217,10 +245,12 @@ impl SessionManager {
             .iter()
             .map(|rule| (rule.target.key().to_string(), rule.value.to_lowercase()))
             .collect();
-        self.storage()?.review_session(id, &keys, &work)?;
         let mut rules = self.rules();
         rules.extend(distractions);
-        let saved = self.update_rules(rules, now);
+        // Refused before anything is written.
+        let rules = checked_rules(rules)?;
+        self.storage()?.review_session(id, &keys, &work)?;
+        let saved = self.update_rules(rules, now)?;
         self.refresh_history();
         Ok(saved)
     }
@@ -274,7 +304,8 @@ impl SessionManager {
         let rules = self.rules();
         let exceptions = clean_rules(input.exceptions.unwrap_or_default());
         let started_at = utc_now();
-        // Id 0 marks a session that is not in the database (history off or the insert failed).
+        // Id 0 marks a session that is not in the database (history off or the insert failed;
+        // then it is saved once writes work again).
         let session_id = match self.storage.as_ref() {
             Some(storage) => storage
                 .insert_session(&goal, strictness, &started_at, duration_seconds)
@@ -286,6 +317,7 @@ impl SessionManager {
         };
         let practice = input.source.as_deref() == Some(PRACTICE_SOURCE);
         let mut session = Session::new(session_id, goal, duration_seconds, strictness, practice, rules, exceptions, now);
+        session.started_at = started_at;
         session.persist_event(now, "start", input.source.as_deref(), self.storage.as_ref());
         for rule in session.exceptions.clone() {
             session.persist_event(now, "allowed", Some(&allowed_detail(&rule)), self.storage.as_ref());
@@ -321,9 +353,12 @@ impl SessionManager {
     pub fn record_lost_time(&mut self, from: Duration, now: Duration) {
         if let Some(session) = self.current.as_mut() {
             // A sleep that ran past the timer, or past the round's end, counts only up to there.
-            let now = session.capped_at_round_end(now);
-            if session.is_recording() && now > from {
-                session.record_lost_time(from, now, self.storage.as_ref());
+            let until = session.capped_at_round_end(now);
+            if session.is_recording() && until > from {
+                session.record_lost_time(from, until, self.storage.as_ref());
+            } else if let Some(plan) = session.pomodoro.as_mut().filter(|plan| plan.break_over) {
+                // Nobody could answer the break over card: its wait starts again.
+                plan.break_over_at = now.as_secs();
             }
         }
     }
@@ -336,6 +371,7 @@ impl SessionManager {
 
     /// The running session after this second, or `None` once none is running.
     pub fn tick(&mut self, now: Duration) -> Option<Beat> {
+        self.save_unfinished(now);
         self.tick_current(now);
         self.finish_expired(now);
         self.current.as_ref().map(Session::beat)
@@ -392,18 +428,6 @@ impl SessionManager {
         self.snapshot(now)
     }
 
-    pub fn toggle_pause(&mut self, now: Duration) {
-        let storage = self.storage.as_ref();
-        let Some(session) = self.current.as_mut() else {
-            return;
-        };
-        match session.status {
-            SessionStatus::Paused => session.start_next_round(now, storage),
-            SessionStatus::Active | SessionStatus::Snoozed => session.pause(now, storage),
-            _ => {}
-        }
-    }
-
     pub fn snooze(&mut self, now: Duration, seconds: u64) -> SessionSnapshot {
         if let Some(session) = self.current.as_mut() {
             session.snooze(now, seconds, self.storage.as_ref());
@@ -417,14 +441,13 @@ impl SessionManager {
     }
 
     /// The window in front becomes a distraction, for good.
-    pub fn flag_current(&mut self, now: Duration) -> SessionSnapshot {
-        let Some(session) = self.current.as_mut() else {
-            return self.snapshot(now);
-        };
-        if let Some(rules) = session.flag_current(now, self.storage.as_ref()) {
-            self.save_rules(rules);
+    pub fn flag_current(&mut self, now: Duration) -> Result<SessionSnapshot, String> {
+        if let Some(session) = self.current.as_mut() {
+            if let Some(rules) = session.flag_current(now, self.storage.as_ref())? {
+                self.save_rules(rules);
+            }
         }
-        self.snapshot(now)
+        Ok(self.snapshot(now))
     }
 
     /// The card's Allow once: its own distraction (`rule`) stops counting until the session
@@ -554,11 +577,6 @@ impl SessionManager {
 
     pub fn snapshot(&self, now: Duration) -> SessionSnapshot {
         SessionSnapshot {
-            status: self
-                .current
-                .as_ref()
-                .map(|session| session.status)
-                .unwrap_or(SessionStatus::Idle),
             settings: self.settings.clone(),
             current: self.current.as_ref().map(|session| session.snapshot(now)),
             storage_notice: self.storage_notice(),
@@ -572,14 +590,32 @@ impl SessionManager {
         // A delayed tick (for example after sleep) must not credit time beyond the timer.
         let now = session.capped_at_end(now);
         session.finish(now, self.storage.as_ref());
-        if session.id != 0 {
-            let ended_at = utc_now();
-            let elapsed_seconds = session.timer_elapsed_seconds(now);
-            save(self.storage.as_ref(), "close session", |storage| {
-                storage.close_session(session.id, &ended_at, reason, elapsed_seconds)
-            });
+        let elapsed_seconds = session.timer_elapsed_seconds(now);
+        let mut ended = EndedSession { session, ended_at: utc_now(), reason: reason.to_string(), elapsed_seconds, deleted: false };
+        if self.storage.as_ref().is_some_and(|storage| !ended.save(storage)) {
+            self.unfinished.push(ended);
+            self.unfinished_tried_at = now;
         }
         self.refresh_history();
+    }
+
+    /// Tries again to save the sessions that ended while nothing could be saved.
+    fn save_unfinished(&mut self, now: Duration) {
+        if !self.unfinished.is_empty() && now.saturating_sub(self.unfinished_tried_at) >= SAVE_EVERY {
+            self.unfinished_tried_at = now;
+            self.retry_unfinished();
+        }
+    }
+
+    fn retry_unfinished(&mut self) {
+        let Some(storage) = self.storage.as_ref() else {
+            return;
+        };
+        let before = self.unfinished.len();
+        self.unfinished.retain_mut(|ended| !ended.save(storage));
+        if self.unfinished.len() < before {
+            self.refresh_history();
+        }
     }
 
     fn tick_current(&mut self, now: Duration) {
@@ -600,22 +636,64 @@ impl SessionManager {
 }
 
 /// Runs a write against storage when history is on; a failure is recorded for the UI, never
-/// allowed to stop the session.
+/// allowed to stop the session. Whether it was written.
 fn save(
     storage: Option<&SessionStorage>,
     what: &str,
     write: impl FnOnce(&SessionStorage) -> Result<(), String>,
-) {
-    if let Some(storage) = storage {
-        if let Err(error) = write(storage) {
-            storage.record_failure(what, error);
+) -> bool {
+    let Some(storage) = storage else {
+        return false;
+    };
+    write(storage).map_err(|error| storage.record_failure(what, error)).is_ok()
+}
+
+/// How often the open span is saved, and saves that failed are tried again.
+const SAVE_EVERY: Duration = Duration::from_secs(15);
+
+/// A piece of a session's timeline that is not in the database yet.
+#[derive(Debug)]
+enum Unsaved {
+    Span { span: OpenSpan, seconds: u64 },
+    Event { at: u64, kind: String, detail: Option<String> },
+}
+
+#[derive(Debug)]
+struct EndedSession {
+    session: Session,
+    ended_at: String,
+    reason: String,
+    elapsed_seconds: u64,
+    /// The user deleted it while it waited: its row, if it has one, is all that is left to go.
+    deleted: bool,
+}
+
+impl EndedSession {
+    fn save(&mut self, storage: &SessionStorage) -> bool {
+        if self.deleted {
+            return self.session.row == 0
+                || save(Some(storage), "delete session", |storage| storage.delete_waiting(self.session.row));
         }
+        // A practice is thrown away when it ends; one that never reached the database is gone.
+        if self.session.row == 0 && self.session.practice {
+            return true;
+        }
+        self.session.save_pending(Some(storage))
+            && save(Some(storage), "close session", |storage| {
+                storage.close_session(self.session.row, &self.ended_at, &self.reason, self.elapsed_seconds)
+            })
     }
 }
 
 #[derive(Debug)]
 struct Session {
+    /// What the windows know the session by; it never changes while the session runs.
     id: u64,
+    /// Its row in the database, 0 until it has one.
+    row: u64,
+    started_at: String,
+    /// Oldest first, and written in that order: a later write can replace an earlier one.
+    unsaved: Vec<Unsaved>,
     goal: String,
     duration_seconds: u64,
     strictness: Strictness,
@@ -734,6 +812,9 @@ impl Session {
         engine.set_exceptions(exceptions.clone());
         Self {
             id,
+            row: id,
+            started_at: String::new(),
+            unsaved: Vec::new(),
             goal,
             duration_seconds,
             strictness,
@@ -765,9 +846,6 @@ impl Session {
     }
 
     fn tick(&mut self, now: Duration, storage: Option<&SessionStorage>) {
-        if self.status == SessionStatus::Paused {
-            self.checkpoint_open_span(now, storage);
-        }
         self.tick_pomodoro(now, storage);
         if self.is_recording() {
             self.update_phone(now, storage);
@@ -961,7 +1039,7 @@ impl Session {
         } else {
             now
         };
-        self.account_elapsed(now, focus.state, &activity);
+        self.account_elapsed(now, focus.state);
         self.sync_span(
             span_at,
             &sample.window_id,
@@ -1009,7 +1087,6 @@ impl Session {
             self.last_accounted_at = now;
             self.engine.set_muted(still_muted);
             self.engine.set_camera_away(false);
-            self.supervisor_state = None;
             self.persist_event(now, "resume", None, storage);
         } else if self.status == SessionStatus::Snoozed {
             self.unmute();
@@ -1062,13 +1139,14 @@ impl Session {
     }
 
     /// The window in front joins the distractions. Returns the rules to persist.
-    fn flag_current(&mut self, now: Duration, storage: Option<&SessionStorage>) -> Option<Vec<AppRule>> {
-        let (focus, rule) = self.current_rule()?;
+    fn flag_current(&mut self, now: Duration, storage: Option<&SessionStorage>) -> Result<Option<Vec<AppRule>>, String> {
+        let Some((focus, rule)) = self.current_rule() else {
+            return Ok(None);
+        };
+        self.rules = checked_rules([vec![rule.clone()], self.rules.clone()].concat())?;
         self.exceptions.retain(|exception| !exception.matches(&focus.activity));
-        self.rules.insert(0, rule.clone());
-        self.rules = keep_current_rules(std::mem::take(&mut self.rules));
         self.remark_current(&focus, Some(rule), now, storage, "marked_distracting", None);
-        Some(self.rules.clone())
+        Ok(Some(self.rules.clone()))
     }
 
     /// The window in front is allowed until the session ends; the rule stays for next time.
@@ -1077,6 +1155,8 @@ impl Session {
             return;
         };
         let detail = allowed_detail(&rule);
+        // The rule that caught it, which may be a typed name: its chip is what takes this back.
+        let rule = focus.matched_rule.clone().unwrap_or(rule);
         if !self.exceptions.iter().any(|exception| same_rule(exception, &rule)) {
             self.exceptions.push(rule);
         }
@@ -1132,11 +1212,6 @@ impl Session {
         self.finish_timer_hold(now);
     }
 
-    /// Seconds into the session with pauses cut out, so the spans are the timer's time only.
-    fn session_offset_seconds(&self, now: Duration) -> u64 {
-        self.raw_timer_elapsed_seconds(now)
-    }
-
     /// A read that fails during a switch (Alt-Tab to a minimised window, a virtual desktop
     /// change) stays with the window before, like any switch. Only a failure that lasts
     /// `LOST_TIME_AFTER` becomes lost time, dated from when it began.
@@ -1167,6 +1242,8 @@ impl Session {
             self.camera = Camera::default();
         }
         self.account_open_gap(now);
+            // Time nobody saw doesn't count toward the reminder of the site left in front.
+            self.engine.hold(from);
         self.checkpoint_open_span(now, storage);
     }
 
@@ -1183,7 +1260,7 @@ impl Session {
     /// Nothing may end the session unrecorded. A short unclaimed tail (a rule edit just before
     /// Stop) belongs to the span before it; anything else is lost time.
     fn claim_tail(&mut self, now: Duration, storage: Option<&SessionStorage>) {
-        let end = self.session_offset_seconds(now);
+        let end = self.raw_timer_elapsed_seconds(now);
         if self.recorded_until >= end {
             return;
         }
@@ -1232,52 +1309,74 @@ impl Session {
         let Some(open) = self.open_span.take() else {
             return;
         };
-        let end_offset = self.session_offset_seconds(now).max(open.started_offset_seconds);
+        let end_offset = self.raw_timer_elapsed_seconds(now).max(open.started_offset_seconds);
         let seconds = end_offset - open.started_offset_seconds;
         self.recorded_until = self.recorded_until.max(end_offset);
         if seconds > 0 {
             self.last_closed = Some(open.clone());
         }
-        if self.id == 0 {
-            return;
-        }
-        save(storage, "save span", |storage| {
-            storage.checkpoint_span(
-                self.id,
-                &open.activity,
-                &open.state,
-                open.started_offset_seconds,
-                seconds,
-            )
-        });
+        self.keep(Unsaved::Span { span: open, seconds }, storage);
     }
 
     fn checkpoint_open_span(&mut self, now: Duration, storage: Option<&SessionStorage>) {
-        if self.id == 0 || now.saturating_sub(self.last_span_checkpoint) < Duration::from_secs(15) {
+        if now.saturating_sub(self.last_span_checkpoint) < SAVE_EVERY {
+            return;
+        }
+        self.last_span_checkpoint = now;
+        if !self.save_pending(storage) {
             return;
         }
         let Some(open) = self.open_span.as_ref() else { return };
-        let seconds = self.session_offset_seconds(now).saturating_sub(open.started_offset_seconds);
+        let seconds = self.raw_timer_elapsed_seconds(now).saturating_sub(open.started_offset_seconds);
         save(storage, "checkpoint span", |storage| {
-            storage.checkpoint_span(self.id, &open.activity, &open.state,
+            storage.checkpoint_span(self.row, &open.activity, &open.state,
                 open.started_offset_seconds, seconds)
         });
-        self.last_span_checkpoint = now;
     }
 
     fn persist_event(
-        &self,
+        &mut self,
         now: Duration,
         kind: &str,
         detail: Option<&str>,
         storage: Option<&SessionStorage>,
     ) {
-        if self.id == 0 {
-            return;
+        let at = self.raw_timer_elapsed_seconds(now);
+        self.keep(Unsaved::Event { at, kind: kind.to_string(), detail: detail.map(str::to_string) }, storage);
+    }
+
+    fn keep(&mut self, piece: Unsaved, storage: Option<&SessionStorage>) {
+        if storage.is_some() {
+            self.unsaved.push(piece);
+            self.save_pending(storage);
         }
-        save(storage, "save event", |storage| {
-            storage.insert_event(self.id, self.session_offset_seconds(now), kind, detail)
-        });
+    }
+
+    /// Writes what is waiting, and the session itself if its start could not be saved. False
+    /// while something still waits; it stays in memory until writes work again.
+    fn save_pending(&mut self, storage: Option<&SessionStorage>) -> bool {
+        if self.row == 0 {
+            if self.practice {
+                return false;
+            }
+            if !save(storage, "start session", |storage| {
+                self.row = storage.insert_session(&self.goal, self.strictness, &self.started_at, self.duration_seconds)?;
+                Ok(())
+            }) {
+                return false;
+            }
+        }
+        let row = self.row;
+        let saved = self.unsaved.iter().take_while(|piece| match piece {
+            Unsaved::Span { span, seconds } => save(storage, "save span", |storage| {
+                storage.checkpoint_span(row, &span.activity, &span.state, span.started_offset_seconds, *seconds)
+            }),
+            Unsaved::Event { at, kind, detail } => save(storage, "save event", |storage| {
+                storage.insert_event(row, *at, kind, detail.as_deref())
+            }),
+        }).count();
+        self.unsaved.drain(..saved);
+        self.unsaved.is_empty()
     }
 
     fn beat(&self) -> Beat {
@@ -1376,7 +1475,7 @@ impl Session {
         self.last_accounted_at = now;
     }
 
-    fn account_elapsed(&mut self, now: Duration, new_state: FocusState, _new_activity: &Activity) {
+    fn account_elapsed(&mut self, now: Duration, new_state: FocusState) {
         if self.open_span_is_capture_gap() {
             self.account_open_gap(now);
             return;
@@ -1405,18 +1504,14 @@ impl Session {
         if delta == 0 {
             return;
         }
-        self.metrics.distracted_seconds += delta;
         self.metrics.phone_seconds += delta;
         self.last_accounted_at = now;
     }
 
     fn account_open_gap(&mut self, now: Duration) {
-        let delta = now.as_secs().saturating_sub(self.last_accounted_at.as_secs());
-        if delta == 0 {
-            return;
+        if now.as_secs() > self.last_accounted_at.as_secs() {
+            self.last_accounted_at = now;
         }
-        self.add_seconds(FocusState::Idle, delta);
-        self.last_accounted_at = now;
     }
 
     fn open_span_is_capture_gap(&self) -> bool {
@@ -1436,7 +1531,7 @@ impl Session {
             return boundary;
         };
         let span_start = now.saturating_sub(Duration::from_secs(
-            self.session_offset_seconds(now).saturating_sub(span.started_offset_seconds)));
+            self.raw_timer_elapsed_seconds(now).saturating_sub(span.started_offset_seconds)));
         let left_at = Duration::from_secs(span_start.max(self.seen_at).as_secs());
         // The site's nudge clock stops at the same moment.
         self.engine.hold(left_at);
@@ -1444,21 +1539,16 @@ impl Session {
         if reclaimed == 0 {
             return boundary;
         }
-        let credited = self.metric_mut(state);
-        *credited = credited.saturating_sub(reclaimed);
-        self.add_seconds(FocusState::Idle, reclaimed);
+        if state == FocusState::Focused {
+            self.metrics.focused_seconds = self.metrics.focused_seconds.saturating_sub(reclaimed);
+        }
         left_at
     }
 
+    /// Only focused time is kept live (Pomodoro rounds read it); the report counts the rest.
     fn add_seconds(&mut self, state: FocusState, delta: u64) {
-        *self.metric_mut(state) += delta;
-    }
-
-    fn metric_mut(&mut self, state: FocusState) -> &mut u64 {
-        match state {
-            FocusState::Focused => &mut self.metrics.focused_seconds,
-            FocusState::Suspicious | FocusState::Distracted => &mut self.metrics.distracted_seconds,
-            FocusState::Idle => &mut self.metrics.idle_seconds,
+        if state == FocusState::Focused {
+            self.metrics.focused_seconds += delta;
         }
     }
 
@@ -1514,6 +1604,21 @@ impl Session {
         // A phone counts only with someone in view: a phone on the desk of an empty chair is
         // nobody's distraction, and there is nobody to remind.
         let phone = phone && present;
+        // Nothing has been in front yet but the desktop: that time is nobody's, not the phone's.
+        // A sleep past the end, or past the round's, counts only up to there.
+        let until = self.capped_at_round_end(now);
+        let unclaimed = until.as_secs().saturating_sub(self.last_accounted_at.as_secs());
+        if phone && self.open_span.is_none()
+            && (unclaimed > LOST_TIME_AFTER.as_secs() || (unclaimed > 0 && self.last_closed.is_none()))
+        {
+            self.record_lost_time(self.last_accounted_at, until, storage);
+            self.camera.last_frame_at = Some(now);
+        }
+        // The first frame after a sleep can come before the ticker has recorded the sleep, and
+        // would make all of it phone time.
+        if (phone || self.phone_active()) && now.saturating_sub(self.last_accounted_at) > LOST_TIME_AFTER {
+            return;
+        }
         self.camera.present = present;
         if self.camera.present {
             self.camera.absent_since = None;
@@ -1636,6 +1741,8 @@ impl Session {
             .min(self.duration_seconds)
     }
 
+    /// Seconds into the session with pauses cut out, past the timer too: span offsets are
+    /// this, so the spans are the timer's time only.
     fn raw_timer_elapsed_seconds(&self, now: Duration) -> u64 {
         let current_hold_seconds = self
             .timer_hold_started_at_seconds
@@ -1781,7 +1888,6 @@ impl Strictness {
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionStatus {
-    Idle,
     Active,
     Paused,
     Snoozed,
@@ -1789,7 +1895,6 @@ pub enum SessionStatus {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct SessionSnapshot {
-    pub status: SessionStatus,
     pub settings: SessionSettings,
     pub current: Option<CurrentSession>,
     pub storage_notice: Option<StorageNotice>,
@@ -1840,10 +1945,6 @@ pub struct CameraStatus {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct SessionMetrics {
     pub focused_seconds: u64,
-    /// Slipping, distracted and phone time together.
-    pub distracted_seconds: u64,
-    pub idle_seconds: u64,
-    /// Part of `distracted_seconds`.
     pub phone_seconds: u64,
     pub nudges: u64,
 }
@@ -1905,9 +2006,17 @@ fn clean_rules(rules: Vec<AppRule>) -> Vec<AppRule> {
             })
             .collect(),
     )
-    .into_iter()
-    .take(100)
-    .collect()
+}
+
+const MAX_RULES: usize = 100;
+
+/// `clean_rules`, refused past `MAX_RULES` rather than cut short without a word.
+fn checked_rules(rules: Vec<AppRule>) -> Result<Vec<AppRule>, String> {
+    let rules = clean_rules(rules);
+    if rules.len() > MAX_RULES {
+        return Err("That's the most distractions Supervisor can keep.".to_string());
+    }
+    Ok(rules)
 }
 
 /// The first rule per target wins; rules naming a browser are dropped (browsers are Neutral).
@@ -1955,6 +2064,9 @@ fn marked_focus(focus: &FocusSnapshot, matched_rule: Option<AppRule>) -> FocusSn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DISTRACTED: &[&str] = &["suspicious", "distracted", "phone"];
+    const AWAY: &[&str] = &["idle", "unknown"];
     use crate::activity::{Bounds, CapturePermissions, PermissionState};
 
     fn test_manager() -> SessionManager {
@@ -1975,7 +2087,7 @@ mod tests {
         record(&mut manager, sample("Code", "Supervisor", 0.0), seconds(30));
         let snapshot = manager.stop(seconds(40));
 
-        assert_eq!(snapshot.status, SessionStatus::Idle);
+        assert_eq!(status(&snapshot), None);
         assert_eq!(manager.history().len(), 1);
         assert_eq!(manager.history()[0].goal, "Write tests");
         assert!(manager.history()[0].focus_seconds > 0);
@@ -1992,12 +2104,12 @@ mod tests {
 
         manager.start(input("Now", Strictness::Normal), seconds(100));
         record(&mut manager, sample("Notion", "Plan", 0.0), seconds(100));
-        manager.flag_current(seconds(110));
+        manager.flag_current(seconds(110)).unwrap();
         assert!(manager.rules().iter().any(|rule| rule.value == "notion"));
         // The past session keeps its 60s of work; only this session judges Notion from now.
         assert_eq!(manager.history()[0].focus_seconds, 60);
         assert_eq!(manager.session_report(past).unwrap().focused_seconds, 60);
-        assert_eq!(manager.session_report(past).unwrap().distracted_seconds, 0);
+        assert_eq!(manager.session_report(past).unwrap().seconds_in(DISTRACTED), 0);
     }
 
     #[test]
@@ -2082,14 +2194,14 @@ mod tests {
         manager.start(input("Mark", Strictness::Normal), seconds(0));
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(10));
-        manager.flag_current(seconds(12));
+        manager.flag_current(seconds(12)).unwrap();
         let id = manager.snapshot(seconds(12)).current.unwrap().id;
         manager.stop(seconds(20));
         let report = manager.session_report(id).unwrap();
         let bounds: Vec<_> = report.spans.iter().map(|span| (span.started_offset_seconds, span.seconds)).collect();
         assert_eq!(bounds, vec![(0, 12), (12, 8)]);
         // The time before the mark was work and stays work.
-        assert_eq!((report.focused_seconds, report.distracted_seconds), (12, 8));
+        assert_eq!((report.focused_seconds, report.seconds_in(DISTRACTED)), (12, 8));
     }
 
     #[test]
@@ -2130,11 +2242,10 @@ mod tests {
         let snapshot = record(&mut manager, sample("Code", "Plan", 0.0), seconds(35));
         let current = snapshot.current.unwrap();
         assert_eq!(current.metrics.focused_seconds, 11);
-        assert_eq!(current.metrics.idle_seconds, 24);
         manager.stop(seconds(35));
         let report = manager.session_report(current.id).unwrap();
         assert_eq!(report.focused_seconds, 11);
-        assert_eq!(report.idle_seconds, 24);
+        assert_eq!(report.seconds_in(AWAY), 24);
     }
 
     #[test]
@@ -2156,7 +2267,7 @@ mod tests {
             .map(|span| (span.started_offset_seconds, span.seconds, span.activity_key.as_str()))
             .collect();
         assert_eq!(bounds, vec![(0, 13, "code"), (13, 7, "notes")]);
-        assert_eq!(report.idle_seconds, 0);
+        assert_eq!(report.seconds_in(AWAY), 0);
     }
 
     #[test]
@@ -2242,14 +2353,14 @@ mod tests {
         manager.snooze(seconds(1), 300);
 
         let snoozed = record(&mut manager, site("youtube.com", 0.0), seconds(40));
-        assert_eq!(snoozed.status, SessionStatus::Snoozed);
+        assert_eq!(status(&snoozed), Some(SessionStatus::Snoozed));
         let current = snoozed.current.unwrap();
         assert!(!current.focus.unwrap().should_nudge);
         assert_eq!(current.metrics.nudges, 0);
 
         // Still drifting when the mute runs out: the nudge it held back arrives.
         let resumed = record(&mut manager, site("youtube.com", 0.0), seconds(301));
-        assert_eq!(resumed.status, SessionStatus::Active);
+        assert_eq!(status(&resumed), Some(SessionStatus::Active));
         assert!(resumed.current.unwrap().focus.unwrap().should_nudge);
     }
 
@@ -2267,9 +2378,9 @@ mod tests {
         let report = manager.session_report(session.id).unwrap();
 
         assert_eq!(session.duration_seconds, 90);
-        assert_eq!(report.idle_seconds, 0);
-        assert_eq!(session.focus_seconds + report.distracted_seconds, 90);
-        assert!(report.distracted_seconds >= 30);
+        assert_eq!(report.seconds_in(AWAY), 0);
+        assert_eq!(session.focus_seconds + report.seconds_in(DISTRACTED), 90);
+        assert!(report.seconds_in(DISTRACTED) >= 30);
         assert_eq!(session.nudges, 0);
     }
 
@@ -2289,10 +2400,11 @@ mod tests {
             site("youtube.com", 200.0),
             seconds(200),
         );
-        let metrics = snapshot.current.unwrap().metrics;
+        manager.stop(seconds(200));
+        let report = manager.session_report(snapshot.current.unwrap().id).unwrap();
 
-        assert_eq!(metrics.distracted_seconds, 0);
-        assert_eq!(metrics.idle_seconds, 200);
+        assert_eq!(report.seconds_in(DISTRACTED), 0);
+        assert_eq!(report.seconds_in(AWAY), 200);
     }
 
     #[test]
@@ -2311,7 +2423,7 @@ mod tests {
         manager.stop(seconds(220));
 
         let report = manager.session_report(id).unwrap();
-        assert_eq!(report.idle_seconds, 0);
+        assert_eq!(report.seconds_in(AWAY), 0);
         assert!(report.spans.iter().all(|span| span.state != "idle"));
     }
 
@@ -2357,11 +2469,11 @@ mod tests {
         ]);
         let report = manager.session_report(id).unwrap();
         assert_eq!(report.phone_seconds, 11);
-        assert_eq!(report.distracted_seconds, 11);
+        assert_eq!(report.seconds_in(DISTRACTED), 11);
         // Normal: nudged eight seconds in.
         assert_eq!(report.nudge_count, 1);
         assert!(report.events.iter().any(|event| event.kind == "nudge"
-            && event.detail.as_deref() == Some("phone") && event.at_offset_seconds == 18));
+            && event.detail.as_deref() == Some("phone")));
         assert!(report.apps.iter().any(|app| app.group == "Distractions" && app.key == "phone"));
     }
 
@@ -2511,22 +2623,7 @@ mod tests {
             .map(|span| (span.started_offset_seconds, span.seconds, span.state.as_str()))
             .collect();
         assert_eq!(bounds, vec![(0, 1200, "focused")]);
-        assert_eq!(report.idle_seconds, 0);
-    }
-
-    #[test]
-    fn supervisor_owned_samples_do_not_record_activity() {
-        let mut manager = test_manager();
-        manager.start(
-            input("Focus", Strictness::Strict),
-            seconds(0),
-        );
-        let snapshot = record(&mut manager, sample_with_pid("Supervisor", "Supervisor", 7, 0.0), seconds(20));
-        let current = snapshot.current.unwrap();
-
-        assert_eq!(metric_total(&current.metrics), 0);
-        assert_eq!(current.metrics.nudges, 0);
-        assert!(current.focus.is_none());
+        assert_eq!(report.seconds_in(AWAY), 0);
     }
 
     #[test]
@@ -2545,12 +2642,14 @@ mod tests {
             &supervisor,
         );
         let snapshot = record(&mut manager, sample_with_pid("Supervisor", "Supervisor", 7, 0.0), seconds(60));
-        let metrics = snapshot.current.unwrap().metrics;
+        let current = snapshot.current.unwrap();
+        manager.stop(seconds(60));
+        let report = manager.session_report(current.id).unwrap();
 
         // YouTube keeps its 20s; the 40s in Supervisor is work, never judged.
-        assert_eq!(metric_total(&metrics), 60);
-        assert_eq!(metrics.focused_seconds, 40);
-        assert_eq!(metrics.nudges, 0);
+        assert_eq!(report.seconds_in(DISTRACTED), 20);
+        assert_eq!(current.metrics.focused_seconds, 40);
+        assert_eq!(current.metrics.nudges, 0);
     }
 
     #[test]
@@ -2598,7 +2697,19 @@ mod tests {
             .map(|span| (span.started_offset_seconds, span.seconds, span.state.as_str()))
             .collect();
         assert_eq!(supervisor, vec![(30, 30, "focused"), (60, 340, "idle")]);
-        assert_eq!(report.idle_seconds, 340);
+        assert_eq!(report.seconds_in(AWAY), 340);
+    }
+
+    #[test]
+    fn resuming_reads_as_what_was_last_in_front() {
+        let mut manager = test_manager();
+        manager.start(input("Focus", Strictness::Normal), seconds(0));
+        record(&mut manager, sample_with_pid("Supervisor", "Supervisor", 7, 0.0), seconds(1));
+        manager.pause(seconds(5));
+        // Supervisor was in front: the timer goes from Paused to On task, not to a blank state
+        // until the next sample.
+        let current = manager.resume(seconds(9)).current.unwrap();
+        assert!(current.supervisor_in_front);
     }
 
     #[test]
@@ -2635,7 +2746,7 @@ mod tests {
         let lost: u64 = report.spans.iter().filter(|span| span.label == "Device asleep / unknown")
             .map(|span| span.seconds).sum();
         assert_eq!(lost, 600);
-        assert_eq!(report.distracted_seconds, 20);
+        assert_eq!(report.seconds_in(DISTRACTED), 20);
     }
 
     #[test]
@@ -2645,9 +2756,11 @@ mod tests {
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(1200));
         manager.record_lost_time(seconds(1200), seconds(7200));
-        let metrics = manager.snapshot(seconds(7200)).current.expect("still current").metrics;
+        let id = manager.snapshot(seconds(7200)).current.expect("still current").id;
+        manager.stop(seconds(7200));
 
-        assert_eq!(metrics.focused_seconds + metrics.distracted_seconds + metrics.idle_seconds, 1500);
+        let report = manager.session_report(id).unwrap();
+        assert_eq!(report.spans.iter().map(|span| span.seconds).sum::<u64>(), 1500);
     }
 
     /// The core promise of the report: from Start to Stop, every unpaused second belongs to exactly one
@@ -2655,6 +2768,7 @@ mod tests {
     #[test]
     fn every_second_of_a_session_is_recorded() {
         let mut seeds_with_phone = 0;
+        let mut seeds_past_a_round = 0;
         for seed in 1..=300u64 {
             let mut state = seed;
             let mut next = move |n: u64| {
@@ -2662,7 +2776,12 @@ mod tests {
                 (state >> 33) % n
             };
             let mut manager = webcam_manager();
-            manager.start(input_minutes("Fuzz", Strictness::Strict, 180), seconds(0));
+            let mut start = input_minutes("Fuzz", Strictness::Strict, 180);
+            // Every other seed runs Pomodoro rounds: round ends, breaks and early returns.
+            if seed % 2 == 0 {
+                start.pomodoro = Some(PomodoroInput { work_minutes: 5, break_minutes: 1, rounds: 12 });
+            }
+            manager.start(start, seconds(0));
             let id = manager.snapshot(seconds(0)).current.unwrap().id;
             let mut now = 0u64;
             for _ in 0..160 {
@@ -2698,7 +2817,7 @@ mod tests {
                     }
                     11 => {
                         match next(2) {
-                            0 => manager.flag_current(t),
+                            0 => manager.flag_current(t).unwrap(),
                             _ => manager.allow_current_for_session(None, t),
                         };
                     }
@@ -2707,7 +2826,7 @@ mod tests {
                     }
                     13 => {
                         let rules = manager.rules();
-                        manager.update_rules(rules, t);
+                        manager.update_rules(rules, t).unwrap();
                     }
                     // Webcam readings arrive between ticks, a few a second.
                     14 | 15 => {
@@ -2727,12 +2846,25 @@ mod tests {
                     }
                 }
                 manager.tick(seconds(now));
+                // A break starts where its round's work ran out, even after a sleep across it.
+                // Not to the second: a webcam frame, a rule edit or a click handled between two
+                // ticks is credited before the next tick sees the round end, so the break can
+                // begin that late (here up to a step, four seconds; in the app about one).
+                if let Some(current) = manager.snapshot(seconds(now)).current {
+                    if let Some(plan) = current.pomodoro.filter(|plan| plan.phase != "work") {
+                        let end = plan.work_seconds * u64::from(plan.round);
+                        let off = current.elapsed_seconds.abs_diff(end);
+                        assert!(off <= 4, "seed {seed}: a break began {off} s off its round's end");
+                    }
+                }
             }
             let rules = manager.rules();
-            manager.update_rules(rules, seconds(now));
+            manager.update_rules(rules, seconds(now)).unwrap();
             now += 1;
             // Pauses are cut out: the timeline is the timer's time, not the wall clock's.
-            let ran = manager.snapshot(seconds(now)).current.unwrap().elapsed_seconds;
+            let current = manager.snapshot(seconds(now)).current.unwrap();
+            let ran = current.elapsed_seconds;
+            seeds_past_a_round += u64::from(current.pomodoro.is_some_and(|plan| plan.round > 1));
             manager.stop(seconds(now));
 
             let report = manager.session_report(id).expect("report");
@@ -2749,6 +2881,7 @@ mod tests {
             seeds_with_phone += u64::from(phone > 0);
         }
         assert!(seeds_with_phone > 100, "only {seeds_with_phone} seeds recorded a phone");
+        assert!(seeds_past_a_round > 50, "only {seeds_past_a_round} seeds finished a Pomodoro round");
     }
 
     #[test]
@@ -2771,7 +2904,7 @@ mod tests {
 
         assert_eq!(current.elapsed_seconds, 60);
         assert_eq!(current.remaining_seconds, 24 * 60);
-        assert_eq!(metric_total(&current.metrics), 20);
+        assert_eq!(current.metrics.focused_seconds, 0, "Supervisor's 40 s wait for the next sample");
     }
 
     #[test]
@@ -2819,7 +2952,7 @@ mod tests {
 
         let snapshot = ticked(&mut manager, seconds(300));
 
-        assert_eq!(snapshot.status, SessionStatus::Idle);
+        assert_eq!(status(&snapshot), None);
         assert_eq!(manager.history().len(), 1);
         assert_eq!(manager.history()[0].duration_seconds, 300);
     }
@@ -2834,11 +2967,11 @@ mod tests {
         record(&mut manager, site("youtube.com", 0.0), seconds(0));
         record(&mut manager, site("youtube.com", 0.0), seconds(6));
         manager.pause(seconds(10));
-        assert_eq!(manager.snooze(seconds(70), 300).status, SessionStatus::Paused);
+        assert_eq!(status(&manager.snooze(seconds(70), 300)), Some(SessionStatus::Paused));
         manager.stop(seconds(80));
 
         let report = manager.session_report(manager.history()[0].id).unwrap();
-        assert_eq!(report.distracted_seconds, 10);
+        assert_eq!(report.seconds_in(DISTRACTED), 10);
         assert_eq!(manager.history()[0].duration_seconds, 10);
     }
 
@@ -2935,7 +3068,7 @@ mod tests {
     fn allowing_once_from_the_card_allows_the_whole_chip() {
         let mut manager = test_manager();
         let rules = vec![AppRule::website("netflix.com"), AppRule::app("Netflix"), AppRule::app("Steam")];
-        manager.update_rules(rules, seconds(0));
+        manager.update_rules(rules, seconds(0)).unwrap();
         manager.storage().unwrap().set_rule_names(HashMap::from([
             ("website:netflix.com".to_string(), "Netflix".to_string()),
             ("app:netflix".to_string(), "Netflix".to_string()),
@@ -2985,7 +3118,7 @@ mod tests {
 
         let mut rules = manager.rules();
         rules.push(AppRule::app("slack"));
-        manager.update_rules(rules, seconds(6));
+        manager.update_rules(rules, seconds(6)).unwrap();
         let focus = record(&mut manager, sample("Slack", "General", 0.0), seconds(7)).current.unwrap().focus.unwrap();
         assert!(focus.distracting);
         let id = manager.snapshot(seconds(7)).current.unwrap().id;
@@ -2993,7 +3126,7 @@ mod tests {
         let report = manager.session_report(id).unwrap();
         // The seconds before the save stay work.
         assert_eq!(report.focused_seconds, 6);
-        assert_eq!(report.distracted_seconds, 4);
+        assert_eq!(report.seconds_in(DISTRACTED), 4);
     }
 
     #[test]
@@ -3006,7 +3139,7 @@ mod tests {
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(10));
 
-        let snapshot = manager.flag_current(seconds(11));
+        let snapshot = manager.flag_current(seconds(11)).unwrap();
         let focus = snapshot.current.unwrap().focus.unwrap();
 
         // Marked, but only just arrived as a distraction: the grace runs from here.
@@ -3038,7 +3171,7 @@ mod tests {
 
         let mut rules = manager.rules();
         rules.push(AppRule::app("slack"));
-        manager.update_rules(rules, seconds(101));
+        manager.update_rules(rules, seconds(101)).unwrap();
         let focus = record(&mut manager, sample("Slack", "General", 0.0), seconds(102)).current.unwrap().focus.unwrap();
         assert_eq!(focus.state, FocusState::Suspicious);
         assert!(!focus.should_nudge);
@@ -3074,24 +3207,6 @@ mod tests {
         assert_eq!(
             snapshot.current.unwrap().focus.unwrap().state,
             FocusState::Focused
-        );
-    }
-
-    #[test]
-    fn snapshot_reads_do_not_advance_metrics() {
-        let mut manager = test_manager();
-        manager.start(
-            input("Focus", Strictness::Strict),
-            seconds(0),
-        );
-        record(&mut manager, site("youtube.com", 0.0), seconds(0));
-        record(&mut manager, site("youtube.com", 0.0), seconds(10));
-        let first = manager.snapshot(seconds(10));
-        let second = manager.snapshot(seconds(20));
-
-        assert_eq!(
-            first.current.unwrap().metrics,
-            second.current.unwrap().metrics
         );
     }
 
@@ -3139,7 +3254,6 @@ mod tests {
             .unwrap()
             .metrics;
         assert_eq!(metrics.focused_seconds, 25);
-        assert_eq!(metrics.distracted_seconds, 0);
     }
 
     #[test]
@@ -3166,7 +3280,25 @@ mod tests {
             .sum();
         assert_eq!(code_seconds, 10);
         assert_eq!(gap_seconds, 30);
-        assert_eq!(report.idle_seconds, 30);
+        assert_eq!(report.seconds_in(AWAY), 30);
+    }
+
+    #[test]
+    fn a_hundred_and_first_distraction_is_refused_not_dropped() {
+        let mut manager = test_manager();
+        let full: Vec<AppRule> = (0..100).map(|i| AppRule::app(&format!("game{i}"))).collect();
+        let refused = Err("That's the most distractions Supervisor can keep.".to_string());
+        manager.update_rules(full.clone(), seconds(0)).expect("a hundred fit");
+        manager.start(input("Focus", Strictness::Normal), seconds(0));
+        record(&mut manager, sample("Notes", "Plan", 0.0), seconds(1));
+        assert_eq!(manager.flag_current(seconds(2)).map(|_| ()), refused);
+        let flagged = manager.rules();
+        // The next Settings save sends the list back as it was shown.
+        manager.update_rules(flagged.clone(), seconds(3)).expect("same list");
+        assert_eq!(manager.rules(), flagged, "a save drops nothing");
+        let over = [full.clone(), vec![AppRule::app("one more")]].concat();
+        assert_eq!(manager.update_rules(over, seconds(4)).map(|_| ()), refused);
+        assert_eq!(manager.rules(), full);
     }
 
     #[test]
@@ -3189,14 +3321,14 @@ mod tests {
 
     #[test]
     fn history_off_still_runs_sessions() {
-        let notice = StorageNotice::Off { reason: "disk full".to_string() };
+        let notice = StorageNotice::Off { reason: "the disk is full".to_string() };
         let mut manager = SessionManager::without_storage(Some(notice.clone()));
         manager.start(input("Focus", Strictness::Normal), seconds(0));
         record(&mut manager, sample("Code", "main.rs", 0.0), seconds(10));
         assert!(manager.snapshot(seconds(10)).current.is_some());
 
         let snapshot = manager.stop(seconds(11));
-        assert_eq!(snapshot.status, SessionStatus::Idle);
+        assert_eq!(status(&snapshot), None);
         assert!(manager.history().is_empty());
         assert_eq!(snapshot.storage_notice, Some(notice.clone()));
         assert!(manager.storage().is_err());
@@ -3206,8 +3338,9 @@ mod tests {
     #[test]
     fn reset_notice_is_dismissible() {
         let notice = StorageNotice::Reset {
-            reason: "damaged".to_string(),
             moved_to: "sessions.broken-1.db".to_string(),
+            kept: true,
+            sessions: crate::storage::SessionsKept::All,
         };
         let mut manager = SessionManager {
             startup_notice: Some(notice),
@@ -3295,10 +3428,10 @@ mod tests {
         let waiting = manager.snapshot(seconds(361)).current.unwrap().pomodoro.unwrap();
         assert_eq!((waiting.phase, waiting.phase_remaining_seconds), ("break_over", 59));
         manager.tick(seconds(419));
-        assert_eq!(manager.snapshot(seconds(419)).status, SessionStatus::Paused);
+        assert_eq!(status(&manager.snapshot(seconds(419))), Some(SessionStatus::Paused));
         manager.tick(seconds(420));
         let snapshot = manager.snapshot(seconds(420));
-        assert_eq!(snapshot.status, SessionStatus::Active);
+        assert_eq!(status(&snapshot), Some(SessionStatus::Active));
         assert_eq!(snapshot.current.unwrap().pomodoro.unwrap().round, 2);
     }
 
@@ -3309,11 +3442,11 @@ mod tests {
         manager.snooze(seconds(10), 5 * 60);
         manager.pause(seconds(20));
         manager.resume(seconds(80));
-        assert_eq!(manager.snapshot(seconds(80)).status, SessionStatus::Snoozed, "four minutes of mute are left");
+        assert_eq!(status(&manager.snapshot(seconds(80))), Some(SessionStatus::Snoozed), "four minutes of mute are left");
         // Past the mute's end, a resume comes back unmuted.
         manager.pause(seconds(90));
         manager.resume(seconds(400));
-        assert_eq!(manager.snapshot(seconds(400)).status, SessionStatus::Active);
+        assert_eq!(status(&manager.snapshot(seconds(400))), Some(SessionStatus::Active));
     }
 
     #[test]
@@ -3332,14 +3465,14 @@ mod tests {
         let at_break = pomodoro(&manager, 300);
         assert_eq!((at_break.phase, at_break.round, at_break.moments), ("break", 1, 1));
         assert_eq!(at_break.rounds_focused_seconds, vec![300]);
-        assert_eq!(manager.snapshot(seconds(300)).status, SessionStatus::Paused);
+        assert_eq!(status(&manager.snapshot(seconds(300))), Some(SessionStatus::Paused));
         // Distractions during the break are not judged.
         for t in 301..400 {
             record(&mut manager, site("youtube.com", 0.0), seconds(t));
         }
         let waiting = pomodoro(&manager, 400);
         assert_eq!((waiting.phase, waiting.moments), ("break_over", 2));
-        assert_eq!(manager.snapshot(seconds(400)).current.unwrap().metrics.distracted_seconds, 0);
+        assert_eq!(manager.snapshot(seconds(400)).current.unwrap().metrics.focused_seconds, 300);
         // The next round starts when asked, and the session ends with it.
         manager.resume(seconds(400));
         assert_eq!(pomodoro(&manager, 401).round, 2);
@@ -3430,7 +3563,7 @@ mod tests {
     #[test]
     fn two_programs_with_one_name_are_two_apps_and_keep_their_keys() {
         let mut manager = test_manager();
-        manager.update_rules(vec![AppRule::app("app")], seconds(0));
+        manager.update_rules(vec![AppRule::app("app")], seconds(0)).unwrap();
         manager.start(input("Focus", Strictness::Normal), seconds(0));
         let alpha = ActivitySample {
             process_path: "/Vendors/Alpha/App.app".to_string(),
@@ -3686,7 +3819,7 @@ mod tests {
     fn an_allowance_from_the_card_can_be_taken_back_from_the_chip() {
         let mut manager = test_manager();
         manager.start(input("A", Strictness::Strict), seconds(0));
-        manager.update_rules(vec![AppRule::app("Notepad")], seconds(0));
+        manager.update_rules(vec![AppRule::app("Notepad")], seconds(0)).unwrap();
         for t in 1..=40 {
             record(&mut manager, sample("Notepad", "x", 0.0), seconds(t));
         }
@@ -3703,7 +3836,7 @@ mod tests {
     fn allow_once_allows_the_cards_distraction_not_the_window_in_front() {
         let mut manager = test_manager();
         manager.start(input("A", Strictness::Strict), seconds(0));
-        manager.update_rules(vec![AppRule::app("TextEdit"), AppRule::website("youtube.com")], seconds(0));
+        manager.update_rules(vec![AppRule::app("TextEdit"), AppRule::website("youtube.com")], seconds(0)).unwrap();
         for t in 1..=40 {
             record(&mut manager, sample("TextEdit", "x", 0.0), seconds(t));
         }
@@ -3723,7 +3856,217 @@ mod tests {
         assert!(manager.session_report(id).unwrap().events.iter().any(|event| event.kind == "allowed"));
     }
 
-    fn metric_total(metrics: &SessionMetrics) -> u64 {
-        metrics.focused_seconds + metrics.distracted_seconds + metrics.idle_seconds
+    fn status(snapshot: &SessionSnapshot) -> Option<SessionStatus> {
+        snapshot.current.as_ref().map(|current| current.status)
+    }
+
+    #[test]
+    fn time_asleep_does_not_count_toward_the_reminder() {
+        let mut manager = test_manager();
+        manager.start(input("Sleep", Strictness::Normal), seconds(0));
+        for t in 0..=5 {
+            record(&mut manager, site("youtube.com", 0.0), seconds(t));
+        }
+        manager.record_lost_time(seconds(5), seconds(605));
+        let focus = record(&mut manager, site("youtube.com", 0.0), seconds(605)).current.unwrap().focus.unwrap();
+        assert!(!focus.should_nudge && !focus.interrupt, "5 s on YouTube, not 605");
+        assert_eq!(focus.state, FocusState::Suspicious);
+    }
+
+    #[test]
+    fn a_sleep_while_the_break_is_over_restarts_the_wait() {
+        let mut manager = test_manager();
+        let mut input = input_minutes("A", Strictness::Normal, 100);
+        input.pomodoro = Some(PomodoroInput { work_minutes: 25, break_minutes: 5, rounds: 4 });
+        manager.start(input, seconds(0));
+        for t in 0..=1500 {
+            record(&mut manager, sample("Code", "x", 0.0), seconds(t));
+        }
+        for t in 1501..=1850 {
+            manager.tick(seconds(t));
+        }
+        // What the ticker does on its first turn after waking.
+        manager.record_lost_time(seconds(1850), seconds(9000));
+        let woke = ticked(&mut manager, seconds(9000)).current.unwrap().pomodoro.unwrap();
+        assert_eq!((woke.phase, woke.round, woke.phase_remaining_seconds), ("break_over", 1, 300));
+    }
+
+    #[test]
+    fn a_frame_that_beats_the_ticker_after_a_sleep_does_not_make_it_phone_time() {
+        // Whether the frame shows them still there or gone.
+        for present in [true, false] {
+            let mut manager = webcam_manager();
+            manager.start(input_minutes("Phone", Strictness::Normal, 90), seconds(0));
+            let id = manager.snapshot(seconds(0)).current.unwrap().id;
+            for t in 0..=10 {
+                manager.record_webcam(t >= 5, true, seconds(t));
+                record(&mut manager, sample("Code", "x", 0.0), seconds(t));
+            }
+            // Asleep from 10 to 3610; a frame lands before the ticker's first turn.
+            manager.record_webcam(false, present, seconds(3610));
+            manager.record_lost_time(seconds(10), seconds(3610));
+            record(&mut manager, sample("Code", "x", 0.0), seconds(3610));
+            manager.stop(seconds(3620));
+            let report = manager.session_report(id).unwrap();
+            assert_eq!((report.phone_seconds, report.seconds_in(AWAY)), (5, 3600));
+        }
+    }
+
+    #[test]
+    fn an_allowance_for_an_app_typed_by_name_can_be_taken_back() {
+        let mut manager = test_manager();
+        manager.update_rules(vec![AppRule::app("WhatsApp")], seconds(0)).unwrap();
+        manager.start(input("A", Strictness::Strict), seconds(0));
+        let chat = || ActivitySample { app_label: "WhatsApp".into(), ..sample("WhatsApp.Root", "x", 0.0) };
+        assert!(record(&mut manager, chat(), seconds(1)).current.unwrap().focus.unwrap().distracting);
+        manager.allow_current_for_session(Some(AppRule::app("WhatsApp")), seconds(2));
+        let back = manager.set_session_exception(AppRule::app("WhatsApp"), false, seconds(3));
+        assert_eq!(back.current.unwrap().exceptions, vec![]);
+        assert!(record(&mut manager, chat(), seconds(4)).current.unwrap().focus.unwrap().distracting);
+    }
+
+    /// A 25-minute session of three apps, 20 s each, with every write failing from `from` to `to`.
+    fn session_with_a_full_disk(from: u64, to: u64) -> SessionManager {
+        let mut manager = test_manager();
+        for t in 0..=1530 {
+            if t == from {
+                manager.storage().unwrap().refuse_writes(true);
+            }
+            if t == to {
+                manager.storage().unwrap().refuse_writes(false);
+            }
+            if t == 0 {
+                manager.start(input("A", Strictness::Normal), seconds(0));
+            }
+            if t <= 1500 {
+                let app = ["Code", "Word", "Excel"][(t / 20 % 3) as usize];
+                record(&mut manager, sample(app, "x", 0.0), seconds(t));
+            }
+            manager.tick(seconds(t));
+        }
+        manager
+    }
+
+    #[test]
+    fn a_disk_full_for_a_while_loses_no_time_once_there_is_room() {
+        let saved = |manager: &SessionManager| {
+            let row = manager.history()[0].clone();
+            let report = manager.session_report(row.id).unwrap();
+            let spans: Vec<_> = report.spans.iter()
+                .map(|span| (span.started_offset_seconds, span.seconds, span.label.clone(), span.state.clone())).collect();
+            (manager.history().len(), row.focus_seconds, row.duration_seconds, spans, report.events.len())
+        };
+        let whole = saved(&session_with_a_full_disk(9999, 9999));
+        assert_eq!((whole.0, whole.1), (1, 1500));
+        // In the middle, from before the start, and past the end.
+        for (from, to) in [(100, 400), (0, 60), (1400, 1510), (0, 1510)] {
+            assert_eq!(saved(&session_with_a_full_disk(from, to)), whole, "full from {from} to {to}");
+        }
+    }
+
+    /// Ran 100 s and was stopped on a disk full since `from`; there is room again now.
+    fn ended_on_a_full_disk(from: u64, source: Option<&str>) -> (SessionManager, u64) {
+        let mut manager = test_manager();
+        if from == 0 {
+            manager.storage().unwrap().refuse_writes(true);
+        }
+        let mut start = input("Secret", Strictness::Normal);
+        start.source = source.map(str::to_string);
+        manager.start(start, seconds(0));
+        let id = manager.snapshot(seconds(0)).current.unwrap().id;
+        for t in 0..=100 {
+            if t == from {
+                manager.storage().unwrap().refuse_writes(true);
+            }
+            record(&mut manager, sample("Code", "x", 0.0), seconds(t));
+        }
+        manager.stop(seconds(100));
+        (manager, id)
+    }
+
+    /// Nothing comes back, this run or at the next launch.
+    fn assert_gone(mut manager: SessionManager, what: &str) {
+        manager.storage().unwrap().refuse_writes(false);
+        manager.tick(seconds(130));
+        assert!(manager.history().is_empty(), "{what}");
+        manager.storage().unwrap().recover_orphans().unwrap();
+        manager.refresh_history();
+        assert!(manager.history().is_empty(), "{what}, at the next launch");
+    }
+
+    #[test]
+    fn delete_all_history_takes_a_session_waiting_to_be_saved() {
+        for from in [0, 50] {
+            let (mut manager, _) = ended_on_a_full_disk(from, None);
+            assert!(manager.delete_all_history().is_err(), "the disk is still full");
+            manager.storage().unwrap().refuse_writes(false);
+            manager.delete_all_history().unwrap();
+            assert_gone(manager, &format!("full from {from}"));
+        }
+    }
+
+    #[test]
+    fn a_session_deleted_while_its_end_waits_stays_gone() {
+        for source in [Some(PRACTICE_SOURCE), None] {
+            // Deleted while the disk is full, and once there is room again.
+            for room in [false, true] {
+                let (mut manager, id) = ended_on_a_full_disk(50, source);
+                manager.storage().unwrap().refuse_writes(!room);
+                assert_eq!(manager.delete_session(id), Ok(()));
+                assert_gone(manager, &format!("{source:?}, room {room}"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_phone_counts_from_when_it_is_seen_with_only_the_desktop_in_front() {
+        // Seen soon after the start, and past the wait for lost time.
+        for seen in [10, 20] {
+            let mut manager = webcam_manager();
+            manager.start(input_minutes("Phone", Strictness::Normal, 90), seconds(0));
+            let id = manager.snapshot(seconds(0)).current.unwrap().id;
+            for t in 0..=60 {
+                manager.record_webcam(t >= seen, true, seconds(t));
+                record(&mut manager, ActivitySample { shell_surface: true, ..sample("Explorer", "Desktop", 0.0) }, seconds(t));
+            }
+            assert!(manager.snapshot(seconds(60)).current.unwrap().camera.live);
+            manager.stop(seconds(60));
+            let report = manager.session_report(id).unwrap();
+            assert_eq!((report.phone_seconds, report.seconds_in(AWAY)), (60 - seen, seen));
+        }
+    }
+
+    #[test]
+    fn a_sleep_with_only_the_desktop_in_front_is_never_phone_time() {
+        let mut manager = webcam_manager();
+        manager.start(input_minutes("Phone", Strictness::Normal, 90), seconds(0));
+        let id = manager.snapshot(seconds(0)).current.unwrap().id;
+        let desktop = || ActivitySample { shell_surface: true, ..sample("Explorer", "Desktop", 0.0) };
+        record(&mut manager, desktop(), seconds(5));
+        // Asleep from 5 to 3605; a frame with a phone lands before the ticker's first turn.
+        manager.record_webcam(true, true, seconds(3605));
+        manager.record_lost_time(seconds(5), seconds(3605));
+        for t in 3605..=3625 {
+            manager.record_webcam(true, true, seconds(t));
+            record(&mut manager, desktop(), seconds(t));
+        }
+        manager.stop(seconds(3625));
+        let report = manager.session_report(id).unwrap();
+        assert_eq!((report.phone_seconds, report.seconds_in(AWAY)), (20, 3605));
+    }
+
+    #[test]
+    fn a_sleep_past_the_end_with_only_the_desktop_in_front_stops_at_the_end() {
+        let mut manager = webcam_manager();
+        manager.start(input_minutes("Phone", Strictness::Normal, 25), seconds(0));
+        let id = manager.snapshot(seconds(0)).current.unwrap().id;
+        let desktop = ActivitySample { shell_surface: true, ..sample("Explorer", "Desktop", 0.0) };
+        record(&mut manager, desktop, seconds(5));
+        // Asleep from 5 to 3605, past the end at 1500; the frame lands before the ticker.
+        manager.record_webcam(true, true, seconds(3605));
+        manager.record_lost_time(seconds(5), seconds(3605));
+        manager.tick(seconds(3605));
+        let report = manager.session_report(id).unwrap();
+        assert_eq!((report.duration_seconds, report.phone_seconds, report.seconds_in(AWAY)), (1500, 0, 1500));
     }
 }

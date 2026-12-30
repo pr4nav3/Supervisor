@@ -5,7 +5,7 @@ export type RuleTarget = "app" | "website";
 /** A browser's own pages (New Tab, settings, files) are "app": the browser itself. */
 type ActivityKind = "app" | "website" | "other_websites";
 export type Strictness = "gentle" | "normal" | "strict";
-type SessionStatus = "idle" | "active" | "paused" | "snoozed";
+type SessionStatus = "active" | "paused" | "snoozed";
 type FocusState = "focused" | "suspicious" | "distracted" | "idle";
 export type Tab = "session" | "settings" | "history";
 export type AppView = "main" | "overlay";
@@ -27,7 +27,6 @@ type VoiceDownloadPhase = "idle" | "checking" | "downloading" | "cancelling" | "
 export type RecordingState = "idle" | "recording" | "recorded" | "error";
 
 export interface CapturePermissions {
-  screen_recording: PermissionState;
   accessibility: PermissionState;
 }
 
@@ -58,7 +57,6 @@ interface FocusSnapshot {
   /** A distraction rule matched, and no exception for this session lifted it. */
   distracting: boolean;
   matched_rule: AppRule | null;
-  seconds_on_current_window: number;
   /** The distraction card is up: past the strictness's nudge time. Its first nudge plays with it. */
   interrupt?: boolean;
   should_nudge: boolean;
@@ -77,11 +75,16 @@ export interface PomodoroStatus {
   moments: number;
 }
 
-/** What the main window, which plays every nudge, tells the distraction card. */
+/** What the main window, which plays every line, tells the cards: first which line it chose for
+ *  a moment (`pending`, before the audio loads; `line` empty when there is none), then whether
+ *  it is speaking. `turn` tells one chosen line from the next. */
 export interface NudgeVoice {
   speaking: boolean;
+  pending?: boolean;
   voice: string;
   line: string;
+  moment: PhraseMoment;
+  turn: number;
   /** The line's audio would not play; the card says so instead of staying silent. */
   failed?: boolean;
 }
@@ -98,9 +101,7 @@ export interface SessionSettings {
 
 interface SessionMetrics {
   focused_seconds: number;
-  distracted_seconds: number;
-  idle_seconds: number;
-  /** Part of distracted_seconds. */
+  /** Time a phone or watch was seen out, counted as distracted. */
   phone_seconds: number;
   nudges: number;
 }
@@ -161,7 +162,6 @@ export interface ReportSpan {
   started_offset_seconds: number;
   seconds: number;
   kind: ActivityKind;
-  activity_key: string;
   label: string;
   state: string;
   /** The session was paused, or on a break, just before this span. */
@@ -169,7 +169,6 @@ export interface ReportSpan {
 }
 
 interface ReportEvent {
-  at_offset_seconds: number;
   kind: string;
   detail: string | null;
 }
@@ -183,8 +182,6 @@ export interface SessionReport {
   duration_seconds: number;
   focus_percent: number;
   focused_seconds: number;
-  distracted_seconds: number;
-  idle_seconds: number;
   phone_seconds: number;
   nudge_count: number;
   longest_stretch_seconds: number;
@@ -213,7 +210,6 @@ export type TrendUnit = "week" | "month";
 /** A calendar month for the share card; `days[i].label` is the day ("2026-10-01"). */
 export interface MonthRecap {
   start: string;
-  end: string;
   focus_seconds: number;
   session_count: number;
   longest_stretch_seconds: number;
@@ -251,11 +247,9 @@ export interface RecapApp {
 
 export interface WeekRecap {
   start: string;
-  end: string;
   focus_seconds: number;
   session_count: number;
   buckets: RecapBucket[];
-  median_stretch_seconds: number;
   longest_stretch_seconds: number;
   recovery_median_seconds: number | null;
   apps: RecapApp[];
@@ -268,14 +262,15 @@ export interface HistoryConfirm {
   bytes?: number | null;
 }
 
-/** What the user must be told about history storage this run, until dismissed. */
+/** What the user must be told about history storage this run, until dismissed. `reason` is a
+ *  short lowercase clause ("the disk is full") that fits after "because". `kept`: settings, rules,
+ *  lines, personalities and names were copied from the damaged file; `sessions`: how many past sessions were. */
 export type StorageNotice =
-  | { kind: "reset"; reason: string; moved_to: string }
+  | { kind: "reset"; moved_to: string; kept: boolean; sessions: "all" | "some" | "none" }
   | { kind: "off"; reason: string }
   | { kind: "failed"; reason: string };
 
 export interface SessionSnapshot {
-  status: SessionStatus;
   settings: SessionSettings;
   current: CurrentSession | null;
   storage_notice: StorageNotice | null;
@@ -295,6 +290,8 @@ export interface RuleEditor {
   siteOn: boolean;
   siteTouched: boolean;
   siteOnTouched: boolean;
+  /** The address the name was, kept as the website when the name then changes to words. */
+  typedAddress?: string;
   app: string;
   appOn: boolean;
   appTouched: boolean;
@@ -352,6 +349,7 @@ export interface VoiceDownloadSnapshot {
   eta_seconds: number | null;
   /** What a running download is doing: a bar that stops still says why. */
   step: "downloading" | "checking" | "unpacking";
+  /** A failed step's plain sentence; empty otherwise. */
   message: string;
   up_to_date: boolean;
   /** Check for updates could not reach the server; `message` says so. */
@@ -408,7 +406,6 @@ export interface RecordedVoice {
 
 export interface WebcamFrame {
   face_in_frame: boolean;
-  present?: boolean;
   phone_in_frame: boolean;
   jpeg?: string;
   error?: string | null;

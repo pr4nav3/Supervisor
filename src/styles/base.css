@@ -190,6 +190,9 @@ select {
 select option {
   background: var(--sv-panel);
   color: var(--sv-ink);
+  /* A size down: the open list is as wide as its longest line, and at the box's own size a long
+     line ran past the box to the edge of its dialog. */
+  font-size: var(--sv-type-3);
 }
 
 select {

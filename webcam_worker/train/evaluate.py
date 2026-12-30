@@ -5,6 +5,11 @@
   python evaluate.py score NAME model.onnx model.pt    writes data/results/NAME.json
   python evaluate.py speed BASE base.onnx NEW new.onnx  times both in turns (idle machine)
   python evaluate.py compare BASE NEW                  prints the pass checks as a table
+  python evaluate.py held NAME model.onnx model.pt     desk-view sets and people holding things: data/results/held-NAME.json
+  python evaluate.py heldcheck STOCK SHIPPED NEW ...   the pass checks for a model that must not take a pen for a phone
+  python evaluate.py presence NAME=model.onnx ...      person found at the app's 0.35 on the desk-view frames
+  python evaluate.py replay NAME@THRESHOLD ...         the reminder rule over the desk test video
+  python evaluate.py operating SHIPPED@THR NAME ...    each model as quiet as the shipped one on desk and proctoring frames
 
 Every threshold is set on the selection set, 3,000 COCO training photos of people with no phone
 that nothing trains on: each model raises as many false alarms there as the shipped one does at
@@ -117,6 +122,15 @@ def score(name: str, onnx: Path, pt: Path) -> dict:
     images, truth = yolo_set(DATA / "cocoval")  # every COCO val photo with a person or a phone
     result["scores"]["cocoval"] = [[t, round(sc, 4), ""] for t, sc in zip(truth, phone_scores(detector, images))]
 
+    result["coco_val_boxes"] = coco_val_boxes(name, pt)
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    (RESULTS / f"{name}.json").write_text(json.dumps(result))
+    print(name, result["coco_val_boxes"])
+    return result
+
+
+def coco_val_boxes(name: str, pt: Path) -> dict:
+    """Person and phone box accuracy on COCO val, from Ultralytics' validator on the .pt weights."""
     from ultralytics import YOLO
 
     metrics = YOLO(str(pt)).val(data=str(DATA / "cocoval" / "data.yaml"), classes=[0, 67], imgsz=640,
@@ -124,15 +138,145 @@ def score(name: str, onnx: Path, pt: Path) -> dict:
                                 exist_ok=True)
     index = {int(c): i for i, c in enumerate(metrics.box.ap_class_index)}
     all_ap = metrics.box.all_ap  # one row per class present, AP at IoU 0.50 ... 0.95
-    result["coco_val_boxes"] = {
-        cls: {"map50_95": round(float(all_ap[index[cid]].mean()), 4), "map50": round(float(all_ap[index[cid]][0]), 4)}
-        for cls, cid in (("person", 0), ("phone", 67))
-    }
+    return {cls: {"map50_95": round(float(all_ap[index[cid]].mean()), 4), "map50": round(float(all_ap[index[cid]][0]), 4)}
+            for cls, cid in (("person", 0), ("phone", 67))}
 
+
+# Judged in the desk view, with people holding things that are not phones (2026-12-22: a pen held at a
+# desk was taken for a phone). Three sets, all scored through the worker's detector:
+#   proctval  the 767 proctoring validation frames (121 with a phone), which set each model's threshold:
+#             as many false alarms on its 646 no-phone frames as the stock model at 0.15;
+#   desk      the 569-frame desk test (data/test/desk);
+#   held      719 pictures of people holding a pen, remote, earbuds case, mug... or a phone (data/held, held.py).
+HELD_SETS = {"proctval": DATA / "sets" / "proctval", "desk": DATA / "test" / "desk", "held": DATA / "held"}
+
+
+def held(name: str, onnx: Path, pt: Path) -> None:
+    detector = UltralyticsYoloDetector(onnx, phone_score=0.05, person_score=0.99, threads=4, device="cpu")
+    result: dict = {"name": name, "onnx": str(onnx), "scores": {}}
+    for key, root in HELD_SETS.items():
+        images, truth, kinds = image_set(root)
+        result["scores"][key] = [[t, round(sc, 4), k] for t, sc, k in zip(truth, phone_scores(detector, images), kinds)]
+    result["coco_val_boxes"] = coco_val_boxes(f"held-{name}", pt)
     RESULTS.mkdir(parents=True, exist_ok=True)
-    (RESULTS / f"{name}.json").write_text(json.dumps(result))
+    (RESULTS / f"held-{name}.json").write_text(json.dumps(result))
     print(name, result["coco_val_boxes"])
-    return result
+
+
+def held_check(stock_name: str, shipped_name: str, names: list[str]) -> None:
+    """Pass checks: desk phones caught at least as many as the shipped model when both raise the same
+    number of desk false alarms; held look-alikes taken for phones no more often than by the stock model at
+    0.15; person box accuracy on COCO val within half a point of the stock model's."""
+    runs = {n: json.loads((RESULTS / f"held-{n}.json").read_text()) for n in [stock_name, shipped_name, *names]}
+    budget = false_alarms(runs[stock_name]["scores"]["proctval"], SHIPPED_THRESHOLD)
+    grid = [round(0.01 * i, 2) for i in range(5, 96)]
+    thr = {n: next((t for t in grid if false_alarms(r["scores"]["proctval"], t) <= budget), grid[-1]) for n, r in runs.items()}
+    thr[stock_name] = SHIPPED_THRESHOLD
+
+    def desk_at_matched(r: dict, fa: int) -> float:
+        """Desk recall at the lowest threshold with no more than `fa` desk false alarms."""
+        desk = r["scores"]["desk"]
+        t = next(t for t in [round(0.005 * i, 3) for i in range(2, 200)] if sum(1 for p, s, _ in desk if not p and s >= t) <= fa)
+        return at(desk, t)["recall"]
+
+    held_neg = lambda r, t: [row for row in r["scores"]["held"] if not row[0] and row[1] >= t]
+    ship = runs[shipped_name]
+    ship_fa = sum(1 for p, s, _ in ship["scores"]["desk"] if not p and s >= thr[shipped_name])
+    stock_held = len(held_neg(runs[stock_name], SHIPPED_THRESHOLD))
+    person_floor = runs[stock_name]["coco_val_boxes"]["person"]["map50_95"] - 0.005
+    kinds = sorted({row[2] for row in ship["scores"]["held"] if not row[0]}, key=lambda k: -sum(1 for row in ship["scores"]["held"] if row[2] == k))
+    print(f"| Model | threshold | desk caught / false alarms | desk caught at {ship_fa} desk false alarms | held phones caught | "
+          f"held look-alikes taken for phones | " + " | ".join(kinds) + " | person mAP50-95 | pass |")
+    print("|" + "---|" * (8 + len(kinds)))
+    for n, r in runs.items():
+        t = thr[n]
+        desk = r["scores"]["desk"]
+        caught, fa = sum(1 for p, s, _ in desk if p and s >= t), sum(1 for p, s, _ in desk if not p and s >= t)
+        matched = desk_at_matched(r, ship_fa)
+        looks = held_neg(r, t)
+        by_kind = [f"{sum(1 for row in looks if row[2] == k)}/{sum(1 for row in r['scores']['held'] if row[2] == k)}" for k in kinds]
+        person = r["coco_val_boxes"]["person"]["map50_95"]
+        checks = (matched >= desk_at_matched(ship, ship_fa), len(looks) <= stock_held, person >= person_floor)
+        print(f"| {n} | {t} | {caught} / {fa} | {matched} | {at(r['scores']['held'], t)['recall']} | {len(looks)} | "
+              + " | ".join(by_kind) + f" | {person} | {'PASS' if all(checks) else 'fail ' + ''.join('x' if not c else '.' for c in checks)} |")
+    print(f"\nThresholds give at most {round(budget * 646)} false alarms on the 646 proctoring no-phone frames (stock at 0.15). "
+          f"Checks in 'fail' order: desk, held, person (x = failed).")
+
+
+def operating(shipped: str, names: list[str]) -> None:
+    """Each model at the lowest threshold (0.01 steps) at which it raises no more false alarms than the
+    shipped model at its PHONE_SCORE (SHIPPED as NAME@THRESHOLD) on both the desk test and the proctoring
+    validation frames, and what it then does: desk phones, pens and other held look-alikes, the reminder rule."""
+    base, base_thr = shipped.rsplit("@", 1)
+    runs = {n: json.loads((RESULTS / f"held-{n}.json").read_text()) for n in [base, *names]}
+    fa = lambda r, k, t: sum(1 for p, s, _ in r["scores"][k] if not p and s >= t)
+    budget = {k: fa(runs[base], k, float(base_thr)) for k in ("desk", "proctval")}
+    print(f"| Model | threshold | desk caught (195) | desk / proctoring false alarms (374 / 646) | held look-alikes (417) | pens (149) | person mAP50-95 |\n|---|---|---|---|---|---|---|")
+    picked = []
+    for n, r in runs.items():
+        t = float(base_thr) if n == base else next(
+            (t for t in [round(0.01 * i, 2) for i in range(5, 96)] if all(fa(r, k, t) <= budget[k] for k in budget)), 0.95)
+        held_fa = [row for row in r["scores"]["held"] if not row[0] and row[1] >= t]
+        caught = sum(1 for p, s, _ in r["scores"]["desk"] if p and s >= t)
+        print(f"| {n} | {t} | {caught} ({caught / 195:.1%}) | {fa(r, 'desk', t)} / {fa(r, 'proctval', t)} | {len(held_fa)} | "
+              f"{sum(1 for row in held_fa if row[2] == 'pen')} | {r['coco_val_boxes']['person']['map50_95']} |")
+        picked.append(f"{n}@{t}")
+    print()
+    replay(picked)
+
+
+def replay(runs: list[str]) -> None:
+    """The app's reminder rule (3 of 5 frames on, 2 clear off; labels.py) run over the desk test in video
+    order, one frame a tick (frames are every 10th of a 30 fps video, about 3 a second, between the app's
+    2 idle and 5 burst). An episode is a run of frames with a phone; caught if the reminder is on during
+    it. A false switch-on is the reminder turning on at a frame with no phone. RUNS are
+    NAME@THRESHOLD over data/results/held-NAME.json. One five-minute video: read the counts, not decimals."""
+    sys.path.insert(0, str(HERE.parent))
+    from labels import Hysteresis
+
+    for run in runs:
+        name, threshold = run.rsplit("@", 1)
+        rows = json.loads((RESULTS / f"held-{name}.json").read_text())["scores"]["desk"]
+        rule = Hysteresis(window=5, on_threshold=3, off_clear=2)
+        on = [rule.update(score >= float(threshold)) for _, score, _ in rows]
+        truth = [r[0] for r in rows]
+        episodes, start = [], None
+        for i, t in enumerate(truth + [0]):
+            if t and start is None:
+                start = i
+            if not t and start is not None:
+                episodes.append((start, i))
+                start = None
+        long = [(a, b) for a, b in episodes if b - a >= 3]  # three frames, a second of video, as in November
+        caught = lambda eps: sum(1 for a, b in eps if any(on[a:b]))
+        false_on = sum(1 for i in range(1, len(on)) if on[i] and not on[i - 1] and not truth[i])
+        print(f"{name:24} thr {threshold}: episodes caught {caught(episodes)}/{len(episodes)} "
+              f"(1 s+: {caught(long)}/{len(long)}), on with no phone {sum(1 for o, t in zip(on, truth) if o and not t)} frames, "
+              f"false switch-ons {false_on}")
+
+
+def presence(models: list[str]) -> None:
+    """Person found at the app's PERSON_SCORE (0.35) on the desk-view frames, where the app uses person
+    boxes to tell that someone is at the desk. Truth: YOLO26x sees a person at 0.5 (data/yolo26x.onnx,
+    `heldscore.py export-teacher`); the COCO person mAP check is about people photos the app never sees.
+    MODELS are NAME=model.onnx."""
+    from detectors import PERSON_CLASS
+
+    def people(onnx: Path, score: float) -> dict:
+        det = UltralyticsYoloDetector(onnx, phone_score=0.99, person_score=score, threads=4, device="cpu")
+        return {k: [any(b.class_id == PERSON_CLASS for b in det.detect(cv2.imread(str(p)))) for p in image_set(HELD_SETS[k])[0]]
+                for k in ("desk", "proctval")}
+
+    truth = people(DATA / "yolo26x.onnx", 0.5)
+    print("| Model | desk: person found / missed / found with none there | proctoring val: same |\n|---|---|---|")
+    for name, onnx in (m.split("=", 1) for m in models):
+        found = people(Path(onnx), 0.35)
+        cells = []
+        for k in ("desk", "proctval"):
+            t, f = truth[k], found[k]
+            hit = sum(a and b for a, b in zip(t, f))
+            cells.append(f"{hit}/{sum(t)} ({hit / sum(t):.1%}) / {sum(a and not b for a, b in zip(t, f))} / {sum(b and not a for a, b in zip(t, f))}")
+        print(f"| {name} | " + " | ".join(cells) + " |")
 
 
 def select(weights: list[str]) -> None:
@@ -247,6 +391,16 @@ def main() -> int:
         speed(sys.argv[2], Path(sys.argv[3]), sys.argv[4], Path(sys.argv[5]))
     elif len(sys.argv) == 4 and sys.argv[1] == "compare":
         compare(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 5 and sys.argv[1] == "held":
+        held(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))
+    elif len(sys.argv) >= 3 and sys.argv[1] == "operating":
+        operating(sys.argv[2], sys.argv[3:])
+    elif len(sys.argv) >= 3 and sys.argv[1] == "replay":
+        replay(sys.argv[2:])
+    elif len(sys.argv) >= 3 and sys.argv[1] == "presence":
+        presence(sys.argv[2:])
+    elif len(sys.argv) >= 4 and sys.argv[1] == "heldcheck":
+        held_check(sys.argv[2], sys.argv[3], sys.argv[4:])
     else:
         print(__doc__)
         return 2

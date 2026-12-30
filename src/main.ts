@@ -2,13 +2,14 @@ import "./styles.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  AppRule, CurrentSession, NudgeVoice, PhraseLibraryState, SessionSettings, SessionSnapshot,
+  AppRule, CurrentSession, NudgeVoice, PhraseLibraryState, SessionSnapshot,
   SessionSummary, StorageNotice, Strictness, Tab, WebcamFrame,
 } from "./core/types";
-import { app, appView, composing, errorText, escapeHtml, showFeedback } from "./core/dom";
+import { dayKey } from "./core/format";
+import { app, appView, composing, errorText, escapeHtml, showFeedback, showProblem } from "./core/dom";
 import {
   activeTab, clearLastError, draft, history, knownHistoryIds, lastError, setActiveTab, setAppNames,
-  setHistory, setLastError, setLastSessionId, setSettings, setSettingsView, setSiteNames,
+  setHistory, setLastError, setLastSessionId, setSettingsView, setSiteNames,
   setSnapshot, setTheme, settings, settingsView, snapshot, theme,
 } from "./core/state";
 import {
@@ -23,9 +24,9 @@ import {
   stopWebcamPreview, webcamAction,
 } from "./screens/webcam";
 import {
-  distractionDismissedFor, distractionIsActive, distractionLatchKey, momentCardActive,
-  momentShownAt, overlayAction, overlayMoreOpen, overlayPlacement, renderInterruptVoice,
-  renderOverlay, setOverlayMoreOpen, setOverlayVoice, syncOverlayPlacement,
+  distractionDismissedFor, distractionIsActive, distractionLatchKey,
+  overlayAction, overlayMayDraw, overlayMoreOpen, overlayPlacement, overlayVoiceArrived,
+  renderOverlay, setOverlayMoreOpen, syncOverlayPlacement,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -47,15 +48,15 @@ import {
   toneMenuOpen, toneRename,
 } from "./screens/lines";
 import {
-  announceNudge, bindVoicePreview, bindVoiceWaveforms, closeRecordingDialog, dismissDownloadModal,
-  dismissVoiceInfo, ensureSelectedVoice, fitVoiceCardNames, modelDeleteOpen, normalizeStoredVoiceId,
+  announceNudge, bindVoicePreview, bindVoiceWaveforms, dismissDownloadModal,
+  dismissVoiceInfo, ensureSelectedVoice, fitVoiceCardNames, leaveRecording, modelDeleteOpen, normalizeStoredVoiceId,
   nudgeAudio, paintPlayingClip, paintVoiceLayer, recordedVoice, recordingOpen, refreshVoiceDownload,
   refreshVoiceStatus, renderVoiceDialogs, setModelDeleteOpen, setVoiceDeleteTargetId,
   setVoiceDialog, voiceAction, voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload,
   voiceError, voiceInfoId,
 } from "./screens/voice";
 import {
-  animateOnArrival, appEdit, appEditTitle, closeWeekPicker, fitShareStats, historyAction,
+  animateOnArrival, appEdit, appEditTitle, arriveAtWeek, closeWeekPicker, fitShareStats, historyAction,
   historyConfirm, historySearch, historyView, historyWeek, historyWeekStart, noteNewHistory,
   openHistoryReport, paintModalLayer, paintWeekPicker, refreshHistoryWeek, renderHistory,
   renderModalLayer, saveAppEdit, scheduleHistorySearch, sessionReport, setAppEdit,
@@ -78,6 +79,7 @@ window.addEventListener("storage", (event) => {
   }
   setTheme(event.newValue === "dark" ? "dark" : "light");
   document.documentElement.dataset.theme = theme;
+  windowPainted();
   bindVoiceWaveforms();
 });
 window.addEventListener("keydown", (event) => {
@@ -93,19 +95,15 @@ document.addEventListener("visibilitychange", () => {
 });
 let historyHydrated = false;
 let paintedViewKey = "";
-/** History's data is loading after a tab switch; the poll leaves the page to that one draw. */
-let historyArriving = false;
 
-/** The main window's own startup reads: settings, history, rules and lines, and the practice
- *  or first run left over from last time. */
+/** The main window's own startup reads: history, rules and lines, and the practice or first run
+ *  left over from last time. Settings come with the first snapshot. */
 async function loadMainState(): Promise<void> {
-  const [loadedSettings, loadedHistory, loadedRules, loadedPhraseLibrary] = await Promise.all([
-    invoke<SessionSettings>("get_settings"),
+  const [loadedHistory, loadedRules, loadedPhraseLibrary] = await Promise.all([
     invoke<SessionSummary[]>("get_history"),
     invoke<AppRule[]>("get_rules"),
     invoke<PhraseLibraryState>("get_phrase_library"),
   ]);
-  setSettings(loadedSettings);
   setHistory(loadedHistory);
   setPermanentRules(loadedRules);
   // Only the chips read these; without them each rule shows under its own name.
@@ -131,9 +129,13 @@ async function loadMainState(): Promise<void> {
   });
   void refreshCaptureAccess();
   // Coming back from System Settings is when a permission changes.
-  window.addEventListener("focus", () => void refreshCaptureAccess());
-  draft.strictness = loadedSettings.default_strictness;
-  draft.voiceId = normalizeStoredVoiceId(loadedSettings.voice_profile);
+  window.addEventListener("focus", () => {
+    void refreshCaptureAccess();
+    // Idle, nothing polls: a window left open overnight still shows yesterday.
+    if (!editorIsOpen() && !typingInField() && viewKey() !== paintedViewKey) {
+      render();
+    }
+  });
   // A practice the app closed on: never offered as a report, ended and removed now.
   const stalePractice = Number(localStorage.getItem(PRACTICE_KEY) ?? "0");
   if (stalePractice) {
@@ -180,7 +182,7 @@ async function init(): Promise<void> {
     await listen<WebcamFrame>("webcam-frame", (event) => {
       applyWebcamFrame(event.payload);
     });
-    // A rule saved elsewhere (the timer window's Always allow or block) must reach this copy.
+    // A rule added elsewhere (the timer window's Add to distractions) must reach this copy.
     // Only this window writes chip names, so they are not re-read here: a read that landed before
     // this window's own save finished would show a renamed chip under its old name.
     await listen("rules-changed", async () => {
@@ -212,7 +214,7 @@ async function init(): Promise<void> {
       await refreshSnapshotNow();
       void playSessionOver();
     });
-    // Quit from the tray with a session running: ask first.
+    // Quit (the tray, the main window's X or Cmd-Q) with a session running: ask first.
     await listen("quit-requested", () => {
       setQuitConfirmOpen(true);
       paintModalLayer();
@@ -234,54 +236,53 @@ async function init(): Promise<void> {
     // A card due while this window is hidden: its own 1 s timer is throttled, the push is not.
     // Idle, this window doesn't poll: a session starting is a push too.
     for (const name of ["session-start", "session-nudge", "session-moment"]) {
-      await listen(name, async () => {
-        await refreshSnapshotNow();
-        render();
-      });
+      await listen(name, () => refreshSnapshotNow());
     }
-    await listen<NudgeVoice>("nudge-voice", (event) => {
-      setOverlayVoice({ ...event.payload, at: Date.now() });
-      const moment = momentCardActive(snapshot?.current ?? null);
-      if (!moment && !distractionIsActive()) {
-        return;
-      }
-      // Speaking or done: swap the voice row alone, so the card's own entrance (a new tomato
-      // dropping in) doesn't replay. The row's first appearance needs the card rebuilt.
-      const row = document.querySelector(".interrupt-voice");
-      const html = moment ? renderInterruptVoice(momentShownAt) : renderInterruptVoice();
-      if (!row || !html.trim()) {
-        render();
-        return;
-      }
-      const holder = document.createElement("div");
-      holder.innerHTML = html;
-      const next = holder.firstElementChild;
-      if (next) {
-        row.replaceWith(next);
-        bindEvents(next);
-      }
-    });
+    await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
   }
   await refreshSnapshot();
   historyHydrated = true;
+  if (appView === "overlay") {
+    windowPainted();
+  }
 
   if (appView === "main") {
     // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
     // with its data. That is the first frame worth showing.
-    void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).then(() => {
+    void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).catch(showFailure).then(() => {
       render();
-      windowPainted();
+      showOnceOnScreen();
     });
+    // Not waited for: History's week, read ahead so arriving there draws it at once.
+    void refreshHistoryWeek(false);
     void refreshVoiceDownload();
   }
 }
 
-/** The main window starts hidden, so launch never shows an empty frame: it is shown once the
- *  frame just drawn is on its way to the screen. Also gives the window the theme's colour. */
+/** Gives the window the theme's colour, which shows wherever the page hasn't drawn yet (a window
+ *  growing), and shows the main window the first time. */
 function windowPainted(): void {
-  if (appView === "main") {
-    requestAnimationFrame(() => void invoke("window_painted", { dark: theme === "dark" }).catch(() => {}));
+  void invoke("window_painted", { dark: theme === "dark" }).catch(() => {});
+}
+
+/** The main window starts out of sight, so launch never shows an empty frame: it is shown once
+ *  the frame just drawn is on the screen. Animation frames can't tell when that is (out of sight
+ *  they run ahead of the frames reaching the screen), so the brand heading, new in every render,
+ *  carries `elementtiming`: its entry comes once the frame it is in has been presented. Without
+ *  element timing (WebKit), the next animation frame. */
+function showOnceOnScreen(): void {
+  if (!PerformanceObserver.supportedEntryTypes.includes("element")) {
+    requestAnimationFrame(windowPainted);
+    return;
   }
+  new PerformanceObserver((list, observer) => {
+    // A heading a later render replaced is no longer connected; its frame is out of date.
+    const entries = list.getEntries() as (PerformanceEntry & { element: Element | null })[];
+    if (entries.some((entry) => entry.element?.isConnected)) {
+      observer.disconnect();
+      windowPainted();
+    }
+  }).observe({ type: "element" });
 }
 
 /** Takes a snapshot in, from the poll or from a command's reply. A session that just ended
@@ -292,6 +293,18 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   // A session ending adds to History: read it before taking in the snapshot that shows the end.
   if (appView === "main" && snapshot?.current && snapshot.current.id !== next.current?.id) {
     await refreshHistory();
+    // And History's week, so the next arrival there draws it with the session at once.
+    void refreshHistoryWeek(false);
+  }
+  // The first snapshot brings the saved settings: the start screen begins from them.
+  if (appView === "main" && !snapshot) {
+    draft.strictness = next.settings.default_strictness;
+    draft.voiceId = normalizeStoredVoiceId(next.settings.voice_profile);
+  }
+  // SQLite can hand a deleted id (the practice's) to a new session, whose report must still open.
+  if (next.current && snapshot && next.current.id !== snapshot.current?.id) {
+    knownHistoryIds.delete(next.current.id);
+    practiceIds.delete(next.current.id);
   }
   setSnapshot(next);
   if (next.current) {
@@ -312,6 +325,7 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
     setPracticeQuietUntil(Date.now() + 5000);
     if (run.caught) {
       setFirstRunStep("done");
+      localStorage.setItem(FIRST_RUN_KEY, "1");
     }
     void discardPractice(run.id);
   }
@@ -336,6 +350,9 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   return false;
 }
 
+/** What the last snapshot read failed with, "" once one worked. */
+let pollError = "";
+
 export async function refreshSnapshotNow(): Promise<void> {
   try {
     const next = await invoke<SessionSnapshot>("get_session_snapshot");
@@ -344,16 +361,17 @@ export async function refreshSnapshotNow(): Promise<void> {
     }
     if (appView === "main") {
       ensureSelectedVoice();
-      if (activeTab === "history" && history[0] && !knownHistoryIds.has(history[0].id)) {
-        knownHistoryIds.add(history[0].id);
-        void refreshTrends(false);
-        void refreshHistoryWeek();
-      }
     }
     historyHydrated = true;
-    setLastError("");
+    // Only the poll's own error goes: another stays until its step is tried again or left. The
+    // timer window shows an error once, as a toast; cleared here, the same one can show again.
+    if (lastError === pollError || appView === "overlay") {
+      setLastError("");
+    }
+    pollError = "";
   } catch (error) {
-    setLastError(errorText(error));
+    pollError = errorText(error);
+    setLastError(pollError);
   }
 
   const webcamOpen = appView === "main" && activeTab === "settings" && settingsView === "webcam";
@@ -361,7 +379,7 @@ export async function refreshSnapshotNow(): Promise<void> {
     const current = snapshot?.current ?? null;
     // While something is being edited or typed into, only paint in place. The rebuild
     // waits for the next tick after the editor closes or the field loses focus.
-    if (editorIsOpen() || typingInField() || historyArriving || viewKey() === paintedViewKey) {
+    if (editorIsOpen() || typingInField() || viewKey() === paintedViewKey) {
       paintLive(current);
     } else {
       render();
@@ -446,7 +464,7 @@ function closeTopLayer(): void {
     return;
   }
   if (recordingOpen) {
-    void closeRecordingDialog();
+    leaveRecording();
     return;
   }
   if (sessionRulesOpen) {
@@ -479,8 +497,7 @@ function closeTopLayer(): void {
     setHistoryView("list");
     setSessionReport(null);
     setHistoryConfirm(null);
-    animateOnArrival("history");
-    void refreshHistoryWeek();
+    void arriveAtWeek().catch(showFailure);
     return;
   }
   if (weekPickerOpen) {
@@ -581,6 +598,8 @@ function viewKey(): string {
   const current = snapshot?.current ?? null;
   return [
     appView,
+    // Home's date, note and calendar turn over at midnight.
+    dayKey(new Date()),
     activeTab,
     settingsView,
     historyView,
@@ -648,14 +667,28 @@ function paintLive(current: CurrentSession | null): void {
     });
 }
 
+/** The timer window's last error already shown as a toast. */
+let toastedError = "";
+
 export function render(): void {
   const current = snapshot?.current ?? null;
   const ui = captureUiState();
   if (appView === "overlay") {
-    app.innerHTML = renderOverlay(current);
+    const page = renderOverlay(current);
+    if (!overlayMayDraw()) {
+      return;
+    }
+    app.innerHTML = page;
     bindEvents();
     syncOverlayPlacement(current);
     restoreUiState(ui);
+    // This window has no banner: an error shows once as a toast.
+    if (lastError !== toastedError) {
+      toastedError = lastError;
+      if (lastError) {
+        showProblem(lastError);
+      }
+    }
     paintedViewKey = viewKey();
     reconcilePolling();
     return;
@@ -667,7 +700,7 @@ export function render(): void {
     <div class="app-shell">
       <header class="topbar">
         <div>
-          <h1 class="brand">${EYE_SVG}Supervisor</h1>
+          <h1 class="brand" elementtiming="brand">${EYE_SVG}Supervisor</h1>
         </div>
         <div class="topbar-status">
           ${current ? `<button class="status-chip" type="button" data-tab="session">${escapeHtml(statusChip(current))}</button>` : renderStreakChip()}
@@ -721,19 +754,24 @@ export function render(): void {
   reconcilePolling();
 }
 
-/** History storage trouble, in a sentence, with what it means for this session. */
+const KEPT_SESSIONS = {
+  all: "Your past sessions were kept, though some may be missing their timeline.",
+  some: "Some past sessions couldn't be read. The others were kept, though some may be missing their timeline.",
+  none: "Past sessions could not be kept.",
+};
+
+/** History storage trouble, in plain sentences, with what it means for this session. */
 function renderStorageNotice(notice: StorageNotice | null): string {
   if (!notice) {
     return "";
   }
   const text =
     notice.kind === "reset"
-      ? `Supervisor couldn't open its history, so it started a fresh one. The old file is kept at ${notice.moved_to}.`
+      ? `Supervisor's history file was damaged, so it started a fresh one. ${KEPT_SESSIONS[notice.sessions]} ${notice.kept ? "Your settings, rules, lines and personalities were kept." : "Your settings, rules, lines and personalities could not be recovered."} The old file is kept at ${notice.moved_to}.`
       : notice.kind === "off"
-        ? "History isn't being saved right now. Sessions still run; they just won't be kept."
-        : "Saving to history failed. The timer keeps running, but this session may be missing from History.";
-  // The database's own words on their own line, so the sentence reads well.
-  return `<section class="notice notice-storage"><span>${escapeHtml(text)}<br><small>${escapeHtml(notice.reason)}</small></span><button class="small-button" type="button" data-action="dismiss-storage-notice">Dismiss</button></section>`;
+        ? `History isn't being saved right now because ${notice.reason}. Sessions still run; they just won't be kept.`
+        : `Saving to history failed because ${notice.reason}. The timer keeps running, but this session may be missing from History.`;
+  return `<section class="notice notice-storage"><span>${escapeHtml(text)}</span><button class="small-button" type="button" data-action="dismiss-storage-notice">Dismiss</button></section>`;
 }
 window.addEventListener("resize", () =>
   requestAnimationFrame(() => {
@@ -809,15 +847,9 @@ document.addEventListener("click", (event) => {
       setRuleEditor(null);
     }
     closeWeekPicker();
-    if (next === "history") {
-      // Fresh data first, then one draw: a second draw mid-rise would snap the bars to full height.
-      historyArriving = true;
-      void Promise.all([refreshTrends(false), refreshHistoryWeek(false)]).then(() => {
-        historyArriving = false;
-        if (activeTab === "history") {
-          render();
-        }
-      });
+    // A report or Trends left open draws from what it showed; the week is read again.
+    if (next === "history" && historyView === "list") {
+      void arriveAtWeek().catch(showFailure);
     } else {
       render();
     }
@@ -831,7 +863,7 @@ document.addEventListener("click", (event) => {
   }
   const rule = target.closest<HTMLButtonElement>("[data-rule-action]");
   if (rule) {
-    void handleRuleAction(rule);
+    void handleRuleAction(rule).catch(showFailure);
   }
   const flip = target.closest<HTMLButtonElement>("[data-stat-flip]");
   if (flip) {
@@ -1014,7 +1046,14 @@ export async function runAction(action: string, source?: HTMLElement): Promise<v
     historyAction(action, source),
     sessionAction(action, source),
     homeAction(action, source),
-  ]);
+  ]).catch(showFailure);
+}
+
+/** A handler that threw: the error banner says so (a toast in the timer window). */
+function showFailure(error: unknown): void {
+  console.error(error);
+  setLastError(errorText(error));
+  render();
 }
 
 function tabButton(tab: Tab, text: string): string {

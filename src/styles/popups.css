@@ -12,7 +12,6 @@
   width: min(980px, 100%);
   max-height: calc(100vh - 36px);
   overflow: auto;
-  background: var(--sv-panel);
 }
 
 .modal-head {

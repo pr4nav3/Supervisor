@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SessionSettings, Strictness } from "../core/types";
-import { errorText, escapeHtml, label, showFeedback, toggle } from "../core/dom";
+import { errorText, escapeHtml, label, showFeedback, showProblem, toggle } from "../core/dom";
 import {
   draft, lastError, setLastError, setSettings, setSettingsView, settings, settingsView, theme,
 } from "../core/state";
@@ -65,7 +65,9 @@ async function runAppUpdate(action: "check-app-update" | "install-app-update"): 
     setLastError("");
   } catch (error) {
     updateStep = "";
+    // The banner is above the page, out of sight from this card. It stays for Report a problem.
     setLastError(errorText(error));
+    showProblem(errorText(error));
   }
   render();
 }
@@ -90,6 +92,7 @@ async function openProblemForm(): Promise<void> {
     await invoke("open_problem_form", { url });
   } catch (error) {
     setLastError(errorText(error));
+    showProblem(errorText(error));
     render();
   }
 }
@@ -114,8 +117,8 @@ export function renderSettings(): string {
             </select>
           </label>
           <label class="default-control">
-            <strong>Show session timer</strong>
-            ${toggle("status-window-enabled", settings.status_window_enabled, "Show session timer")}
+            <strong>Session timer</strong>
+            ${toggle("status-window-enabled", settings.status_window_enabled, "Session timer")}
           </label>
           <small class="field-help">Strictness is ${STRICTNESS_HELP.charAt(0).toLowerCase()}${STRICTNESS_HELP.slice(1)}</small>
           <small class="field-help">The session timer is the small window in the top right corner while a session runs.</small>
@@ -184,7 +187,7 @@ export async function updateDefaultStrictness(default_strictness: Strictness): P
 
 export async function updateStatusWindowEnabled(enabled: boolean): Promise<void> {
   if (await invokeSnapshot("set_status_window_enabled", { enabled }, false)) {
-    showFeedback(enabled ? "Session timer shown" : "Session timer hidden");
+    showFeedback(enabled ? "Session timer on" : "Session timer off");
   }
 }
 
@@ -212,8 +215,9 @@ export async function settingsAction(action: string): Promise<void> {
 
   if (action === "open-voice-settings") {
     setSettingsView("voice");
-    await refreshVoiceStatus(false);
+    // Drawn from the status already read; it repaints in place when the fresh one answers.
     render();
+    await refreshVoiceStatus();
     return;
   }
 

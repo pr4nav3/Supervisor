@@ -1,14 +1,14 @@
 use crate::activity::{ActivitySample, Bounds, BrowserRead, CapturePermissions};
-use crate::app_identity::{host_script, host_script_label, is_shared_host, windows_identity, VersionNames};
+use crate::app_identity::{file_stem, host_script, host_script_label, is_shared_host, windows_identity, VersionNames};
 use crate::website::is_browser;
 use super::activity_normalize::{
-    app_label, app_name_from_process_path, classify_foreground_surface, is_inside_dir,
+    app_label, app_name_from_process_path, classify_foreground_surface, is_inside_dir, main_program,
     normalize_title_for_browser, ForegroundDisposition,
     RawForegroundIdentity,
 };
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
@@ -38,9 +38,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumChildWindows, GetAncestor,
-    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindow, GetWindowRect,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetShellWindow, GetWindow, GetWindowRect,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RegisterClassW,
-    DEVICE_NOTIFY_WINDOW_HANDLE, GA_PARENT, GW_OWNER, GUITHREADINFO, HWND_MESSAGE, MSG,
+    DEVICE_NOTIFY_WINDOW_HANDLE, GA_PARENT, GA_ROOTOWNER, GW_OWNER, GUITHREADINFO, HWND_MESSAGE, MSG,
     PBT_POWERSETTINGCHANGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_POWERBROADCAST, WNDCLASSW,
 };
 
@@ -65,14 +65,10 @@ pub(super) fn running_app_labels(keys: &[String]) -> HashMap<String, String> {
         loop {
             let end = entry.szExeFile.iter().position(|&unit| unit == 0).unwrap_or(entry.szExeFile.len());
             let exe = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            let key = std::path::Path::new(&exe)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or(&exe)
-                .to_lowercase();
+            let key = file_stem(&exe).to_lowercase();
             if wanted.contains(key.as_str()) && !labels.contains_key(&key) {
                 if let Some(path) = query_process_path(entry.th32ProcessID) {
-                    let label = cached_app_label(&path, &key, entry.th32ProcessID);
+                    let label = cached_program(&path, &key, entry.th32ProcessID).label;
                     labels.insert(key, label);
                 }
             }
@@ -95,17 +91,10 @@ pub fn capture_current(
     // Asked first so the listener is running from the first sample, whatever is in front.
     let display_off = display_off();
 
-    let hwnd = unsafe { GetForegroundWindow() };
+    let hwnd = front_window();
     if hwnd.0.is_null() {
         return Err("no foreground window".to_string());
     }
-
-    // A foreground window nobody can see (cloaked while a packaged app switches, minimized
-    // with its button, or hidden: Arc's sign-in does this) is like the desktop: the window
-    // the user came from keeps the time, instead of writing the minutes off as unknown.
-    let unseen = is_cloaked(hwnd)
-        || unsafe { IsIconic(hwnd) }.as_bool()
-        || !unsafe { IsWindowVisible(hwnd) }.as_bool();
 
     let window_class = class_name(hwnd);
     let raw_title = read_wide_string(|buffer| unsafe { GetWindowTextW(hwnd, buffer) });
@@ -135,14 +124,25 @@ pub fn capture_current(
             .and_then(|dir| dir.strip_suffix("\\SystemApps"))
             .is_some_and(|windows| is_inside_dir(&process_path, &format!("{windows}\\System32"))),
         display_off,
+        unseen: !on_screen(hwnd),
     });
 
-    let shell_surface = unseen || match disposition {
+    let shell_surface = match disposition {
         ForegroundDisposition::NoSample => {
             return Err("foreground surface is not classifiable".to_string());
         }
-        ForegroundDisposition::ShellSurface => true,
-        ForegroundDisposition::Sample => false,
+        ForegroundDisposition::ShellSurface => {
+            let last = HWND(LAST_WINDOW.load(Ordering::Relaxed) as *mut c_void);
+            if left_for_the_desktop(&GONE_SAMPLES, !last.0.is_null() && !on_screen(last)) {
+                return desktop_sample(captured_at, permissions, idle_seconds);
+            }
+            true
+        }
+        ForegroundDisposition::Sample => {
+            LAST_WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+            GONE_SAMPLES.store(0, Ordering::Relaxed);
+            false
+        }
     };
 
     Ok(build_sample(
@@ -157,6 +157,61 @@ pub fn capture_current(
         raw_title,
         shell_surface,
     ))
+}
+
+/// The window in front. A browser's own bubble (profiles, site information, tab search) or file
+/// dialog is a window of its own with no address bar, so it stands for the browser window it
+/// belongs to. The dialog runs in another process of the same program.
+fn front_window() -> HWND {
+    let front = unsafe { GetForegroundWindow() };
+    let owner = unsafe { GetAncestor(front, GA_ROOTOWNER) };
+    let browser_like = |hwnd| matches!(class_name(hwnd).as_str(), "Chrome_WidgetWin_1" | "MozillaWindowClass");
+    let (owner_id, front_id) = (window_process_id(owner), window_process_id(front));
+    let stands_for_owner = !owner.0.is_null()
+        && owner != front
+        && browser_like(owner)
+        && (owner_id == front_id
+            || query_process_path(owner_id).is_some_and(|path| query_process_path(front_id) == Some(path)))
+        && on_screen(owner);
+    if stands_for_owner { owner } else { front }
+}
+
+/// The last real window in front, and for how many samples in a row it has been gone while shell
+/// UI is in front.
+static LAST_WINDOW: AtomicIsize = AtomicIsize::new(0);
+static GONE_SAMPLES: AtomicU32 = AtomicU32::new(0);
+
+/// Shell UI stands in for the window the user came from only while that window is there. Once
+/// it is closed or minimized the desktop is what is in front: YouTube closed must not go on
+/// counting, or bring a reminder. Three samples, because windows blink out during a switch.
+fn left_for_the_desktop(gone_samples: &AtomicU32, gone: bool) -> bool {
+    if !gone {
+        gone_samples.store(0, Ordering::Relaxed);
+        return false;
+    }
+    gone_samples.fetch_add(1, Ordering::Relaxed) >= 2
+}
+
+/// The desktop as itself: Windows Explorer, the program that draws it.
+fn desktop_sample(
+    captured_at: String,
+    permissions: CapturePermissions,
+    idle_seconds: Option<f64>,
+) -> Result<ActivitySample, String> {
+    let desktop = unsafe { GetShellWindow() };
+    let process_id = window_process_id(desktop);
+    let process_path = query_process_path(process_id).ok_or("the desktop could not be identified")?;
+    let exe_name = file_name_from_path(&process_path);
+    Ok(build_sample(captured_at, permissions, idle_seconds, desktop, process_id, process_path,
+        exe_name, class_name(desktop), String::new(), false))
+}
+
+/// Whether anyone can see the window: open, not minimized, and not cloaked (another virtual
+/// desktop, a packaged app switching).
+fn on_screen(hwnd: HWND) -> bool {
+    !is_cloaked(hwnd)
+        && !unsafe { IsIconic(hwnd) }.as_bool()
+        && unsafe { IsWindowVisible(hwnd) }.as_bool()
 }
 
 /// Whether the console display is off. Windows only tells a window that asked, by message, so
@@ -262,12 +317,13 @@ fn build_sample(
     raw_title: String,
     shell_surface: bool,
 ) -> ActivitySample {
+    let process_path = main_program(&process_path);
     let app_name = app_name_from_process_path(&process_path, &window_class);
     let window_title = normalize_title_for_browser(&exe_name, &raw_title);
     let browser = (!shell_surface && is_browser(&app_name.to_lowercase())).then(|| {
-        let read = super::browser_win32::read_browser(hwnd);
+        let read = super::browser_win32::read_browser(hwnd, matches!(app_name.to_lowercase().as_str(), "chrome" | "msedge"));
         // The user may have switched windows during the read; don't credit the new one.
-        if unsafe { GetForegroundWindow() } == hwnd {
+        if front_window() == hwnd {
             read
         } else {
             BrowserRead::default()
@@ -341,10 +397,6 @@ fn cached_program(process_path: &str, app_name: &str, process_id: u32) -> Progra
     }
     programs.insert(process_path.to_string(), program.clone());
     program
-}
-
-fn cached_app_label(process_path: &str, app_name: &str, process_id: u32) -> String {
-    cached_program(process_path, app_name, process_id).label
 }
 
 /// Windows resolves the localized display name of a packaged app from its AUMID.
@@ -722,6 +774,18 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_window_gives_way_to_the_desktop() {
+        let samples = AtomicU32::new(0);
+        let gone = [true, true, false, true, true, true, true];
+        assert_eq!(gone.map(|gone| left_for_the_desktop(&samples, gone)), [false, false, false, false, false, true, true]);
+        assert!(!on_screen(HWND(std::ptr::null_mut())));
+
+        let desktop = desktop_sample(String::new(), crate::activity::capture_permissions(), None).expect("a desktop");
+        assert_eq!(desktop.app_name.to_lowercase(), "explorer");
+        assert!(!desktop.shell_surface);
+    }
+
+    #[test]
     fn this_process_has_an_unpackaged_identity_and_a_readable_command_line() {
         let pid = std::process::id();
         let path = query_process_path(pid).expect("own path");
@@ -731,7 +795,7 @@ mod tests {
         let program = cached_program(&path, &name, pid);
         assert_eq!(program.aumid, None);
         let identity = windows_identity(&path, None, program.version.as_ref(), None);
-        assert!(identity.starts_with("path:") || identity.starts_with("exe:"), "{identity}");
+        assert_eq!(identity, crate::app_identity::fallback_identity(&path, &name), "{:?}", program.version);
     }
 
     #[test]

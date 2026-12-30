@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AppRule, RuleEditor, RulesSaved } from "../core/types";
-import { attr, errorText, escapeHtml, showFeedback } from "../core/dom";
+import { attr, errorText, escapeHtml, showFeedback, showProblem } from "../core/dom";
 import { appNames, displayName, setLastError, siteNames } from "../core/state";
 import { render } from "../core/shell";
 import { firstRunOpen, paintFirstRun } from "./firstRun";
@@ -102,17 +102,39 @@ function looksLikeAddress(text: string): boolean {
   return /^(https?:\/\/)?[^\s/]+\.[a-z]{2,}(\/\S*)?$/i.test(text.trim());
 }
 
+/** Whether an app by this lowercased name has been seen on this computer. */
+function seenApp(lower: string): boolean {
+  return Object.hasOwn(appNames, lower) || Object.values(appNames).some((app) => app.toLowerCase() === lower);
+}
+
+/** Discord.exe, or an app already seen whose name has a dot (Battle.net): an app, not an address. */
+function isProgram(lower: string): boolean {
+  return lower.endsWith(".exe") || seenApp(lower);
+}
+
+const isAddress = (name: string) => looksLikeAddress(name) && !isProgram(name.trim().toLowerCase());
+
 /** Typing the name fills what Supervisor can guess. Each box follows the name until the user types
  *  in it; each part is turned on or off until the user clicks its button. A known site's name or an
- *  address turns Website on; App is on for a name that isn't a known site, or for an app already
- *  seen on this computer. */
-function fillFromName(editor: RuleEditor): void {
+ *  address turns Website on, and an address stays when the name then changes to words; App is on
+ *  for a name that isn't a known site, or for an app already seen on this computer. */
+function fillFromName(editor: RuleEditor, before: string): void {
   const name = editor.name.trim();
   const lower = name.toLowerCase();
-  const address = looksLikeAddress(name);
+  const address = isAddress(name);
+  // Backspacing over reddit.com passes reddit.co, which nobody meant: the address is what stood
+  // before the deleting began.
+  const backspaced = before.startsWith(editor.name) && before.length - editor.name.length === 1;
+  if (!backspaced && (address || isAddress(before))) {
+    editor.typedAddress = address ? name : before.trim();
+  }
+  // Discord.exe was Discord.ex a letter ago, and Paint.NET 5 was Paint.NET.
+  const goesOn = !address && editor.typedAddress && lower.startsWith(editor.typedAddress.toLowerCase());
+  if (isProgram(lower) || goesOn) {
+    editor.typedAddress = undefined;
+  }
   const knownSite = Object.keys(siteNames).find((key) => siteNames[key].toLowerCase() === lower);
-  const seenApp = Object.hasOwn(appNames, lower) || Object.values(appNames).some((app) => app.toLowerCase() === lower);
-  const site = address ? name : knownSite ?? "";
+  const site = address ? name : knownSite ?? editor.typedAddress ?? "";
   if (!editor.siteTouched) {
     editor.site = site;
   }
@@ -123,16 +145,15 @@ function fillFromName(editor: RuleEditor): void {
     editor.app = address ? "" : name;
   }
   if (!editor.appOnTouched) {
-    editor.appOn = Boolean(name) && !address && (!knownSite || seenApp);
+    editor.appOn = Boolean(name) && !address && (!site || seenApp(lower));
   }
 }
 
 function appHint(editor: RuleEditor): string {
   const text = editor.app.trim();
   const lower = text.toLowerCase();
-  const seen = Object.hasOwn(appNames, lower) || Object.values(appNames).some((app) => app.toLowerCase() === lower);
   // An app Supervisor hasn't seen is caught only by its exact name, and "Teams" isn't "Microsoft Teams".
-  const like = !seen && text.length >= 3 ? Object.values(appNames).find((app) => app.toLowerCase().includes(lower)) : undefined;
+  const like = !seenApp(lower) && text.length >= 3 ? Object.values(appNames).find((app) => app.toLowerCase().includes(lower)) : undefined;
   return like ? `Did you mean ${like}? Type its full name.` : "Type it as the app spells it on this computer.";
 }
 
@@ -153,6 +174,7 @@ function renderRuleParts(editor: RuleEditor): string {
   `;
 }
 
+/** On the question, Keep it sits where Delete was: a double click on Delete deletes nothing. */
 export function renderRuleEditor(editor: RuleEditor): string {
   const editing = editor.group !== null;
   return `
@@ -166,8 +188,8 @@ export function renderRuleEditor(editor: RuleEditor): string {
         editing && editor.confirmDelete
           ? `<div class="rule-editor-actions">
               <span class="rule-editor-ask">Stop counting ${escapeHtml(editor.group!.name)} as a distraction?</span>
-              <button class="danger" type="button" data-rule-action="delete">Delete</button>
               <button type="button" data-rule-action="keep">Keep it</button>
+              <button class="danger" type="button" data-rule-action="delete">Delete</button>
             </div>`
           : `<div class="rule-editor-actions">
               <button class="primary" type="submit">Save</button>
@@ -195,15 +217,18 @@ export function ruleEditorInput(input: HTMLInputElement): void {
   }
   editor.error = "";
   if (input.id === "rule-name") {
+    const before = editor.name;
     editor.name = input.value;
-    fillFromName(editor);
+    fillFromName(editor, before);
     paintRuleEditorLive();
   } else if (input.id === "rule-site") {
     editor.site = input.value;
     editor.siteTouched = true;
+    editor.siteOnTouched = true;
   } else if (input.id === "rule-app") {
     editor.app = input.value;
     editor.appTouched = true;
+    editor.appOnTouched = true;
     const hint = document.getElementById("rule-app-hint");
     if (hint) {
       hint.textContent = appHint(editor);
@@ -232,6 +257,36 @@ function groupParts(group: Distraction): { site?: AppRule; app?: AppRule } {
   };
 }
 
+/** The editor as it opens: a chip's own name and parts, or empty to add one. */
+function editorFor(group: Distraction | null): RuleEditor {
+  const { site, app } = group ? groupParts(group) : {};
+  const touched = group !== null;
+  return {
+    group,
+    name: group?.name ?? "",
+    site: site?.value ?? "",
+    siteOn: Boolean(site),
+    siteTouched: touched,
+    siteOnTouched: touched,
+    app: app ? appNames[app.value.toLowerCase()] ?? app.value : "",
+    appOn: Boolean(app),
+    appTouched: touched,
+    appOnTouched: touched,
+    error: "",
+  };
+}
+
+/** For the button that goes on past an open editor: what was typed is saved as Save would, and an
+ *  untouched or empty editor just closes. False when it is refused: stay, the editor says why. */
+export async function savePendingRule(): Promise<boolean> {
+  const typed = (editor: RuleEditor) => [editor.name, editor.siteOn ? editor.site : "", editor.appOn ? editor.app : ""].map((text) => text.trim()).join("\n");
+  if (ruleEditor && typed(ruleEditor).trim() && typed(ruleEditor) !== typed(editorFor(ruleEditor.group))) {
+    return (await saveRuleForm()) && !ruleEditor;
+  }
+  ruleEditor = null;
+  return true;
+}
+
 export async function handleRuleAction(button: HTMLButtonElement): Promise<void> {
   const action = button.dataset.ruleAction;
   if (!action) {
@@ -239,10 +294,7 @@ export async function handleRuleAction(button: HTMLButtonElement): Promise<void>
   }
 
   if (action === "add") {
-    ruleEditor = {
-      group: null, name: "", site: "", siteOn: false, siteTouched: false, siteOnTouched: false,
-      app: "", appOn: false, appTouched: false, appOnTouched: false, error: "",
-    };
+    ruleEditor = editorFor(null);
     paintRuleEditorHost();
     document.getElementById("rule-name")?.focus();
     return;
@@ -288,20 +340,7 @@ export async function handleRuleAction(button: HTMLButtonElement): Promise<void>
     if (!group) {
       return;
     }
-    const { site, app } = groupParts(group);
-    ruleEditor = {
-      group,
-      name: group.name,
-      site: site?.value ?? "",
-      siteOn: Boolean(site),
-      siteTouched: true,
-      siteOnTouched: true,
-      app: app ? appNames[app.value.toLowerCase()] ?? app.value : "",
-      appOn: Boolean(app),
-      appTouched: true,
-      appOnTouched: true,
-      error: "",
-    };
+    ruleEditor = editorFor(group);
     paintRuleEditorHost();
     return;
   }
@@ -319,7 +358,11 @@ export async function handleRuleAction(button: HTMLButtonElement): Promise<void>
     }
     const gone = new Set(editor.group.rules.map(ruleKey));
     ruleEditor = null;
-    await saveRules(permanentRules.filter((rule) => !gone.has(ruleKey(rule))), {});
+    const refused = (await saveRules(permanentRules.filter((rule) => !gone.has(ruleKey(rule))))) || (await saveRuleNames({}));
+    if (refused) {
+      showProblem(refused);
+    }
+    render();
   }
 }
 
@@ -327,17 +370,32 @@ function showEditorError(editor: RuleEditor, message: string): void {
   if (ruleEditor === editor) {
     editor.error = message;
     paintRuleEditorLive();
+    // The start screen's list may be folded or scrolled away. To the middle: its Start button
+    // stays over the foot of the panel.
+    const error = document.querySelector(".rule-editor-error");
+    const list = error?.closest("details");
+    list?.setAttribute("open", "");
+    error?.scrollIntoView({ block: list ? "center" : "nearest" });
   }
 }
 
-export async function saveRuleForm(): Promise<void> {
+/** A save on its way: the editor stays open until it is done, and Save pressed again adds nothing. */
+let saving: Promise<boolean> | null = null;
+
+/** Saves the open editor and closes it. False when it is refused: it stays open and says why. */
+export function saveRuleForm(): Promise<boolean> {
+  saving ??= saveEditor().finally(() => (saving = null));
+  return saving;
+}
+
+async function saveEditor(): Promise<boolean> {
   const editor = ruleEditor;
   if (!editor) {
-    return;
+    return false;
   }
   if (!editor.siteOn && !editor.appOn) {
     showEditorError(editor, "Turn on Website, App or both.");
-    return;
+    return false;
   }
   let site: AppRule | null = null;
   let app: AppRule | null = null;
@@ -346,28 +404,30 @@ export async function saveRuleForm(): Promise<void> {
       const text = editor.site.trim();
       if (!text) {
         showEditorError(editor, "Type the website's address, like netflix.com.");
-        return;
+        return false;
       }
       site = await invoke<AppRule>("resolve_rule_input", { text });
       if (site.target !== "website") {
         showEditorError(editor, "That isn't a website address. Type one like netflix.com.");
-        return;
+        return false;
       }
     }
     if (editor.appOn) {
       const text = editor.app.trim();
       if (!text) {
         showEditorError(editor, "Type the app's name, like Spotify.");
-        return;
+        return false;
       }
-      app = await invoke<AppRule>("resolve_app_input", { text });
+      // An app left as it was is still that app, even when another one shares its name.
+      const own = editor.group ? groupParts(editor.group).app : undefined;
+      app = own && (appNames[own.value.toLowerCase()] ?? own.value) === text ? own : await invoke<AppRule>("resolve_app_input", { text });
     }
   } catch (error) {
     showEditorError(editor, errorText(error));
-    return;
+    return false;
   }
   if (ruleEditor !== editor) {
-    return;
+    return false;
   }
 
   // The chip's name: what was typed, unless that was the address itself; then the site's own name.
@@ -393,54 +453,60 @@ export async function saveRuleForm(): Promise<void> {
   const moved = permanentRules
     .filter((rule) => addedKeys.has(ruleKey(rule)) && !replaced.has(ruleKey(rule)) && ruleName(rule).toLowerCase() !== name.toLowerCase())
     .map((rule) => `${rule.value} moved from ${ruleName(rule)} to ${name}`);
-  ruleEditor = null;
-  if (await saveRules(rules, Object.fromEntries(added.map((rule) => [ruleKey(rule), name]))) && moved.length) {
+  const refused = await saveRules(rules);
+  if (refused) {
+    showEditorError(editor, refused);
+    return false;
+  }
+  const unnamed = await saveRuleNames(Object.fromEntries(added.map((rule) => [ruleKey(rule), name])));
+  if (unnamed) {
+    // The list is saved, so Save again edits the chip it made, under the name that has for now.
+    editor.group = { name: ruleName(added[0]), rules: added };
+    paintRuleEditorHost();
+    showEditorError(editor, unnamed);
+    return false;
+  }
+  if (ruleEditor === editor) {
+    ruleEditor = null;
+  }
+  render();
+  if (moved.length) {
     showFeedback(moved.join("; "));
+  }
+  return true;
+}
+
+/** Saves the list. Why it was refused, or "" once saved; a refusal leaves the old list. */
+async function saveRules(next: AppRule[]): Promise<string> {
+  try {
+    // The timer window can add rules behind this window's back: anything in the backend's fresh
+    // list that this window never had joins the list (at the front, as the newest), and this
+    // window's own order, with its edit applied, is kept.
+    const before = new Set(permanentRules.map(ruleKey));
+    const after = new Set(next.map(ruleKey));
+    const fresh = await invoke<AppRule[]>("get_rules");
+    const concurrent = fresh.filter((rule) => !before.has(ruleKey(rule)) && !after.has(ruleKey(rule)));
+    const saved = await invoke<RulesSaved>("update_rules", { rules: [...concurrent, ...next] });
+    permanentRules = saved.rules;
+    setLastError("");
+    return "";
+  } catch (error) {
+    return errorText(error);
   }
 }
 
-/** Saves the list, then the chip names: `named` sets names for those rules, and a name whose rule
- *  is gone is dropped. */
-async function saveRules(next: AppRule[], named: Record<string, string>): Promise<boolean> {
-  const previous = cloneRules(permanentRules);
-  permanentRules = next;
-  if (!(await persistPermanentRuleChanges(previous))) {
-    return false;
-  }
+/** Saves the chip names: `named` sets names for those rules, and a name whose rule is gone is
+ *  dropped. Why it was refused, or "" once saved. */
+async function saveRuleNames(named: Record<string, string>): Promise<string> {
   const kept = new Set(permanentRules.map(ruleKey));
   const names = Object.fromEntries(
     Object.entries({ ...ruleNames, ...named }).filter(([key]) => kept.has(key)),
   );
   try {
     ruleNames = await invoke<Record<string, string>>("set_rule_names", { names });
+    return "";
   } catch (error) {
-    setLastError(errorText(error));
-  }
-  render();
-  return true;
-}
-
-/** Whether the list saved. On a failure the old list is back and the error is showing. */
-async function persistPermanentRuleChanges(previous: AppRule[]): Promise<boolean> {
-  try {
-    // The timer window can add rules behind this window's back: anything in the backend's fresh
-    // list that this window never had joins the list (at the front, as the newest), and this
-    // window's own order, with its edit applied, is kept.
-    const before = new Set(previous.map(ruleKey));
-    const after = new Set(permanentRules.map(ruleKey));
-    const fresh = await invoke<AppRule[]>("get_rules");
-    const concurrent = fresh.filter((rule) => !before.has(ruleKey(rule)) && !after.has(ruleKey(rule)));
-    const rules = [...concurrent, ...permanentRules];
-    const saved = await invoke<RulesSaved>("update_rules", { rules });
-    permanentRules = saved.rules;
-    setLastError("");
-    render();
-    return true;
-  } catch (error) {
-    permanentRules = previous;
-    setLastError(errorText(error));
-    render();
-    return false;
+    return errorText(error);
   }
 }
 

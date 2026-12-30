@@ -74,6 +74,11 @@ h1 {
 
 .brand-eye {
   flex: none;
+  /* Painted after the page, not before it: its blink and gaze are animated, so whatever is
+     painted after it would be lifted into one layer of its own, the size of the page, and at
+     launch that layer can miss a frame, showing bare grid paper where the cards are. */
+  position: relative;
+  z-index: 1;
   width: 1em;
   height: 1em;
   cursor: pointer;
@@ -124,16 +129,6 @@ h1 {
   font-size: 0.72rem;
 }
 
-.chips span {
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  border: var(--border);
-  border-radius: var(--radius-control);
-  padding: 0 8px;
-  background: var(--sv-green);
-}
-
 .tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -175,6 +170,10 @@ h1 {
   font-weight: 600;
   text-transform: uppercase;
   pointer-events: none;
+}
+
+.feedback-toast.is-problem {
+  background: var(--sv-coral);
 }
 
 /* Stays in the page between messages (a live region), so empty it draws nothing. Not

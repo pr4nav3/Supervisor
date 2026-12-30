@@ -39,6 +39,10 @@ const BROWSERS: &[&str] = &[
     "zen browser",
     "orion",
     "duckduckgo",
+    // Firefox forks, by the same name on Windows (librewolf.exe) and macOS.
+    "librewolf",
+    "waterfox",
+    "floorp",
 ];
 
 /// Browser New Tab titles, after the browser-name suffix is stripped. Safari calls it Start Page.
@@ -68,9 +72,6 @@ const LOCAL_SCHEMES: &[&str] = &[
     "moz-extension",
     "devtools",
 ];
-
-/// Subdomains that are distinct products. Every other subdomain joins its registrable domain.
-const SERVICE_HOSTS: &[&str] = &["mail.google.com", "docs.google.com", "drive.google.com"];
 
 /// Other domains that are the same site.
 const ALIASES: &[(&str, &str)] = &[
@@ -127,13 +128,17 @@ pub fn is_browser(app_id: &str) -> bool {
     BROWSERS.contains(&crate::app_identity::stem(app_id))
 }
 
+/// Edge puts the profile's name after the page's ("New tab - Work"), so the first part decides.
 pub fn is_new_tab_title(title: &str) -> bool {
-    NEW_TAB_TITLES.iter().any(|known| title.trim().eq_ignore_ascii_case(known))
+    let page = title.split(" - ").next().unwrap_or(title);
+    NEW_TAB_TITLES.iter().any(|known| page.trim().eq_ignore_ascii_case(known))
 }
 
 pub fn classify_address(text: &str) -> Address {
     let text = text.trim();
-    if text.is_empty() || text.chars().any(char::is_whitespace) {
+    // Only the host tells search words from an address: Firefox shows a %20 after it as a space.
+    let host = text.split_once("://").map_or(text, |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
+    if text.is_empty() || host.chars().any(char::is_whitespace) {
         return Address::NotAddress;
     }
     // Address bars often hide the scheme ("github.com/openai"). `localhost:3000` must not be
@@ -149,9 +154,11 @@ pub fn classify_address(text: &str) -> Address {
     let parsed = parsed.filter(|url| is_known_scheme(url.scheme()));
     let (url, typed_without_scheme) = match parsed {
         Some(url) => (url, false),
+        // A login before the host is an email address ("mailto:x@gmail.com" reads as user
+        // "mailto" on gmail.com), not a site.
         None => match Url::parse(&format!("https://{text}")) {
-            Ok(url) => (url, true),
-            Err(_) => return Address::NotAddress,
+            Ok(url) if url.username().is_empty() && url.password().is_none() => (url, true),
+            _ => return Address::NotAddress,
         },
     };
 
@@ -166,7 +173,17 @@ pub fn classify_address(text: &str) -> Address {
     if typed_without_scheme && !looks_like_host(&host) {
         return Address::NotAddress;
     }
-    Address::Website(site_key(host))
+    let key = site_key(host);
+    // Amazon's shops stream Prime Video from their own addresses, sometimes after a language
+    // ("/-/en/gp/video").
+    let mut path = url.path().trim_start_matches('/').split('/');
+    if key.starts_with("amazon.") && path.clone().next() == Some("-") {
+        path.nth(1);
+    }
+    if key.starts_with("amazon.") && path.next() == Some("gp") && path.next() == Some("video") {
+        return Address::Website("primevideo.com".to_string());
+    }
+    Address::Website(key)
 }
 
 /// Rule input: an address, a host, or a verified site name. `None` means it is not a website.
@@ -235,7 +252,8 @@ fn is_known_scheme(scheme: &str) -> bool {
 
 fn looks_like_host(host: &Host<&str>) -> bool {
     match host {
-        Host::Domain(domain) => domain.contains('.') || *domain == "localhost",
+        // "Discord.exe", copied from Task Manager, is a program.
+        Host::Domain(domain) => (domain.contains('.') && !domain.ends_with(".exe")) || *domain == "localhost",
         Host::Ipv4(_) | Host::Ipv6(_) => true,
     }
 }
@@ -249,10 +267,12 @@ fn site_key(host: Host<&str>) -> String {
             if is_local_name(domain) {
                 return LOCAL_NETWORK.to_string();
             }
-            if SERVICE_HOSTS.contains(&domain) {
+            let site = psl::domain_str(domain).unwrap_or(domain);
+            // Google's subdomains are products of their own (Gmail, Docs, News, Play): a rule on
+            // one must not catch Search. Every other subdomain joins its site.
+            if site == "google.com" && domain != "www.google.com" {
                 return domain.to_string();
             }
-            let site = psl::domain_str(domain).unwrap_or(domain);
             ALIASES
                 .iter()
                 .find(|(alias, _)| *alias == site)
@@ -299,6 +319,9 @@ mod tests {
         assert!(is_browser("safari technology preview"));
         // Zen's exe stem on Windows; without it every site opened in Zen counts as work.
         assert!(is_browser("zen"));
+        for fork in ["librewolf", "waterfox", "floorp"] {
+            assert!(is_browser(fork), "{fork}");
+        }
         assert!(!is_browser("thorium"));
     }
 
@@ -324,12 +347,32 @@ mod tests {
     }
 
     #[test]
+    fn prime_video_on_amazon_is_prime_video() {
+        assert_eq!(classify_address("https://www.amazon.com/gp/video/storefront"), site("primevideo.com"));
+        assert_eq!(classify_address("amazon.co.uk/gp/video/detail/B0?ref=x"), site("primevideo.com"));
+        assert_eq!(classify_address("amazon.de/gp/video"), site("primevideo.com"));
+        // A shop read in another language.
+        assert_eq!(classify_address("https://www.amazon.de/-/en/gp/video/storefront"), site("primevideo.com"));
+        assert_eq!(classify_address("https://www.amazon.com/gp/videogames"), site("amazon.com"));
+        assert_eq!(classify_address("amazon.com/s?k=/gp/video/"), site("amazon.com"));
+        assert_eq!(classify_address("example.com/gp/video/"), site("example.com"));
+    }
+
+    #[test]
     fn distinct_google_products_stay_separate() {
         assert_eq!(classify_address("mail.google.com/mail/u/0"), site("mail.google.com"));
         assert_eq!(classify_address("docs.google.com/document/d/1"), site("docs.google.com"));
         assert_eq!(classify_address("drive.google.com"), site("drive.google.com"));
         assert_eq!(classify_address("www.google.com/search?q=x"), site("google.com"));
         assert_eq!(site_label("mail.google.com"), "Gmail");
+    }
+
+    #[test]
+    fn a_google_product_as_a_distraction_leaves_search_alone() {
+        assert_eq!(website_from_input("news.google.com").as_deref(), Some("news.google.com"));
+        assert_eq!(classify_address("play.google.com/store/games"), site("play.google.com"));
+        assert_eq!(classify_address("google.com/search?q=x"), site("google.com"));
+        assert_eq!(classify_address("https://www.google.com/maps"), site("google.com"));
     }
 
     #[test]
@@ -367,6 +410,14 @@ mod tests {
     }
 
     #[test]
+    fn program_names_and_email_addresses_are_not_sites() {
+        assert_eq!(classify_address("Discord.exe"), Address::NotAddress);
+        assert_eq!(classify_address("mailto:x@gmail.com"), Address::NotAddress);
+        assert_eq!(classify_address("x@gmail.com"), Address::NotAddress);
+        assert_eq!(website_from_input("mailto:x@gmail.com"), None);
+    }
+
+    #[test]
     fn title_fallback_needs_one_whole_verified_outer_segment() {
         assert_eq!(site_from_title("Issue #42 - GitHub"), Some("github.com"));
         assert_eq!(site_from_title("GitHub"), Some("github.com"));
@@ -383,5 +434,16 @@ mod tests {
         assert_eq!(website_from_input("https://www.reddit.com/r/rust").as_deref(), Some("reddit.com"));
         assert_eq!(website_from_input("Spotify"), None);
         assert_eq!(website_from_input("spotify.com").as_deref(), Some("spotify.com"));
+    }
+
+    #[test]
+    fn a_space_after_the_host_is_still_an_address() {
+        // Firefox shows a single %20 as a space.
+        let site = |key: &str| Address::Website(key.to_string());
+        assert_eq!(classify_address("x.com/search?q=funny cats&src=typed_query"), site("x.com"));
+        assert_eq!(classify_address("https://www.tiktok.com/search?q=funny cats"), site("tiktok.com"));
+        assert_eq!(classify_address("file:///C:/My notes/a.html"), Address::Local);
+        assert_eq!(classify_address("how to/center a div"), Address::NotAddress);
+        assert_eq!(classify_address("reddit.com best memes"), Address::NotAddress);
     }
 }

@@ -19,16 +19,23 @@ from typing import List, Optional
 import cv2
 import numpy as np
 
-from detectors import CELL_PHONE_CLASS, PERSON_CLASS, Box, UltralyticsYoloDetector
-from download_models import DETECTOR, FACE_MODEL, MODELS_DIR, verify_models
+from detectors import CELL_PHONE_CLASS, PERSON_CLASS, Box, PhoneVerifier, UltralyticsYoloDetector
+from download_models import DETECTOR, FACE_MODEL, MODELS_DIR, VERIFIER, verify_models
 from labels import TrackerState, compose_frame
 
 YUNET_MAX_SIDE = 960
-# Full frame only. The fine-tuned detector scores everything higher than the stock one did;
-# 0.36 is where it raises as many false alarms on desk-webcam frames as the stock model did at
-# 0.15 (train/README.md). Static look-alikes like remotes stay under it; hysteresis cannot
-# filter an object that scores the same on every frame.
-PHONE_SCORE = 0.36
+# Full frame only. The detector proposes phone boxes down to PHONE_FLOOR; the phone check
+# (VERIFIER) looks closer at the top two, and a box counts as a phone when the fused score
+# sigmoid((logit(detector) + VERIFIER_WEIGHT * check logit) / (1 + VERIFIER_WEIGHT)) reaches
+# PHONE_SCORE. There is no detector-alone rule. Hysteresis cannot filter an object that scores
+# the same on every frame, so a pen or a remote held up has to stay under it in the models
+# themselves. The five numbers are the frozen set-up of 2026-12-23, chosen on validation before
+# any test (train/README.md); change them only with a new judged set-up.
+PHONE_SCORE = 0.545
+PHONE_FLOOR = 0.02
+VERIFIER_SIZE = 168  # crop side in pixels fed to the check
+VERIFIER_SCALE = 1.8  # crop side = max(box w, box h, 24 px) * scale
+VERIFIER_WEIGHT = 4.0
 PERSON_SCORE = 0.35
 FACE_SCORE = 0.55
 # Rate from the first frame that looks like a phone until it clears.
@@ -100,6 +107,15 @@ def draw_boxes(frame, face, phones: List[Box], persons: List[Box]) -> None:
         cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 180, 0), 2)
 
 
+def three_channels(frame: np.ndarray) -> np.ndarray:
+    """BGR whatever the camera sends: infrared laptop cameras give grey frames."""
+    if frame.ndim == 2 or frame.shape[2] == 1:
+        return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+    if frame.shape[2] == 4:
+        return cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+    return frame
+
+
 def encode_preview(frame) -> str:
     height, width = frame.shape[:2]
     if width > 640:
@@ -118,6 +134,25 @@ def fail(device: str, message: str) -> int:
     if sys.stderr:
         print(message, file=sys.stderr)
     return 1
+
+
+def load_phone_check(path: Path, device: str) -> PhoneVerifier:
+    """The phone check, or an error that names it: the worker never runs without it."""
+    try:
+        return PhoneVerifier(
+            path,
+            VERIFIER_SIZE,
+            VERIFIER_SCALE,
+            VERIFIER_WEIGHT,
+            PHONE_FLOOR,
+            PHONE_SCORE,
+            threads=THREADS,
+            device=device,
+        )
+    except Exception as exc:
+        if str(exc).startswith("GPU mode"):
+            raise  # the app words GPU failures itself
+        raise RuntimeError(f"The phone check model {path} could not be loaded: {exc}") from exc
 
 
 def main() -> int:
@@ -139,8 +174,9 @@ def main() -> int:
             5000,
         )
         object_detector = UltralyticsYoloDetector(
-            paths[DETECTOR], PHONE_SCORE, PERSON_SCORE, threads=THREADS, device=args.device
+            paths[DETECTOR], PHONE_FLOOR, PERSON_SCORE, threads=THREADS, device=args.device
         )
+        verifier = load_phone_check(paths[VERIFIER], args.device)
     except Exception as exc:
         return fail(args.device, str(exc))
 
@@ -148,6 +184,8 @@ def main() -> int:
         blank = np.zeros((720, 1280, 3), dtype=np.uint8)
         started = time.perf_counter()
         object_detector.detect(blank)
+        # A blank frame has no likely phone, so give the phone check a gray crop of its own.
+        verifier.logits(np.full((1, 3, VERIFIER_SIZE, VERIFIER_SIZE), 114, dtype=np.float32))
         detect_face(face_detector, blank, None)
         emit(
             {
@@ -171,7 +209,7 @@ def main() -> int:
     def detect(frame):
         nonlocal last_size
         detections = object_detector.detect(frame)
-        phones = [b for b in detections if b.class_id == CELL_PHONE_CLASS]
+        phones = verifier.check(frame, [b for b in detections if b.class_id == CELL_PHONE_CLASS])
         persons = [b for b in detections if b.class_id == PERSON_CLASS]
         # Present means a face or a person. A person already answers it, so the face pass
         # only runs when nobody was found, or for the Settings preview that draws it.
@@ -204,6 +242,7 @@ def main() -> int:
             ok, frame = cap.read()
             if not ok:
                 return fail(args.device, "The camera stopped sending frames.")
+            frame = three_channels(frame)
 
             # Watch slowly; check fast while any recent frame looked like a phone, so it is
             # confirmed or cleared in about a second without paying the fast rate all session.
@@ -237,6 +276,11 @@ def main() -> int:
                     time.sleep(leftover)
     except KeyboardInterrupt:
         pass
+    except Exception as exc:
+        # On the GPU the app hears "GPU mode" and starts again on the CPU instead of retrying.
+        if args.device == "gpu":
+            return fail(args.device, f"GPU mode stopped working: {exc}")
+        return fail(args.device, f"Phone detection stopped: {exc}")
     finally:
         if detector is not None:
             detector.shutdown(wait=True, cancel_futures=True)

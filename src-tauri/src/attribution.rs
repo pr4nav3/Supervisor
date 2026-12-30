@@ -6,7 +6,8 @@ use crate::website::{self, Address};
 use serde::Serialize;
 use std::time::Duration;
 
-/// How long a confirmed site survives an unreadable or edited address in the same tab.
+/// How long a confirmed site survives an unreadable address in the same tab. While the address
+/// bar has focus it lasts as long as the tab's title holds: the page has not changed.
 const GRACE: Duration = Duration::from_millis(1500);
 const OTHER_WEBSITES_KEY: &str = "other-websites";
 pub const UNKNOWN_KEY: &str = "untracked";
@@ -206,11 +207,21 @@ impl Resolver {
             }
         }
 
-        // A different window or a new title means a different tab or page: no grace.
-        if let Some(confirmed) = &self.confirmed {
+        // Words typed and left in the bar stay there after the cursor leaves it.
+        let draft = address.is_some_and(|text| !text.is_empty() && website::classify_address(text) == Address::NotAddress);
+        // A different window or a new title means a different tab or page: no grace. Except a site
+        // renaming its own page (an unread count, the next video) under a bar that still names it.
+        if let Some(confirmed) = &mut self.confirmed {
+            if read.editing
+                && confirmed.window_id == sample.window_id
+                && confirmed.activity.kind == ActivityKind::Website
+                && address.map(website::classify_address) == Some(Address::Website(confirmed.activity.key.clone()))
+            {
+                confirmed.title = sample.window_title.clone();
+            }
             if confirmed.window_id == sample.window_id
                 && confirmed.title == sample.window_title
-                && now.saturating_sub(confirmed.at) <= GRACE
+                && (read.editing || draft || now.saturating_sub(confirmed.at) <= GRACE)
             {
                 let mut activity = confirmed.activity.clone();
                 activity.source = Source::Grace;
@@ -219,7 +230,7 @@ impl Resolver {
         }
 
         // Titles flicker while a page loads; trust one only once it held for a sample.
-        if !read.editing && title_held {
+        if title_held {
             if let Some(key) = title.and_then(website::site_from_title) {
                 return in_browser(ActivityKind::Website, key, Source::Title);
             }
@@ -333,14 +344,37 @@ mod tests {
     }
 
     #[test]
-    fn editing_keeps_the_same_tab_briefly_then_expires() {
+    fn focus_left_in_the_address_bar_keeps_the_page_in_front() {
         let mut resolver = Resolver::default();
-        resolver.resolve(&chrome("Issue - GitHub", Some("github.com/a")), at(0));
-        let typing = sample("chrome", "1", "Issue - GitHub", Some("how to"), true);
-        let held = resolver.resolve(&typing, at(1000));
-        assert_eq!((held.key.as_str(), held.source), ("github.com", Source::Grace));
-        let expired = resolver.resolve(&typing, at(2600));
-        assert_eq!(expired.kind, ActivityKind::OtherWebsites);
+        // No title names x.com, so only the page held from before can keep it.
+        resolver.resolve(&chrome("Home / X", Some("x.com/home")), at(0));
+        let focused = sample("chrome", "1", "Home / X", Some("x.com/home"), true);
+        let held = resolver.resolve(&focused, at(60_000));
+        assert_eq!((held.key.as_str(), held.source), ("x.com", Source::Grace));
+        // Typing changes the bar, not the page.
+        let typing = sample("chrome", "1", "Home / X", Some("how to"), true);
+        assert_eq!(resolver.resolve(&typing, at(61_000)).key, "x.com");
+
+        // A new title under the focused bar ends the hold; a title that names its site still counts.
+        resolver.resolve(&chrome("Video - YouTube", Some("youtube.com/watch")), at(70_000));
+        let renamed = sample("chrome", "1", "(1) Video - YouTube", Some("cats"), true);
+        resolver.resolve(&renamed, at(71_000));
+        let titled = resolver.resolve(&renamed, at(72_000));
+        assert_eq!((titled.key.as_str(), titled.source), ("youtube.com", Source::Title));
+    }
+
+    #[test]
+    fn a_site_renaming_its_page_under_the_focused_bar_is_still_that_site() {
+        let mut resolver = Resolver::default();
+        resolver.resolve(&chrome("Home / X", Some("x.com/home")), at(0));
+        let unread_count = sample("chrome", "1", "(3) Home / X", Some("x.com/home"), true);
+        assert_eq!(resolver.resolve(&unread_count, at(60_000)).key, "x.com");
+        // Words typed after that leave the renamed page in front.
+        let typing = sample("chrome", "1", "(3) Home / X", Some("how to"), true);
+        assert_eq!(resolver.resolve(&typing, at(61_000)).key, "x.com");
+        // Another tab, with the cursor in its bar, is another page.
+        let docs = sample("chrome", "1", "Plan", Some("docs.google.com/document"), true);
+        assert_eq!(resolver.resolve(&docs, at(62_000)).kind, ActivityKind::OtherWebsites);
     }
 
     #[test]
@@ -405,5 +439,14 @@ mod tests {
         let activity = resolver.resolve(&code, at(0));
         assert_eq!((activity.kind, activity.key.as_str()), (ActivityKind::App, "code"));
         assert_eq!(activity.label, "Visual Studio Code");
+    }
+
+    #[test]
+    fn a_draft_left_in_the_address_bar_keeps_the_page_in_front() {
+        let mut resolver = Resolver::default();
+        resolver.resolve(&chrome("Home / X", Some("x.com/home")), at(0));
+        assert_eq!(resolver.resolve(&chrome("Home / X", Some("cats")), at(10_000)).key, "x.com");
+        // Another tab is still another page.
+        assert_eq!(resolver.resolve(&chrome("Some article", Some("cats")), at(11_000)).kind, ActivityKind::OtherWebsites);
     }
 }

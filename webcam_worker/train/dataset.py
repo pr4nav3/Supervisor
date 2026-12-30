@@ -4,6 +4,14 @@
   python dataset.py fetch    downloads everything into data/raw (resumable)
   python dataset.py teacher  runs the teacher over the non-COCO pictures into a cache (CPU is fine)
   python dataset.py build    pseudo-labels, dedupes, splits; writes data/yolo, data/test, data/cocoval
+  python dataset.py build NAME [SURE] [clear] [phones] [audit] [pool=POOL]   the training set alone, into data/NAME (tests left as they are);
+                                 SURE raises the teacher's phone cut (frames between 0.05 and it are left out);
+                                 clear keeps desk frames with no human phone as negatives when the teacher is unsure;
+                                 phones keeps the phones people drew on desk frames where the teacher sees none;
+                                 audit applies the lists of the 2026-12-23 audit and the val3 hold-out (see build);
+                                 pool= the held training pool (held.py build-train POOL)
+  python dataset.py fix NAME FIXES.csv [pool=POOL]   box fixes from an eye check (data/verify/labelfix.csv), before repeat
+  python dataset.py repeat NAME MODEL.onnx   repeats held negatives in data/NAME, the ones MODEL gets wrong most
 
 Every picture carries all 80 COCO classes, in COCO numbering so the app's detector is
 unchanged: COCO photos as COCO drew them, the rest from the source's own boxes where it has the
@@ -18,6 +26,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import random
 import re
@@ -60,10 +69,15 @@ COCO_IMG = "http://images.cocodataset.org/{split}/{name}"
 COCO_PERSON, COCO_PHONE = 1, 77
 # COCO category ids (1-90, ten unused) to the 0-79 class index the model uses.
 COCO_INDEX = {cid: i for i, cid in enumerate(c for c in range(1, 91) if c not in {12, 26, 29, 30, 45, 66, 68, 69, 71, 83})}
+# Keyed by a mix of model class indices and COCO category ids (a slip): only "keyboard" (76) is a real
+# category id. Kept as it is because it picks the 605 photos RESULTS.md was scored on; see COCO_HELD.
 COCO_LOOKALIKES = {65: "remote", 64: "mouse", 73: "book", 41: "cup", 76: "keyboard", 39: "bottle", 74: "clock"}
 # Hand-sized things people hold in COCO photos. Every fine-tune so far learned "a small thing in a hand
 # is a phone"; photos of people holding these, with no phone, are the replay that says otherwise.
-COCO_HELD = set(COCO_LOOKALIKES) | {40, 42, 43, 44, 80, 79, 46, 50, 84, 32, 31}
+# By name, mapped to COCO category ids where it is used. Until 2026-12-22 this was a set of mixed ids, and
+# the replay held beds, ovens and skateboards rather than remotes and cups.
+COCO_HELD = ("remote", "mouse", "book", "cup", "keyboard", "bottle", "clock", "wine glass", "fork", "knife", "spoon",
+             "scissors", "toothbrush", "hair drier", "banana")
 
 OI_CSV = "https://storage.googleapis.com/openimages/v5/{split}-annotations-bbox.csv"
 OI_CLASSES = "https://storage.googleapis.com/openimages/v5/class-descriptions-boxable.csv"
@@ -158,6 +172,18 @@ def roboflow_names(root: Path) -> list[str]:
     return [m.strip().strip("'\"").lower() for m in re.findall(r"^\s*-\s*(.+)$", text.split("names:")[1], re.M)]
 
 
+def yolo_box(line: str) -> tuple | None:
+    """A YOLO label line as (class, cx, cy, w, h); an outline (x y pairs) becomes its bounding box, as in
+    held.rf_items. Until 2026-12-23 outlines were skipped here, phones among them."""
+    v = line.split()
+    if len(v) == 5:
+        return (int(v[0]), *map(float, v[1:]))
+    if len(v) >= 7:
+        xs, ys = list(map(float, v[1::2])), list(map(float, v[2::2]))
+        return int(v[0]), (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(xs) - min(xs), max(ys) - min(ys)
+    return None
+
+
 def roboflow_items(project: str) -> list[dict]:
     """Every image of a Roboflow export, keeping the boxes of COCO classes in COCO numbering.
     People are left to the teacher: these sources draw them looser than COCO does."""
@@ -170,14 +196,14 @@ def roboflow_items(project: str) -> list[dict]:
         label = image.parent.parent / "labels" / (image.stem + ".txt")
         boxes, phone_seen = [], False
         for line in label.read_text().splitlines() if label.is_file() else []:
-            parts = line.split()
-            if len(parts) != 5:  # polygons and empty lines carry no box here
+            box = yolo_box(line)
+            if box is None:
                 continue
-            name = names[int(parts[0])]
+            name = names[box[0]]
             phone_seen |= name in PHONE_NAMES
             cls = index.get(name)
             if cls is not None:
-                boxes.append((cls, *map(float, parts[1:])))
+                boxes.append((cls, *box[1:]))
         # Roboflow appends "_jpg.rf.<hash>"; augmented copies of a frame share what comes before.
         original = re.sub(r"_(jpg|jpeg|png)\.rf\.[0-9a-f]+$", "", image.stem)
         # Frames cut from a video ("final-2_mp4-0123"): neighbours are near copies, so a stretch
@@ -284,9 +310,10 @@ def coco_replay_ids(train: dict) -> list[int]:
     images, anns = coco_index(train)
     mine, select = coco_mine_select_ids(train)
     held_out = set(mine) | set(select)
+    held = {cid for cid, i in COCO_INDEX.items() if COCO_NAMES[i] in COCO_HELD}
     phone = sorted(i for i, a in anns.items() if any(x["category_id"] == COCO_PHONE for x in a))
     look = sorted(i for i, a in anns.items() if i not in set(phone) and i not in held_out and any(x["category_id"] == COCO_PERSON for x in a)
-                  and any(x["category_id"] in COCO_HELD for x in a))
+                  and any(x["category_id"] in held for x in a))
     person = sorted(i for i, a in anns.items() if i not in set(phone) and i not in held_out and any(x["category_id"] == COCO_PERSON for x in a))
     rng = random.Random(SEED)
     chosen = rng.sample(phone, min(CAPS["coco_phone"], len(phone)))
@@ -350,13 +377,23 @@ def oi_fetch() -> None:
     fetch_many([(OI_IMG.format(split=s, id=i), RAW / "oi" / s / f"{i}.jpg") for s, i in keep])
 
 
+OI_LANDLINES = {"/m/07cx4", "/m/0h8lkj8"}  # Telephone, Corded phone: handsets, neither phone nor "no phone"
+
+
 def oi_items() -> list[dict]:
+    """The chosen Open Images photos, less those with a cordless or corded handset (the audit, 2026-12-23)."""
     chosen = json.loads((RAW / "oi" / "chosen.json").read_text())
+    ids = {k.split("/")[1] for k in chosen}
+    landline = set()
+    for split in ("validation", "test"):
+        with (RAW / "oi" / f"{split}-bbox.csv").open(encoding="utf-8") as fh:
+            landline |= {r["ImageID"] for r in csv.DictReader(fh) if r["LabelName"] in OI_LANDLINES and r["ImageID"] in ids}
+    log(f"open images: {len(landline)} photos with a handset left out")
     items = []
     for key, rows in chosen.items():
         split, image_id = key.split("/")
         path = RAW / "oi" / split / f"{image_id}.jpg"
-        if not path.is_file():
+        if not path.is_file() or image_id in landline:
             continue
         boxes = []
         for r in rows:
@@ -368,6 +405,28 @@ def oi_items() -> list[dict]:
     return items
 
 
+DOUBTED = 0.36
+
+
+def held_items(pool: str = "heldtrain") -> list[dict]:
+    """People holding things that are not phones (pens, remotes, mugs, wallets...), and phones in hands,
+    from `held.py` (data/heldtrain/items.json). The run B fine-tune took a pen held at a desk for a phone:
+    nothing in training had shown it a pen in a hand as not a phone. A negative's "no phone" comes from its
+    source and is kept whatever the teacher says, so phone counts as labelled on it; positives go through
+    the teacher like every other picture outside COCO. A negative the teacher scores DOUBTED or more is
+    left out: nobody looked at the pool, and of the 49 such pictures about one in eight holds a real
+    phone (mirror selfies, a phone in both hands), which repeated as hard negatives teaches missing phones."""
+    file = DATA / pool / "items.json"
+    if not file.is_file():
+        return []
+    return [{"path": Path(it["path"]), "boxes": [tuple(b) for b in it["boxes"]], "phone": bool(it["phone"]),
+             "original": it["path"], "group": f"held:{it['group']}", "source": f"held-{it['source']}"[:24],
+             "labelled": {b[0] for b in it["boxes"]} | (set() if it["phone"] else {PHONE}),
+             "regions": [tuple(r) for r in it.get("phone_regions", [])], "squashed": it.get("squashed", False),
+             "shape": it.get("shape")}
+            for it in json.loads(file.read_text()) if Path(it["path"]).is_file() and (it["phone"] or it["teacher"] < DOUBTED)]
+
+
 # ---------------------------------------------------------------- build
 
 def box_iou(a: tuple, b: tuple) -> float:
@@ -375,6 +434,13 @@ def box_iou(a: tuple, b: tuple) -> float:
     bx1, by1, bx2, by2 = b[0] - b[2] / 2, b[1] - b[3] / 2, b[0] + b[2] / 2, b[1] + b[3] / 2
     inter = max(0.0, min(ax2, bx2) - max(ax1, bx1)) * max(0.0, min(ay2, by2) - max(ay1, by1))
     return inter / (a[2] * a[3] + b[2] * b[3] - inter + 1e-9)
+
+
+def covered(a: tuple, b: tuple) -> float:
+    """The share of box a (cx, cy, w, h) inside box b."""
+    ix = max(0.0, min(a[0] + a[2] / 2, b[0] + b[2] / 2) - max(a[0] - a[2] / 2, b[0] - b[2] / 2))
+    iy = max(0.0, min(a[1] + a[3] / 2, b[1] + b[3] / 2) - max(a[1] - a[3] / 2, b[1] - b[3] / 2))
+    return ix * iy / (a[2] * a[3] + 1e-9)
 
 
 def teacher_boxes(paths: list[Path]) -> dict[str, list]:
@@ -400,27 +466,51 @@ def teacher_boxes(paths: list[Path]) -> dict[str, list]:
     return {str(p): cache[str(p)] for p in paths}
 
 
-def teacher_phones(items: list[dict]) -> list[dict]:
+def teacher_phones(items: list[dict], sure: float = SURE, human_clear: bool = False, human_phones: bool = False) -> list[dict]:
     """Outside COCO, the phone boxes are the teacher's: every teacher phone at SURE or above. A
     picture is left out when the teacher sees a phone it is unsure of (UNSURE up to SURE), or when a
     phone the source's labellers drew has no sure teacher phone on it. The first attempt kept the
     human boxes once the teacher saw them at 0.1, and the model learned that anything small in a
-    hand is a phone: in one proctoring room people hold laptops, tablets and paper up to the camera."""
+    hand is a phone: in one proctoring room people hold laptops, tablets and paper up to the camera.
+    With human_clear, a desk-webcam frame in which the labellers drew no phone and the teacher is only
+    unsure of one is kept as a picture with no phone: those are pens, paper and books held up, the hard
+    negatives of the app's own view, which leaving them out had removed from training (2026-12-22).
+    With human_phones, a desk-webcam frame keeps the phones its labellers drew even where the teacher
+    sees none: of 40 such frames looked at, 33 held a real phone (at the ear, edge-on, held low), the
+    hard desk phones the teacher misses. Those frames learn from their labels alone (no distillation).
+    A drawn box that holds 70 % or more of a sure teacher phone is the same phone drawn loosely (a hand and
+    phone round the tight box): it is not added as a second phone (275 proctoring frames had both, until
+    2026-12-23).
+    Some sources draw a region with a phone in it (a hand and phone, a head on a call) rather than the
+    phone: a sure teacher phone must sit inside each region. A picture its labellers call a phone picture
+    is never kept as one without a phone (until 2026-12-23 those with region labels were, and repeated as
+    hard negatives)."""
     boxes = teacher_boxes([it["path"] for it in items])
     kept, dropped = [], defaultdict(lambda: [0, 0, 0])
     for it in items:
         if True:
             seen = [(b[1:5], b[5]) for b in boxes[str(it["path"])] if b[0] == PHONE and b[5] >= UNSURE]
-            sure = [b for b, c in seen if c >= SURE]
-            unsure = any(c < SURE and all(box_iou(b, x) <= 0.3 for x in sure) for b, c in seen)
-            unmatched = any(all(box_iou(h[1:], x) <= 0.3 for x in sure) for h in it["boxes"] if h[0] == PHONE)
+            confirmed = [b for b, c in seen if c >= sure]
+            unsure = any(c < sure and all(box_iou(b, x) <= 0.3 for x in confirmed) for b, c in seen)
+            unmatched = any(all(box_iou(h[1:], x) <= 0.3 for x in confirmed) for h in it["boxes"] if h[0] == PHONE)
+            unmatched |= any(not any(abs(x[0] - r[0]) <= r[2] / 2 and abs(x[1] - r[1]) <= r[3] / 2 for x in confirmed)
+                             for r in it.get("regions", ()))
+            unmatched |= it["phone"] and not confirmed
+            if human_clear and unsure and not confirmed and not it["phone"] and it["source"] in STRETCHED:
+                unsure = False
+            if human_phones and unmatched and it["source"] in STRETCHED:
+                drawn = [h[1:] for h in it["boxes"] if h[0] == PHONE and all(box_iou(h[1:], x) <= 0.3 for x in confirmed)
+                         and all(covered(x, h[1:]) < 0.7 for x in confirmed)]
+                confirmed, unsure, unmatched, it["no_distil"] = confirmed + drawn, False, False, True
             dropped[it["source"]][0] += 1
             dropped[it["source"]][1] += unsure
             dropped[it["source"]][2] += unmatched and not unsure
             if unsure or unmatched:
                 continue
-            it["boxes"] = [b for b in it["boxes"] if b[0] != PHONE] + [(PHONE, *x) for x in sure]
-            it["phone"] = bool(sure)
+            if it["phone"] and not confirmed:
+                raise ValueError(f"{it['path']}: labelled as a phone picture but would be kept with no phone box")
+            it["boxes"] = [b for b in it["boxes"] if b[0] != PHONE] + [(PHONE, *x) for x in confirmed]
+            it["phone"] = bool(confirmed)
             it["labelled"] = it["labelled"] | {PHONE}
             kept.append(it)
     log("teacher phones, pictures left out (teacher unsure / labelled phone not confirmed): "
@@ -508,22 +598,101 @@ def unstretch(items: list[dict]) -> list[dict]:
     return items
 
 
-def place(item: dict, split: str, root: Path, index: int) -> None:
-    name = f"{item['source'][:12]}_{index:06d}"
+def unsquash(src: Path, shape: list | None, key: str, dest: Path) -> str:
+    """A picture exported stretched to a square, written to dest in its upload's shape (width, height) where
+    that is known, else with its width stretched at random by 0.75 to 1.33 (seeded by key, so each stored
+    copy differs). Box coordinates are fractions of the frame, so the labels stay right. Returns the route."""
+    img = cv2.imread(str(src))
+    h, w = img.shape[:2]
+    if shape:
+        s = max(w, h) / max(shape)
+        size, route = (round(shape[0] * s), round(shape[1] * s)), f"upload {shape[0]}x{shape[1]}"
+    else:
+        f = math.exp(random.Random(key).uniform(math.log(0.75), math.log(1.33)))
+        size, route = (round(w * f), h), f"random {f:.3f}"
+    cv2.imwrite(str(dest), cv2.resize(img, size, interpolation=cv2.INTER_AREA), [cv2.IMWRITE_JPEG_QUALITY, 95])
+    return route
+
+
+def place(item: dict, split: str, root: Path, index: int) -> str:
+    """Puts the picture (a hard link, or a reshaped copy for a squashed one) and its labels in root; returns its
+    name, and notes its source in item["placed"]."""
+    name = ("nodistil-" if item.get("no_distil") else "") + f"{item['source'][:12]}_{index:06d}"
     img_dir, lbl_dir = root / "images" / split, root / "labels" / split
     img_dir.mkdir(parents=True, exist_ok=True)
     lbl_dir.mkdir(parents=True, exist_ok=True)
-    dest = img_dir / (name + item["path"].suffix.lower())
-    if not dest.exists():
+    dest = img_dir / (name + (".jpg" if item.get("squashed") else item["path"].suffix.lower()))
+    item["route"] = "link"
+    if item.get("squashed"):
+        item["route"] = unsquash(item["path"], item.get("shape"), dest.stem, dest)
+    elif not dest.exists():
         try:
             os.link(item["path"], dest)
         except OSError:
             shutil.copy2(item["path"], dest)
     lines = [f"{c} {x:.6f} {y:.6f} {w:.6f} {h:.6f}" for c, x, y, w, h in item["boxes"]]
     (lbl_dir / (name + ".txt")).write_text("\n".join(lines) + ("\n" if lines else ""))
+    return dest.name
 
 
-def build() -> None:
+AUDIT = DATA / "verify" / "audit"  # the lists of the data audit of 2026-12-23 (report.md there)
+
+
+def file_id(path: str | Path) -> int | None:
+    try:
+        return os.stat(path).st_ino  # hard links share it: a held6 or held5 file names its original
+    except OSError:
+        return None
+
+
+def audit_out(items: list[dict], excluded: list) -> list[dict]:
+    """Leaves out what the audit found (lists in data/verify/audit): every picture in training-fixes.csv (wrong
+    or ambiguous phone labels: drawn phones, landlines, music players, satnavs, radios...), the Open Images
+    pictures oi-drop.csv judges not a phone or unsure, the training side of test-overlap.csv and anything
+    within 10 bits of its test pictures, and the COCO near copies of HaGRID (hagrid-near.csv). Each one left out
+    goes in excluded as (path, reason)."""
+    out = {}
+    for r in csv.DictReader((AUDIT / "training-fixes.csv").open(encoding="utf-8")):
+        out.setdefault(file_id(r["image"]), "training-fixes")
+    for r in csv.DictReader((AUDIT / "oi-drop.csv").open(encoding="utf-8")):
+        if r["verdict_A"] in ("yes", "unsure"):
+            out.setdefault(file_id(r["image"]), "oi-drop")
+    tests = []
+    for r in csv.DictReader((AUDIT / "test-overlap.csv").open(encoding="utf-8")):
+        out.setdefault(file_id(r["image_a"]), "test-overlap")
+        tests.append(ahash(Path(r["image_b"])))
+    for r in csv.DictReader((AUDIT / "hagrid-near.csv").open(encoding="utf-8")):
+        out.setdefault(int(r["ino"]), "hagrid-near")
+    out.pop(None, None)
+    kept, counts = [], defaultdict(lambda: defaultdict(int))
+    for it in items:
+        why = out.get(file_id(it["path"])) or ("test-overlap near" if any(
+            t is not None and bin(it["hash"] ^ t).count("1") <= 10 for t in tests) else None)
+        if why:
+            counts[why][it["source"]] += 1
+            excluded.append((str(it["path"]), why))
+        else:
+            kept.append(it)
+    log("audit: left out " + "; ".join(f"{k} {sum(v.values())} ({dict(v)})" for k, v in counts.items()))
+    return kept
+
+
+def held_out() -> tuple[set[int], set[str]]:
+    """Validation held out from both models (data/verify/val3-final.csv) and the training frames near it
+    (val3-near.csv), by file and, for the held pool, by group: none of them goes in a training split."""
+    files, groups = set(), set()
+    for f in ("val3-final.csv", "val3-near.csv"):
+        for r in csv.DictReader((DATA / "verify" / f).open(encoding="utf-8")):
+            files.add(file_id(r["image"]))
+            if r["group"].startswith("held:"):
+                groups.add(r["group"])
+    return files - {None}, groups
+
+
+def build(name: str = "yolo", sure: float = SURE, human_clear: bool = False, human_phones: bool = False,
+          audit: bool = False, pool: str = "heldtrain") -> None:
+    """With audit (held7 on): audit_out after de-duplication, and nothing held_out in the training split.
+    pool: the held training pool, data/POOL/items.json (held.py build-train POOL)."""
     os.chdir(DATA)  # the teacher's weights download here, not next to the scripts
     rng = random.Random(SEED)
     train_items = []
@@ -531,6 +700,7 @@ def build() -> None:
         if role == "train":
             train_items += unstretch(roboflow_items(project))
     train_items += oi_items()
+    train_items += held_items(pool)
 
     coco_train = coco_json("train2017")
     images, anns = coco_index(coco_train)
@@ -561,6 +731,9 @@ def build() -> None:
     before = len(train_items)
     train_items = dedupe(train_items)
     log(f"train pool: {before} files, {len(train_items)} after one copy per frame and near-duplicate removal")
+    excluded = []  # (path, reason): what the audit and the hold-out keep out; `fix` never puts these back
+    if audit:
+        train_items = audit_out(train_items, excluded)
 
     # Test sets: unrelated sources. Any test image that matches a training image is dropped.
     train_hashes = {it["hash"] for it in train_items}
@@ -571,8 +744,9 @@ def build() -> None:
             tests[project] = [it for it in items if all(bin(it["hash"] ^ h).count("1") > 6 for h in train_hashes)]
             log(f"test {project}: {len(tests[project])} images, {sum(i['phone'] for i in tests[project])} with a phone")
 
-    outside = [it for it in train_items if it["source"] != "coco"]
-    train_items = [it for it in train_items if it["source"] == "coco"] + teacher_phones(outside)
+    held_clear = [it for it in train_items if it["source"].startswith("held") and not it["phone"]]
+    outside = [it for it in train_items if it["source"] != "coco" and not (it["source"].startswith("held") and not it["phone"])]
+    train_items = [it for it in train_items if it["source"] == "coco"] + held_clear + teacher_phones(outside, sure, human_clear, human_phones)
     teacher_fill(train_items)
 
     # Split by group (a video, or one photo): 90 % train, 10 % val.
@@ -582,17 +756,32 @@ def build() -> None:
     other = sorted({it["group"] for it in train_items if it["source"] not in STRETCHED})
     rng.shuffle(other)
     val_groups = set(desk[2::5]) | set(other[: max(1, len(other) // 10)])
-    yolo = DATA / "yolo"
+    yolo = DATA / name
     if yolo.exists():
         shutil.rmtree(yolo)
     counts = defaultdict(lambda: defaultdict(int))
+    (out_files, out_groups), sources = held_out() if audit else (set(), set()), []
     for n, it in enumerate(train_items):
         split = "val" if it["group"] in val_groups else "train"
-        place(it, split, yolo, n)
+        if split == "train" and (file_id(it["path"]) in out_files or it["group"] in out_groups):
+            counts["held out of training"][it["source"]] += 1
+            excluded.append((str(it["path"]), "held out (val3)"))
+            continue
+        sources.append((split, place(it, split, yolo, n), str(it["path"]), it["route"]))
         counts[split][it["source"]] += 1
         counts[split]["phone images"] += it["phone"]
+    with (yolo / "sources.csv").open("w", newline="", encoding="utf-8") as fh:  # what each file was made from
+        csv.writer(fh).writerows([("split", "image", "source", "route"), *sources])
+    if audit:
+        for f in ("val3-final.csv", "val3-near.csv"):  # held-out pictures the build never saw: not to be put back either
+            excluded += [(r["image"], "held out (val3)") for r in csv.DictReader((DATA / "verify" / f).open(encoding="utf-8"))]
+    with (yolo / "excluded.csv").open("w", newline="", encoding="utf-8") as fh:
+        csv.writer(fh).writerows([("source", "reason"), *excluded])
     names = "\n".join(f"  {i}: {n}" for i, n in enumerate(COCO_NAMES))
     (yolo / "data.yaml").write_text(f"path: {yolo.as_posix()}\ntrain: images/train\nval: images/val\nnames:\n{names}\n")
+    if name != "yolo":  # another training set beside the current one; the tests stay as they are
+        (DATA / f"summary-{name}.json").write_text(json.dumps({s: dict(c) for s, c in counts.items()}, indent=1))
+        return
 
     # Image-level test sets: a folder of images and a CSV of phone yes/no.
     test_root = DATA / "test"
@@ -628,6 +817,119 @@ def build() -> None:
     summary["test"] = {p: {"images": len(v), "with phone": sum(i["phone"] for i in v)} for p, v in tests.items()}
     (DATA / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps(summary, indent=1))
+
+
+def made_from(root: Path) -> dict[str, tuple[Path, str]]:
+    """Each placed file's name -> (the file it was made from, route), from data/NAME/sources.csv."""
+    file = root / "sources.csv"
+    rows = csv.DictReader(file.read_text(encoding="utf-8").splitlines()) if file.is_file() else []
+    return {r["image"]: (Path(r["source"]), r["route"]) for r in rows}
+
+
+def repeat_held(name: str, model: Path, every: int = 2, hard: int = 5, hard_score: float = 0.1) -> None:
+    """Repeats in data/NAME's training split: each held picture with no phone `every` times, and `hard`
+    times where `model` (through the worker's detector) sees a phone at `hard_score` or more. Most held
+    negatives are easy (a pen on a desk, a hand gesture); one round over the set barely moved the run B
+    model on the pens it takes for phones, so the ones it gets wrong are shown more often. A squashed picture
+    whose shape is not known gets a new random width in every copy (unsquash)."""
+    sys.path.insert(0, str(HERE.parent))
+    from detectors import UltralyticsYoloDetector
+
+    detector = UltralyticsYoloDetector(model, phone_score=hard_score, person_score=0.99, threads=4, device="cpu")
+    img_dir, lbl_dir = DATA / name / "images" / "train", DATA / name / "labels" / "train"
+    made = made_from(DATA / name)
+    counts = defaultdict(int)
+    for img in sorted(img_dir.glob("held-*")):
+        label = lbl_dir / (img.stem + ".txt")
+        if "_r" in img.stem or any(line.startswith(f"{PHONE} ") for line in label.read_text().splitlines()):
+            continue
+        is_hard = any(b.class_id == PHONE for b in detector.detect(cv2.imread(str(img))))
+        counts["hard" if is_hard else "easy"] += 1
+        source, route = made.get(img.name, (None, "link"))
+        for r in range(1, hard if is_hard else every):
+            copy = img_dir / f"{img.stem}_r{r}{img.suffix}"
+            if route.startswith("random"):
+                unsquash(source, None, copy.stem, copy)
+            elif not copy.exists():
+                os.link(img, copy)
+            shutil.copy2(label, lbl_dir / f"{img.stem}_r{r}.txt")
+    log(f"{name}: held negatives repeated, {counts['hard']} hard x{hard}, {counts['easy']} easy x{every}")
+
+
+def apply_fixes(name: str, fixes: Path, pool: str = "heldtrain") -> None:
+    """Box fixes from an eye check (data/verify/labelfix.csv: image,x1,y1,x2,y2,action,new_label,reason, the box
+    in pixels on any hard link of the picture) applied to data/NAME before `repeat`. relabel 1 makes the box a
+    phone, on a picture taught from its labels alone ("nodistil-": the teacher missed that phone), and puts
+    back a held-pool picture (data/POOL) the build left out, with its old labels, into the split the fixed file
+    was in (a squashed one reshaped as its pool item says; never one in data/NAME/excluded.csv);
+    relabel 0 and drop take the phone box there away; nophone (the whole picture looked at) takes every phone
+    box away and keeps the picture. A fix that takes a picture's last phone (the rest of it was not looked at),
+    or a drop or relabel 0 that is not on a labelled phone (something unclear on a picture taught as having
+    no phone), takes the picture out, unless a relabel 1 on the same picture makes it a phone picture: that
+    wins (until 2026-12-23 six such pictures were lost)."""
+    root = DATA / name
+    placed = {p.name: p for p in (root / "images").glob("*/*")}
+    here = {file_id(p): p for p in placed.values()}
+    here |= {file_id(src): placed[n] for n, (src, route) in made_from(root).items() if route != "link" and n in placed}
+    pool_file = DATA / pool / "items.json"
+    pool_items = {file_id(it["path"]): it for it in json.loads(pool_file.read_text())} if pool_file.is_file() else {}
+    ex_file = root / "excluded.csv"
+    excluded = {file_id(r["source"]) for r in csv.DictReader(ex_file.read_text(encoding="utf-8").splitlines())} if ex_file.is_file() else set()
+    rows = defaultdict(list)
+    for r in csv.DictReader(fixes.read_text(encoding="utf-8").splitlines()):
+        rows[Path(r["image"])].append(r)
+    counts = defaultdict(int)
+    for src, fx in rows.items():
+        img = here.get(file_id(src))
+        phone_fix = any(r["action"] == "relabel" and r["new_label"] == "1" for r in fx)
+        if img is None and (not phone_fix or file_id(src) in excluded or file_id(src) not in pool_items):
+            counts["picture not in the set"] += len(fx)
+            continue
+        lbl_src = src.parents[2] / "labels" / src.parent.name / (src.stem + ".txt")
+        if img is None:  # left out by the build: back in, from the fixed set's own labels
+            split = src.parent.name if src.parent.name in ("train", "val") else "train"
+            img = root / "images" / split / f"fixed-{src.stem}.jpg"
+            it = pool_items[file_id(src)]
+            if it.get("squashed"):
+                unsquash(src, it.get("shape"), img.stem, img)
+            else:
+                img = img.with_suffix(src.suffix)
+                os.link(src, img)
+            shutil.copy2(lbl_src, root / "labels" / split / (img.stem + ".txt"))
+            counts["picture put back"] += 1
+        label = root / "labels" / img.parent.name / (img.stem + ".txt")
+        h, w = cv2.imread(str(src)).shape[:2]  # the fix's pixels are the fixed file's
+        boxes = [(int(v[0]), *map(float, v[1:])) for v in (line.split() for line in label.read_text().splitlines())]
+        had_phone, out = any(b[0] == PHONE for b in boxes), False
+        for r in fx:
+            if r["action"] == "nophone":
+                boxes = [b for b in boxes if b[0] != PHONE]
+                counts["phones taken away (nophone)"] += 1
+                continue
+            x1, y1, x2, y2 = (float(r[k]) for k in ("x1", "y1", "x2", "y2"))
+            box = ((x1 + x2) / 2 / w, (y1 + y2) / 2 / h, (x2 - x1) / w, (y2 - y1) / h)
+            on = [b for b in boxes if b[0] == PHONE and box_iou(b[1:], box) > 0.5]
+            if r["action"] == "relabel" and r["new_label"] == "1":
+                if not on:
+                    boxes.append((PHONE, *box))
+                counts["made a phone" if not on else "already a phone"] += 1
+            elif on:
+                boxes = [b for b in boxes if b not in on]
+                counts[f"phone box taken away ({r['action']})"] += 1
+                out |= not any(b[0] == PHONE for b in boxes)
+            else:
+                out = True
+                counts[f"{r['action']} not on a labelled phone"] += 1
+        if out and not phone_fix:
+            img.unlink()
+            label.unlink()
+            counts["picture taken out"] += 1
+            continue
+        label.write_text("".join(f"{c} {x:.6f} {y:.6f} {bw:.6f} {bh:.6f}\n" for c, x, y, bw, bh in boxes))
+        if not had_phone and any(b[0] == PHONE for b in boxes) and not img.name.startswith("nodistil-"):
+            img.rename(img.with_name("nodistil-" + img.name))
+            label.rename(label.with_name("nodistil-" + label.name))
+    log(f"{name}: fixes from {fixes.name}: {dict(counts)}")
 
 
 def write_image_set(root: Path, rows: list[tuple[Path, int, str]]) -> None:
@@ -667,6 +969,17 @@ def main() -> int:
         os.chdir(DATA)
         items = [it for ws, project, role in ROBOFLOW if role == "train" for it in unstretch(roboflow_items(project))] + oi_items()
         teacher_boxes([it["path"] for it in dedupe(items)])
+        return 0
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "fix":
+        apply_fixes(sys.argv[2], Path(sys.argv[3]), *(a[5:] for a in sys.argv[4:5] if a.startswith("pool=")))
+        return 0
+    if len(sys.argv) == 4 and sys.argv[1] == "repeat":
+        repeat_held(sys.argv[2], Path(sys.argv[3]))
+        return 0
+    if len(sys.argv) in range(3, 9) and sys.argv[1] == "build":
+        pool = next((a[5:] for a in sys.argv[4:] if a.startswith("pool=")), "heldtrain")
+        build(sys.argv[2], *map(float, sys.argv[3:4]), human_clear="clear" in sys.argv[4:], human_phones="phones" in sys.argv[4:],
+              audit="audit" in sys.argv[4:], pool=pool)
         return 0
     if len(sys.argv) != 2 or sys.argv[1] not in ("fetch", "build"):
         print(__doc__)

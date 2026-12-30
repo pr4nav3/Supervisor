@@ -7,7 +7,7 @@ import type {
 } from "../core/types";
 import { formatBytes, formatDuration } from "../core/format";
 import {
-  afterPointer, appView, attr, confirmModal, errorText, escapeHtml, modal, showFeedback,
+  afterPointer, appView, attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem,
 } from "../core/dom";
 import { decodeClip, playVolume } from "../core/audio";
 import { activeTab, draft, setSettings, settingsView, theme } from "../core/state";
@@ -91,6 +91,8 @@ let voicePreviewPath = "";
 let previewWaveRaf = 0;
 let previewBarDragging = false;
 export let recordingOpen = false;
+/** Escape or Close was pressed on a finished recording: it asks before throwing it away. */
+let recordingDiscardAsked = false;
 let recordingState: RecordingState = "idle";
 let recordingError = "";
 export let recordedVoice: RecordedVoice | null = null;
@@ -104,6 +106,7 @@ let downloadPollId: number | undefined;
 export let nudgeAudio: HTMLAudioElement | null = null;
 /** The voice and line of the nudge playing or last played (main window). */
 export let lastNudgeVoice: Omit<NudgeVoice, "speaking"> | null = null;
+let lineTurn = 0;
 
 function voiceLayoutKey(status: VoiceBackendStatus | null): string {
   if (!status) {
@@ -375,6 +378,10 @@ function paintVoiceRam(): void {
   document.querySelectorAll("[data-ram-copy]").forEach((copy) => {
     copy.textContent = ramLockCopy(locked, system.last_peak_ram_bytes ?? null);
   });
+  // A hint that says how much is free keeps saying it as the number moves.
+  document.querySelectorAll("[data-ram-lock]").forEach((node) => {
+    node.textContent = ramLockMessage();
+  });
   document.querySelectorAll("[data-ram-free]").forEach((node) => {
     node.textContent = free === null ? "—" : formatBytes(free);
     node.classList.toggle("is-bad", locked);
@@ -388,7 +395,7 @@ export function renderVoiceDialogs(): string {
 
   const showVoiceDialog = activeTab === "settings" && settingsView === "voice";
   return `
-    ${showVoiceDialog && recordingOpen ? renderRecordingModal() : ""}
+    ${showVoiceDialog && recordingOpen ? (recordingDiscardAsked ? renderDiscardRecordingModal() : renderRecordingModal()) : ""}
     ${showVoiceDialog && voiceInfoId && !voiceDeleteTargetId && !voiceBusy ? renderVoiceInfoModal() : ""}
     ${showVoiceDialog && voiceDeleteTargetId ? renderDeleteVoiceModal() : ""}
     ${showVoiceDialog && modelDeleteOpen ? renderDeleteModelModal() : ""}
@@ -450,6 +457,10 @@ function renderRecordingModal(): string {
           }
         </div>
       `);
+}
+
+function renderDiscardRecordingModal(): string {
+  return confirmModal("discard-recording-title", "New voice", "Discard this recording?", "<p>It hasn't been saved as a voice, so it can't be brought back.</p>", ["keep-recording", "Keep it"], ["discard-recording", "Discard recording"]);
 }
 
 function renderDeleteModelModal(): string {
@@ -546,7 +557,7 @@ function renderVoiceBusyModal(): string {
       <section class="modal-panel busy-panel" role="dialog" aria-modal="true" aria-live="polite">
         <p class="eyebrow">Voice engine</p>
         <h2>${escapeHtml(voiceBusyTitle())}</h2>
-        <p>${escapeHtml(voiceBusyCopy())}</p>
+        <p>Local voice files are being updated.</p>
         <div class="loading-bar"><span></span></div>
       </section>
     </div>
@@ -626,8 +637,7 @@ export async function updateSelectedVoice(voiceId: string): Promise<boolean> {
     voiceError = "";
     return true;
   } catch (error) {
-    voiceError = errorText(error);
-    render();
+    showProblem(errorText(error));
     return false;
   }
 }
@@ -651,19 +661,25 @@ async function startModelDownload(): Promise<void> {
     }
   } catch (error) {
     voiceBusy = null;
-    voiceError = errorText(error);
+    showProblem(errorText(error));
   }
   render();
 }
 
+/** Cancel is in the download popup, so the page is already busy with the download. */
 async function cancelModelDownload(): Promise<void> {
   try {
-    voiceBusy = "download-model";
     const download = await invoke<VoiceDownloadSnapshot>("cancel_voice_model_download");
     applyDownloadSnapshot(download);
     startDownloadPolling();
   } catch (error) {
-    voiceError = errorText(error);
+    // The download state can't be read (it is what failed), so the popup closes and the page
+    // is free; reopening the Voice page reads it again.
+    console.error(error);
+    stopDownloadPolling();
+    voiceBusy = null;
+    voiceDownload = null;
+    voiceError = "Couldn't cancel the download. Restart Supervisor to stop it.";
   }
   render();
 }
@@ -675,6 +691,12 @@ function startDownloadPolling(): void {
 function stopDownloadPolling(): void {
   clearTimeout(downloadPollId);
   downloadPollId = undefined;
+}
+
+/** The toast shows over an open popup; the notice stays for whoever left it downloading. */
+function downloadFailed(reason: string): void {
+  voiceError = reason;
+  showProblem(reason);
 }
 
 /** Runs every 750 ms while the voice engine popup waits on a download, until it ends. */
@@ -705,15 +727,18 @@ async function pollDownload(): Promise<void> {
     if (download.phase === "error") {
       stopDownloadPolling();
       voiceBusy = null;
-      voiceError = download.message;
       await refreshVoiceStatus(false);
+      // A check that never reached the server is said in the popup already.
+      if (!download.check_failed) {
+        downloadFailed(download.message);
+      }
       render();
       return;
     }
   } catch (error) {
     stopDownloadPolling();
     voiceBusy = null;
-    voiceError = errorText(error);
+    downloadFailed(errorText(error));
     render();
     return;
   }
@@ -726,9 +751,9 @@ async function pollDownload(): Promise<void> {
 export function dismissDownloadModal(): void {
   stopDownloadPolling();
   voiceBusy = null;
-  if (voiceDownload?.phase === "complete" || voiceDownload?.phase === "idle") {
-    voiceDownload = null;
-  }
+  // Only a finished, failed or cancelling download has a Close button. A cancel still under way
+  // is not followed after this: Download again shows it in its popup until it ends.
+  voiceDownload = null;
   render();
 }
 
@@ -822,18 +847,30 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
 function openRecordingDialog(): void {
   dismissVoiceInfo();
   recordingOpen = true;
+  recordingDiscardAsked = false;
   recordingState = recordedVoice ? "recorded" : "idle";
   recordingError = "";
   paintVoiceLayer();
 }
 
-export async function closeRecordingDialog(): Promise<void> {
+async function closeRecordingDialog(): Promise<void> {
   await stopVoiceRecording(false);
   await clearVoiceRecording();
   recordingOpen = false;
   recordingState = "idle";
   recordingError = "";
   resetRecordedVoice();
+  paintVoiceLayer();
+}
+
+/** Escape or Close in the recording dialog: a finished recording is asked about, and on the question Escape
+ *  keeps it. With nothing recorded the dialog closes. */
+export function leaveRecording(): void {
+  if (!recordedVoice) {
+    void closeRecordingDialog();
+    return;
+  }
+  recordingDiscardAsked = !recordingDiscardAsked;
   paintVoiceLayer();
 }
 
@@ -889,7 +926,7 @@ async function saveRecordedVoice(): Promise<void> {
   }
   const name = recording.name.trim();
   if (!name) {
-    showFeedback("Name the voice");
+    showProblem("Name the voice");
     return;
   }
   try {
@@ -899,6 +936,8 @@ async function saveRecordedVoice(): Promise<void> {
     if (!saved.reference_path) {
       throw new Error("The recording was not saved. Try recording again.");
     }
+    // A deleted voice of the same name had its recording at the same path.
+    bumpClipAsset(saved.reference_path);
     upsertProfile(saved);
     await refreshVoiceStatus(false);
     clipsVoiceId = voiceOptionId(saved.profile_id);
@@ -1004,7 +1043,7 @@ async function deleteVoiceFilesOnly(): Promise<void> {
       draft.voiceId = "starter-female";
       await updateSelectedVoice(draft.voiceId);
     }
-    showFeedback("Voice files deleted");
+    showFeedback("Lines deleted");
   });
 }
 
@@ -1065,22 +1104,33 @@ function paintRecordingClock(): void {
 /** The bars of the speaking orb, for a play button while its clip plays. */
 export const MINI_ORB = `<span class="mini-orb" aria-hidden="true"><i></i><i></i><i></i><i></i></span>`;
 
-export async function playLine(clip: VoiceClipSummary | null): Promise<boolean> {
+/** Plays the line chosen for a moment. The cards hear which line it is, or that there is none,
+ *  before its audio loads, so a card is drawn once with its voice row sized for that line. */
+export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMoment): Promise<boolean> {
   // Never into a recording: the microphone would take the line into the new voice.
-  if (!clip || recordingState === "recording") {
-    return false;
-  }
-  const phrase = effectivePhrases().find((item) => clipBelongsToPhrase(clip, item.id));
-  lastNudgeVoice = { voice: selectedVoice().name, line: phrase?.text ?? "" };
-  try {
+  const playing = recordingState === "recording" ? null : clip;
+  const phrase = playing && effectivePhrases().find((item) => clipBelongsToPhrase(playing, item.id));
+  const chosen = { voice: selectedVoice().name, line: phrase?.text ?? "", moment, turn: ++lineTurn };
+  if (playing) {
+    // Stopped before this line is named: its pause still reports the line it was.
     nudgeAudio?.pause();
     // One voice at a time: a recording being listened back to stops for the line.
     voicePreviewAudio?.pause();
-    const url = clipAssetUrl(clip.path);
+    lastNudgeVoice = chosen;
+  }
+  void emit("nudge-voice", { speaking: false, pending: true, ...chosen } satisfies NudgeVoice);
+  if (!playing) {
+    return false;
+  }
+  try {
+    const url = clipAssetUrl(playing.path);
     const audio = new Audio(url);
     nudgeAudio = audio;
     audio.preload = "auto";
     audio.volume = await playVolume(url);
+    if (nudgeAudio !== audio) {
+      return false; // another line was started meanwhile
+    }
     // Only the current line reports; one replaced mid-word stays quiet.
     const ended = () => {
       if (nudgeAudio === audio) {
@@ -1101,13 +1151,13 @@ export async function playLine(clip: VoiceClipSummary | null): Promise<boolean> 
     voiceError = "Could not play the line.";
     console.error(error);
     // Settings shows the error; during a session the card is where the user looks.
-    void emit("nudge-voice", { speaking: false, failed: true, ...lastNudgeVoice } satisfies NudgeVoice);
+    void emit("nudge-voice", { speaking: false, failed: true, ...chosen } satisfies NudgeVoice);
     render();
     return false;
   }
 }
 
-/** Tells the distraction card (another window) whether the voice is speaking, and what. */
+/** Tells the cards (another window) whether the voice is speaking, and what. */
 export function announceNudge(speaking: boolean): void {
   if (sessionOver && sessionOver.voice.speaking !== speaking) {
     sessionOver.voice.speaking = speaking;
@@ -1183,6 +1233,9 @@ async function playClip(path: string): Promise<void> {
     nudgeAudio = audio;
     audio.preload = "auto";
     audio.volume = await playVolume(url);
+    if (nudgeAudio !== audio) {
+      return; // another line was started meanwhile
+    }
     const done = () => {
       if (playingClipPath === path && nudgeAudio === audio) {
         playingClipPath = null;
@@ -1196,6 +1249,10 @@ async function playClip(path: string): Promise<void> {
     paintPlayingClip();
     voiceError = "";
   } catch (error) {
+    // Another line cut this one off before it began: not a failure.
+    if (error instanceof DOMException && error.name === "AbortError") {
+      return;
+    }
     voiceError = "Could not play the line.";
     console.error(error);
     render();
@@ -1454,8 +1511,12 @@ async function loadWaveformPeaks(path: string, bars: number): Promise<number[]> 
     }
     peaks.push(peak);
   }
-  waveformPeaks.set(key, peaks);
-  return peaks;
+  // Scaled to the loudest bar: speech peaking at a quarter of full scale otherwise draws as a
+  // flat dashed line that reads as silence.
+  const loudest = Math.max(...peaks, 1e-6);
+  const scaled = peaks.map((peak) => peak / loudest);
+  waveformPeaks.set(key, scaled);
+  return scaled;
 }
 
 function sizeWaveformCanvas(canvas: HTMLCanvasElement): void {
@@ -1690,7 +1751,7 @@ function ramGenerationLocked(): boolean {
   return voiceBackend?.system.has_enough_ram === false;
 }
 
-function ramLockMessage(): string {
+export function ramLockMessage(): string {
   const system = voiceBackend?.system;
   const need = system?.min_free_ram_bytes ? formatBytes(system.min_free_ram_bytes) : "enough";
   const free = system?.available_ram_bytes != null ? formatBytes(system.available_ram_bytes) : "unknown";
@@ -1818,8 +1879,6 @@ function clipAssetUrl(path: string): string {
 
 function voiceBusyTitle(): string {
   switch (voiceBusy) {
-    case "download-model":
-      return "Downloading the voice engine";
     case "delete-model":
       return "Deleting the voice engine";
     case "delete-voice":
@@ -1827,13 +1886,6 @@ function voiceBusyTitle(): string {
     default:
       return "Working";
   }
-}
-
-function voiceBusyCopy(): string {
-  if (voiceBusy === "download-model") {
-    return "The voice engine is large. Supervisor goes back to using little memory once the line is generated.";
-  }
-  return "Local voice files are being updated.";
 }
 
 export async function voiceAction(action: string, source?: HTMLElement): Promise<void> {
@@ -1909,7 +1961,7 @@ export async function voiceAction(action: string, source?: HTMLElement): Promise
 
   if (action === "record-voice") {
     if (!modelInstalled()) {
-      showFeedback("Download the voice engine first");
+      showProblem("Download the voice engine first");
       return;
     }
     openRecordingDialog();
@@ -1956,7 +2008,18 @@ export async function voiceAction(action: string, source?: HTMLElement): Promise
     return;
   }
 
+  if (action === "keep-recording") {
+    recordingDiscardAsked = false;
+    paintVoiceLayer();
+    return;
+  }
+
   if (action === "close-recording") {
+    leaveRecording();
+    return;
+  }
+
+  if (action === "discard-recording") {
     await closeRecordingDialog();
     return;
   }

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CurrentSession, SessionSettings, WebcamFrame } from "../core/types";
-import { errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
+import { errorText, escapeHtml, showProblem, toggle } from "../core/dom";
 import { activeTab, setSettings, setSettingsView, settings, settingsView, snapshot } from "../core/state";
 import { render } from "../core/shell";
 import { captureAccess } from "./firstRun";
@@ -157,7 +157,7 @@ export async function setWebcamEnabled(enabled: boolean): Promise<void> {
     // A toast, not the error line: that line is hidden while the switch is off, which is
     // where a failed save to turn it on leaves it.
     settings.webcam_enabled = was;
-    showFeedback(`Couldn't save that: ${errorText(error)}`, 4000);
+    showProblem(`Couldn't save that: ${errorText(error)}`, 4000);
     const box = document.getElementById("webcam-phone-use") as HTMLInputElement | null;
     if (box) {
       box.checked = was;
@@ -216,7 +216,8 @@ async function startWebcamPreview(): Promise<void> {
   }
   try {
     await invoke("start_webcam_preview");
-    if (settingsView !== "webcam" || activeTab !== "settings") {
+    // Left, or switched off, while the camera was starting.
+    if (settingsView !== "webcam" || activeTab !== "settings" || !settings.webcam_enabled) {
       await invoke("stop_webcam_preview");
       return;
     }
@@ -243,10 +244,14 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
   if (frame.error) {
     if (frame.error.includes("GPU mode") && !webcamGpuFailed) {
       webcamGpuFailed = true;
-      showFeedback(GPU_FALLBACK_COPY, 5000);
+      showProblem(GPU_FALLBACK_COPY, 5000);
     }
     webcamError = frame.error.includes("GPU mode") ? GPU_FALLBACK_COPY : frame.error;
     if (!frame.jpeg) {
+      if (frame.error.includes("GPU mode") && webcamPreviewStarted) {
+        // That worker has exited; the next one starts on the processor.
+        void stopWebcamPreview().then(startWebcamPreview);
+      }
       webcamHitStreak = 0;
       // The last picture is stale now; the stage says what happened instead.
       webcamFrame = null;
@@ -258,7 +263,7 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
         // A stopped worker restarts by itself and a GPU failure has its own toast.
         // The worker's message already names the camera; the toast stays as long as it takes to read.
         lastWebcamToast = webcamError;
-        showFeedback(/camera|webcam/i.test(webcamError) ? webcamError : `Webcam: ${webcamError}`);
+        showProblem(/camera|webcam/i.test(webcamError) ? webcamError : `Webcam: ${webcamError}`);
       }
       return;
     }

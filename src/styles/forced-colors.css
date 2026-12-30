@@ -22,14 +22,13 @@
   .rule-chip-distracting,
   .share-strip .strip-off,
   .live-strip .strip-off,
-  :is(.timeline-bar, .mini-timeline, .legend-key):is(.state-suspicious, .state-distracted, .state-phone) {
+  :is(.timeline-bar, .mini-timeline) :is(.state-suspicious, .state-distracted, .state-phone),
+  .legend-key:is(.state-distracted, .state-phone) {
     forced-color-adjust: none;
     background: Mark;
     color: MarkText;
   }
 
-  /* The paper grid behind a card makes the browser draw a Canvas plate behind each line of text,
-     which in a dark theme is a black bar over black text. No grid, no plate. */
   /* The slab's own ink rule for its text is three classes deep; match it, later wins. */
   .state-slab.state-focused :is(h2, p, .eyebrow) { forced-color-adjust: none; color: HighlightText; }
   .state-slab:is(.state-distracted, .interrupt-alert) :is(h2, p, .eyebrow),
@@ -46,5 +45,5 @@
   /* Fills that were ink or grey on cream: the progress bars, the knob, work and away in the strips. */
   .progress span, .live-strip .strip-on, .toggle-knob, .timeline-bar .state-focused { background: CanvasText; }
   .toggle-input:checked + .toggle-track .toggle-knob { background: HighlightText; }
-  .live-strip .strip-away, :is(.timeline-bar, .mini-timeline, .legend-key):is(.state-idle, .state-unknown) { background: GrayText; }
+  .live-strip .strip-away, :is(.timeline-bar, .mini-timeline) :is(.state-idle, .state-unknown), .legend-key.state-idle { background: GrayText; }
 }

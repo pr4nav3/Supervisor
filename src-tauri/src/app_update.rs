@@ -11,7 +11,7 @@ use tauri_plugin_updater::{Error, UpdaterExt};
 /// The newer version on offer, if there is one.
 #[tauri::command]
 pub async fn check_app_update(app: AppHandle) -> Result<Option<String>, String> {
-    let updater = app.updater().map_err(|error| error.to_string())?;
+    let updater = app.updater().map_err(|error| crate::plain("Could not check for updates right now.", error))?;
     let update = updater.check().await.map_err(check_failed)?;
     Ok(update.map(|update| update.version))
 }
@@ -40,7 +40,7 @@ pub async fn install_app_update(app: AppHandle) -> Result<(), String> {
     if in_session(&app) {
         return Err("End the session first, then update.".to_string());
     }
-    let updater = app.updater().map_err(|error| error.to_string())?;
+    let updater = app.updater().map_err(|error| crate::plain("Could not check for updates right now.", error))?;
     let update = updater
         .check()
         .await
