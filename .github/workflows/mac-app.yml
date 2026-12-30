@@ -32,7 +32,9 @@ jobs:
       matrix:
         include:
           # mac-fixed: main with every fix that is on GitHub (audit-bugs-rust, audit-bugs-screens, mac-launch)
-          - { app: after, commit: ea6fc1214e68eb3892e1ebf17e44dec30e3d5bee }
+          - { app: after, commit: 52b34674913fffdacd35e95a1b615e4fe2fef69f }
+          # The same without the fixes for closed windows and for Cmd-Q asking twice
+          - { app: before, commit: ea6fc1214e68eb3892e1ebf17e44dec30e3d5bee }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -75,7 +77,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26, app: after, accessibility: missing, scenarios: launch first_moments }
+          - { os: macos-26, app: after, accessibility: granted, scenarios: closed_window desktop_clicked quitting card_buttons card_over_full_screen floats }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: &drive
@@ -116,7 +118,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26-intel, app: after, accessibility: missing, scenarios: launch first_moments }
+          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: closed_window desktop_clicked quitting card_buttons card_over_full_screen floats }
+          - { os: macos-26-intel, app: before, accessibility: granted, scenarios: closed_window desktop_clicked quitting }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: *drive

@@ -17,6 +17,7 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <dlfcn.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 static void say(id value) {
@@ -129,7 +130,8 @@ static CGEventSourceRef hardware(void) {
 }
 
 static void mouse(CGEventType type, CGPoint at) {
-    CGEventRef event = CGEventCreateMouseEvent(hardware(), type, at, kCGMouseButtonLeft);
+    CGEventRef event = CGEventCreateMouseEvent(hardware(), type, at,
+        type == kCGEventRightMouseDown || type == kCGEventRightMouseUp ? kCGMouseButtonRight : kCGMouseButtonLeft);
     // Without a click count of its own WebKit takes the press and the release but makes no click.
     if (type != kCGEventMouseMoved) CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
     CGEventPost(kCGHIDEventTap, event);
@@ -141,7 +143,7 @@ static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
     [NSApplication sharedApplication];
     NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 120, 760, 480)
-        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     window.title = title;
     window.backgroundColor = [NSColor colorWithRed:0.16 green:0.42 blue:0.55 alpha:1];
@@ -160,11 +162,12 @@ static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
             [((NSTextView *)note.object).string writeToFile:typed atomically:YES encoding:NSUTF8StringEncoding error:nil];
         }];
     }
-    // Cmd-W closes the window and leaves the app running, as in most Mac apps.
+    // Cmd-W closes the window, Cmd-M minimizes it, and the app stays, as in most Mac apps.
     NSMenu *bar = [NSMenu new], *file = [[NSMenu alloc] initWithTitle:@"File"];
     [bar addItemWithTitle:@"Neutral" action:nil keyEquivalent:@""].submenu = [NSMenu new];
     [bar addItemWithTitle:@"File" action:nil keyEquivalent:@""].submenu = file;
     [file addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    [file addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     NSApp.mainMenu = bar;
     dispatch_async(dispatch_get_main_queue(), ^{
         [window makeKeyAndOrderFront:nil];
@@ -182,6 +185,9 @@ static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
 //   keyed      an ordinary one, shown the way tao shows a window (makeKeyAndOrderFront)
 //   panel      a panel made to leave its app alone
 //   swapped    an ordinary one turned into such a panel afterwards, all an app can do to tao's
+//   late       swapped, and told so again once it is on screen
+//   hold       swapped, and each press on it asks the app to stay where it is
+//   tag        swapped, with AppKit's own unpublished switch: only to know, never for the app
 //   accessory  an ordinary one of an app without a Dock icon
 @interface Float : NSView
 @property NSString *file;
@@ -202,13 +208,23 @@ static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
 - (BOOL)canBecomeKeyWindow { return YES; }
 @end
 
+@interface HoldPanel : NSPanel
+@end
+@implementation HoldPanel
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeLeftMouseDown) [NSApp preventWindowOrdering];
+    [super sendEvent:event];
+}
+@end
+
 static void floating(NSString *kind, double seconds, NSString *file) {
     [NSApplication sharedApplication];
     NSApp.activationPolicy = [kind isEqual:@"accessory"] ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular;
-    BOOL panel = [kind isEqual:@"panel"], swapped = [kind isEqual:@"swapped"];
-    NSUInteger place = [@[@"window", @"keyed", @"panel", @"swapped", @"accessory"] indexOfObject:kind];
+    NSArray *kinds = @[@"window", @"panel", @"swapped", @"late", @"hold", @"tag", @"keyed", @"accessory"];
+    NSUInteger place = [kinds indexOfObject:kind];
+    BOOL panel = place == 1, swapped = place > 1 && place < 6;
     NSWindow *window = [[(panel ? NSPanel.class : Ordinary.class) alloc]
-        initWithContentRect:NSMakeRect(20 + 195 * place, 120, 180, 90)
+        initWithContentRect:NSMakeRect(20 + 165 * (place % 6), 120 + 130 * (place / 6), 150, 90)
         styleMask:NSWindowStyleMaskTitled | (panel ? NSWindowStyleMaskNonactivatingPanel : 0) backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
     if (swapped) {
@@ -216,8 +232,10 @@ static void floating(NSString *kind, double seconds, NSString *file) {
             fprintf(stderr, "a panel is larger than a window here\n");
             exit(3);
         }
-        object_setClass(window, NSPanel.class);
+        object_setClass(window, [kind isEqual:@"hold"] ? HoldPanel.class : NSPanel.class);
         window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+        SEL tag = NSSelectorFromString(@"_setPreventsActivation:");
+        if ([kind isEqual:@"tag"] && [window respondsToSelector:tag]) ((void (*)(id, SEL, BOOL))objc_msgSend)(window, tag, YES);
     }
     if (panel || swapped) ((NSPanel *)window).becomesKeyOnlyIfNeeded = YES;
     window.title = [@"float " stringByAppendingString:kind];
@@ -230,6 +248,12 @@ static void floating(NSString *kind, double seconds, NSString *file) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if ([kind isEqual:@"window"] || [kind isEqual:@"accessory"]) [window orderFrontRegardless];
         else [window makeKeyAndOrderFront:nil];
+        if ([kind isEqual:@"late"]) {
+            window.styleMask &= ~NSWindowStyleMaskNonactivatingPanel;
+            window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+            [window orderOut:nil];
+            [window orderFrontRegardless];
+        }
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ exit(0); });
     [NSApp run];
@@ -330,6 +354,11 @@ int main(int argc, const char **argv) {
                 CFRelease(event);
                 usleep(60000);
             }
+        } else if ([job isEqual:@"right-click"] && argc > 3) {
+            CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
+            mouse(kCGEventMouseMoved, at);
+            mouse(kCGEventRightMouseDown, at);
+            mouse(kCGEventRightMouseUp, at);
         } else if (([job isEqual:@"click"] || [job isEqual:@"move"]) && argc > 3) {
             CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
             mouse(kCGEventMouseMoved, at);

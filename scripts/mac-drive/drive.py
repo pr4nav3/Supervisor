@@ -130,6 +130,10 @@ class App:
     def end_session(self):
         if self.session():
             self.call("stop_session")
+            # The timer's page drops what belongs to a session when it sees there is none; one
+            # started before it looked keeps the last one's dismissed card and hidden window.
+            self.wait("the timer's page without a session", lambda: self.js(
+                "return !document.querySelector('[data-action=\"stop\"]')", "overlay"), 10)
 
     def attend(self):
         """Somebody is at the machine. Nobody touches a hosted one, and the app would say Away."""
@@ -651,26 +655,148 @@ def card_over_an_app(mac):
     close("Neutral")
 
 
+def in_front(mac):
+    """Whose time it is now, as the app counts it."""
+    return ((mac.focus().get("activity") or {}).get("key") or "").lower()
+
+
+def report(mac):
+    """The newest session's seconds by app, from the report a user opens, and its number."""
+    newest = mac.call("get_history")[0]["id"]
+    seconds = {}
+    for app in mac.call("get_session_report", id=newest)["apps"]:
+        seconds[app["key"].lower()] = seconds.get(app["key"].lower(), 0) + app["seconds"]
+    return newest, seconds
+
+
 def closed_window(mac):
-    """Audit B16. The app stays in front with no window: its last one no longer counts."""
-    def closed():
-        mac.start_session(STAGE)
-        open_stage(mac)
-        mac.wait("Neutral counted as a distraction", lambda: mac.focus().get("distracting"), 10)
-        mac.look("key", 13, "cmd")
-        mac.wait("its window closed", lambda: all(w["app"] != "Neutral" for w in mac.windows()), 8)
+    """Audit B16. The app stays in front with no window: once its last one is gone the time is
+    the desktop's, which is Finder's."""
+    def gone(name, key):
+        mac.look("key", key, "cmd")
+        mac.wait("its window gone", lambda: all(w["app"] != "Neutral" for w in mac.windows()), 8)
+        at = time.time()
         equal(mac.front(), "Neutral", "the app in front with no window")
-        mac.step("the distraction's window closed")
-        until = time.time() + CARD_WAIT
-        while time.time() < until:
-            mac.attend()
-            if mac.text(".interrupt-alert h2", "overlay"):
-                raise Failed("a closed window still brought a reminder card")
-            time.sleep(2)
-        return equal(bool(mac.focus().get("distracting")), False, "a closed window still counting as a distraction")
-    mac.check("a distraction whose window was closed stops counting", closed)
+        mac.step(f"the window {name}")
+        mac.wait("the time to be Finder's", lambda: in_front(mac) == "finder", 10)
+        return round(time.time() - at, 1)
+
+    def counted(name, key):
+        def test():
+            mac.start_session(STAGE)
+            open_stage(mac)
+            mac.wait("Neutral counted as a distraction", lambda: mac.focus().get("distracting"), 10)
+            after = gone(name, key)
+            until = time.time() + CARD_WAIT
+            while time.time() < until:
+                mac.attend()
+                if mac.text(".interrupt-alert h2", "overlay"):
+                    raise Failed(f"a window that was {name} still brought a reminder card")
+                time.sleep(2)
+            equal(in_front(mac), "finder", "whose time it is")
+            mac.end_session()
+            seconds = report(mac)[1]
+            if seconds.get("finder", 0) < CARD_WAIT - 10 or seconds.get("neutral", 0) > 30:
+                raise Failed(f"the report counts {seconds}")
+            return {"Finder's after s": after, "report": seconds}
+        return test
+    for name, key in (("closed", 13), ("minimized", 46)):
+        mac.check(f"a distraction whose window was {name} stops counting", counted(name, key))
+        mac.end_session()
+        close("Neutral")
+
+    def nobody_asked():
+        # Neutral is on no list here, so it is asked about: the control that the question works.
+        mac.start_session()
+        open_stage(mac)
+        mac.wait("Neutral counted", lambda: in_front(mac) == "neutral", 10)
+        stay(mac, 130)
+        gone("minimized", 46)
+        stay(mac, 130)
+        mac.end_session()
+        newest, seconds = report(mac)
+        if min(seconds.get("finder", 0), seconds.get("neutral", 0)) < 120:
+            raise RuntimeError(f"not tested: under two minutes of one of them, {seconds}")
+        asked = [app["key"].lower() for app in mac.call("review_candidates", id=newest)]
+        return equal(asked, ["neutral"], "what the end of the session asks about")
+    mac.check("the end of a session does not ask about Finder", nobody_asked)
     mac.end_session()
     close("Neutral")
+
+
+def stay(mac, seconds):
+    until = time.time() + seconds
+    while time.time() < until:
+        mac.attend()
+        time.sleep(2)
+
+
+def desktop_clicked(mac):
+    """Audit B16, what must stay: with its window still in view the app the user came from keeps
+    the time, and going from app to app gives the desktop none."""
+    def stage_window():
+        return next((w for w in mac.windows() if w["app"] == "Neutral"), None)
+
+    def click_the_desktop():
+        open_stage(mac)
+        mac.wait("Neutral counted as a distraction", lambda: mac.focus().get("distracting"), 10)
+        before = stage_window()
+        mac.look("click", 40, 300)
+        mac.wait("the desktop in front", lambda: mac.front() == "Finder", 5)
+        time.sleep(2)
+        after = stage_window()
+        mac.step("the desktop clicked")
+        return bool(after) and (before["x"], before["y"]) == (after["x"], after["y"])
+
+    def windows_stay(on):
+        # The setting "Click wallpaper to show desktop", which moves every window aside.
+        subprocess.run(["defaults", "write", "com.apple.WindowManager", "EnableStandardClickToShowDesktop", "-bool", "false" if on else "true"], check=True)
+        time.sleep(1)
+
+    def still_counts():
+        mac.start_session(STAGE)
+        windows_stay(True)
+        if not click_the_desktop():
+            raise RuntimeError("not tested: the click moved the windows aside")
+        for _ in range(8):
+            time.sleep(1)
+            equal(in_front(mac), "neutral", "whose time it is with the window in view")
+        return equal(mac.focus()["distracting"], True, "still a distraction")
+    mac.check("a distraction still in view keeps counting after a click on the desktop", still_counts)
+    mac.end_session()
+
+    def moved_aside():
+        mac.start_session(STAGE)
+        windows_stay(False)
+        in_place = click_the_desktop()
+        time.sleep(8)
+        return {"windows stayed": in_place, "window now": stage_window(), "whose time": in_front(mac)}
+    try:
+        mac.note("a click on the desktop that moves the windows aside, as macOS is set at first", moved_aside())
+    except Failed as error:
+        mac.note("a click on the desktop that moves the windows aside, as macOS is set at first", f"not tested: {error}")
+    windows_stay(True)
+    mac.end_session()
+
+    def switching():
+        mac.start_session(STAGE)
+        open_stage(mac)
+        subprocess.run(["open", "-a", "Safari"], check=True, timeout=30)
+        mac.wait("Safari in front", lambda: mac.front() == "Safari", 20)
+        for turn in range(24):
+            subprocess.run(["open", "-a", "Safari"] if turn % 2 else ["open", str(mac.stage_app)], check=True, timeout=30)
+            time.sleep(0.8)
+            mac.attend()
+        mac.end_session()
+        seconds = report(mac)[1]
+        if len(seconds) < 2:
+            raise RuntimeError(f"not tested: the report has one app, {seconds}")
+        if "finder" in seconds:
+            raise Failed(f"the report gives Finder time it never had: {seconds}")
+        return seconds
+    mac.check("going quickly from app to app gives Finder no time", switching)
+    mac.end_session()
+    close("Neutral", "Safari")
 
 
 def history_off(app):
@@ -718,7 +844,12 @@ def card_buttons(mac):
         mac.start_session(STAGE)
         open_stage(mac)
         mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+        mac.typed.unlink(missing_ok=True)
         clicked(mac, "dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)
+
+    def keyboard_kept():
+        mac.look("key", 7)  # x
+        return mac.wait("the letter typed", lambda: mac.typed.exists() and "x" in mac.typed.read_text(), 5)
 
     def still_in_front():
         return equal(mac.front(), "Neutral", "the app in front after the click")
@@ -745,6 +876,7 @@ def card_buttons(mac):
                        ("a real click on Allow once allows the app", allow_once)):
         if mac.check(name, test) and test is back_to_my_task:
             mac.check("the app underneath is still in front after that click", still_in_front)
+            mac.check("typing goes on in the app underneath after that click", keyboard_kept)
         mac.end_session()
         close("Neutral")
 
@@ -779,7 +911,7 @@ def floats(mac):
     """What macOS lets over another app's full screen, asked for as the reminder card asks, and what
     a click on it does to the app underneath: what the card's window could be. The kinds are
     described in look.m. Nothing of Supervisor's is judged here."""
-    kinds = ("window", "keyed", "panel", "swapped", "accessory")
+    kinds = ("window", "panel", "swapped", "late", "hold", "tag", "keyed", "accessory")
     running = {}
 
     def put_up():
@@ -954,8 +1086,19 @@ def quitting(mac):
         mac.script(f'tell application "System Events" to tell (first process whose bundle identifier is "{IDENTIFIER}") '
                    'to click (first button of (first window whose name is "Supervisor") whose subrole is "AXCloseButton")')
 
+    def by_tray():
+        # The icon itself and its menu: the app's own hook goes past what hears the menu.
+        x, y, width, height = map(int, mac.script(
+            f'tell application "System Events" to tell (first process whose bundle identifier is "{IDENTIFIER}") '
+            'to get {position, size} of menu bar item 1 of menu bar 2').split(", "))
+        mac.look("right-click", x + width // 2, y + height // 2)
+        time.sleep(1)
+        mac.step("the tray's menu")
+        mac.look("key", 125)  # down, to its only item
+        mac.look("key", 36)  # return
+
     ways = {
-        "the tray's Quit": lambda: mac.call("automation_tray", id="quit"),
+        "the tray's Quit": by_tray,
         "Cmd-Q": lambda: by_key(12),
         "the red button": by_red_button,
         "Cmd-W": lambda: by_key(13),
@@ -968,12 +1111,13 @@ def quitting(mac):
         if not mac.session():
             mac.start_session()
 
-    def once():
-        # Audit B85.
-        times = quits_asked(mac, lambda: by_key(12))
-        mac.press("cancel-quit")
-        return equal(times, 1, "times one Cmd-Q asked to quit")
-    mac.check("one Cmd-Q asks to quit once", once)
+    # Audit B85.
+    for name, ask in (("Cmd-Q", lambda: by_key(12)), ("press of the tray's Quit", by_tray)):
+        def once():
+            times = quits_asked(mac, ask)
+            mac.press("cancel-quit")
+            return equal(times, 1, f"times one {name} asked to quit")
+        mac.check(f"one {name} asks to quit once", once)
 
     def end_and_quit():
         mac.call("automation_tray", id="quit")
@@ -1095,6 +1239,7 @@ SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
+    "desktop_clicked": desktop_clicked,
     "quitting": quitting, "history_off": history_off, "permission_changes": permission_changes,
     "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out, "chrome": chrome,
     "screen_off": screen_off,
