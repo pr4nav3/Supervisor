@@ -459,6 +459,12 @@ impl VoiceWorker {
         if !parsed.ok {
             // The engine's own reason names its files and fields; the line shows plain words.
             eprintln!("voice engine: {}", parsed.error.as_deref().unwrap_or("no reason given"));
+            // An engine that could not load the model still holds over a gigabyte, enough for the
+            // next try to be refused for memory.
+            if !self.inner.loaded.load(Ordering::SeqCst) {
+                drop(live);
+                self.kill();
+            }
             return Err("The voice engine could not make this line. Try Generate again.".to_string());
         }
         Ok(())
@@ -526,6 +532,10 @@ fn spawn_serve_worker(root: &Path) -> Result<(LiveWorker, WorkerKiller), String>
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    start_worker(command)
+}
+
+fn start_worker(mut command: std::process::Command) -> Result<(LiveWorker, WorkerKiller), String> {
     // Most often antivirus quarantined the engine's program.
     let mut child = command.spawn().map_err(|error| {
         crate::plain(
@@ -2624,6 +2634,45 @@ mod tests {
         let _ = worker.kill();
         let _ = worker.wait();
         assert!(ended, "the worker outlived the app");
+    }
+
+    /// A stand-in engine, already started: it answers its first request with `reply`, then waits.
+    fn engine_that_replies(reply: &str) -> VoiceWorker {
+        #[cfg(windows)]
+        let mut command = {
+            use std::os::windows::process::CommandExt;
+            let mut command = std::process::Command::new("cmd");
+            command.raw_arg(format!("/d /c \"set /p a=& echo {reply}& set /p b=\""));
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            use std::os::unix::process::CommandExt;
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", &format!("read a; echo '{reply}'; read b")]).process_group(0);
+            command
+        };
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let (live, killer) = start_worker(command).unwrap();
+        let worker = VoiceWorker::new();
+        *worker.inner.live.lock().unwrap() = Some(live);
+        *worker.inner.killer.lock().unwrap() = Some(killer);
+        worker
+    }
+
+    #[test]
+    fn an_engine_that_could_not_load_the_model_is_closed() {
+        let root = test_dir("engine-reply");
+        let running = |reply| {
+            let engine = engine_that_replies(reply);
+            let result = engine.run_job(&root, Path::new("r.wav"), Path::new("out"), &[]);
+            let running = engine.inner.live.lock().unwrap().is_some();
+            (result.is_ok(), running)
+        };
+        assert_eq!(running(r#"{"ok":false,"error":"bad model file","loaded":false}"#), (false, false));
+        assert_eq!(running(r#"{"ok":false,"error":"bad line","loaded":true}"#), (false, true), "the model is still good");
+        assert_eq!(running(r#"{"ok":true,"loaded":true}"#), (true, true));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
