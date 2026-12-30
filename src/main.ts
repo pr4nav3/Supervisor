@@ -123,14 +123,16 @@ function setPhraseLibrary(library: PhraseLibraryState): void {
   ));
 }
 
-/** The main window's own startup reads: history, rules and lines, and the practice or first run
+/** The main window's own startup reads: history, rules, lines and names, and the practice or first run
  *  left over from last time. Settings come with the first snapshot. */
 async function loadMainState(): Promise<void> {
-  const [loadedHistory, loadedRules, loadedRuleNames, loadedLibrary] = await Promise.allSettled([
+  const [loadedHistory, loadedRules, loadedRuleNames, loadedLibrary, loadedSiteNames, loadedAppNames] = await Promise.allSettled([
     invoke<SessionSummary[]>("get_history"),
     invoke<AppRule[]>("get_rules"),
     invoke<Record<string, string>>("get_rule_names"),
     invoke<PhraseLibraryState>("get_phrase_library"),
+    invoke<Record<string, string>>("get_site_names"),
+    invoke<Record<string, string>>("get_app_names"),
   ]);
   take(loadedHistory, "your past sessions", setHistory);
   take(loadedRules, "your distractions", setPermanentRules);
@@ -138,6 +140,8 @@ async function loadMainState(): Promise<void> {
   take(loadedRuleNames, "your names for distractions", setRuleNames);
   take(loadedLibrary, "your lines", setPhraseLibrary);
   setLinesUnread(loadedLibrary.status === "rejected");
+  take(loadedSiteNames, "your names for websites", setSiteNames);
+  take(loadedAppNames, "your names for apps", setAppNames);
   // Every past session is known, except the newest one no report was ever offered for: a
   // session ended by quitting, or finished while the window was away, is offered on launch.
   const offered = Number(localStorage.getItem("review.lastOffered") ?? "0");
@@ -183,20 +187,10 @@ async function loadMainState(): Promise<void> {
 
 async function init(): Promise<void> {
   render();
-  // The timer window reads only the names it shows for what is in front; its settings come
-  // with each snapshot, and the rest is the main window's.
-  const [loadedSiteNames, loadedAppNames, loadedMain] = await Promise.allSettled([
-    invoke<Record<string, string>>("get_site_names"),
-    invoke<Record<string, string>>("get_app_names"),
-    appView === "main" ? loadMainState() : null,
-  ]);
-  take(loadedSiteNames, "your names for websites", setSiteNames);
-  take(loadedAppNames, "your names for apps", setAppNames);
-  if (loadedMain.status === "rejected") {
-    showFailure(loadedMain.reason);
-  }
-
+  // The timer window reads nothing of its own: each snapshot brings its settings, and what the
+  // window in front is called now.
   if (appView === "main") {
+    await loadMainState().catch(showFailure);
     await listen<WebcamFrame>("webcam-frame", (event) => {
       applyWebcamFrame(event.payload);
     });

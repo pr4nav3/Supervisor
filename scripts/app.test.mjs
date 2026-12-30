@@ -1056,6 +1056,17 @@ test("pointing at an unrecorded stretch of the timeline picks no part", () => {
   delete globalThis.getComputedStyle;
 });
 
+test("the timer window calls a renamed site by its new name", async () => {
+  const overlay = await import("../src/screens/overlay.ts");
+  state.setSiteNames({ "youtube.com": "YouTube" }); // as read before the rename
+  const focus = { activity: { kind: "website", key: "youtube.com", label: "Videos" }, distracting: false, markable: true };
+  const current = { id: 1, goal: "Read", status: "active", elapsed_seconds: 5, remaining_seconds: 5, duration_seconds: 10, exceptions: [], focus, camera: {}, pomodoro: null, metrics: { nudges: 0 } };
+  overlay.setOverlayMoreOpen(true);
+  assert.match(overlay.renderOverlay(current), />Add Videos to distractions</);
+  overlay.setOverlayMoreOpen(false);
+  state.setSiteNames({});
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });

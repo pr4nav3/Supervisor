@@ -120,7 +120,7 @@ test("a window asks for the session every second only while one runs", () => {
   assert.equal(f.pollsSnapshot({ current: { id: 1 } }), true);
 });
 
-test("the timer window reads only the names it shows at launch", () => {
+test("the timer window reads nothing of its own at launch", () => {
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   const init = main.slice(main.indexOf("async function init()"));
   // Everything before init's first main-window-only branch runs in the timer window too.
@@ -128,9 +128,9 @@ test("the timer window reads only the names it shows at launch", () => {
   // Any other call there could read something on the timer window's behalf: a helper that
   // invokes, or invokeSnapshot. A new one must be looked at, and added here if it reads nothing.
   const calls = [...both.matchAll(/([\w.]+)\s*(?:<[^(]*?>)?\(/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(calls)].sort(), ["Promise.allSettled", "init", "invoke", "render"]);
+  assert.deepEqual([...new Set(calls)].sort(), ["if", "init", "render"]);
   // Every invoke names its command, typed or not.
   const reads = [...both.matchAll(/\binvoke\s*(?:<[^(]*?>)?\(\s*"(\w+)"/g)].map((m) => m[1]).sort();
   assert.equal(reads.length, calls.filter((name) => name === "invoke").length);
-  assert.deepEqual(reads, ["get_app_names", "get_site_names"]);
+  assert.deepEqual(reads, []);
 });
