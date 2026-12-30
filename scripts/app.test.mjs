@@ -1021,6 +1021,23 @@ test("the start screen's voice notice follows the voice picked there", async () 
   }
 });
 
+test("each first-run step opens at its top", async () => {
+  const panel = { scrollLeft: 0, scrollTop: 64 };
+  const { querySelector } = document;
+  document.querySelector = (selector) => (selector === ".modal-panel" || selector === ".first-run-panel" ? panel : null);
+  firstRun.setFirstRunOpen(true);
+  const step = firstRun.currentFirstRunStep();
+  try {
+    await firstRun.firstRunAction("first-run-next");
+    assert.notEqual(firstRun.currentFirstRunStep(), step);
+    assert.equal(panel.scrollTop, 0);
+    await firstRun.firstRunAction("first-run-back");
+  } finally {
+    firstRun.setFirstRunOpen(false);
+    document.querySelector = querySelector;
+  }
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
