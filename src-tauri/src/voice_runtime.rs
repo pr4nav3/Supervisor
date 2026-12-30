@@ -358,7 +358,6 @@ pub(crate) fn fetch_file(
         downloaded += chunk.len() as u64;
         progress(downloaded);
     }
-    writer.flush().map_err(|error| crate::plain(NOT_SAVED, error))?;
 
     if cancel.load(Ordering::SeqCst) {
         let _ = fs::remove_file(path);
@@ -829,7 +828,6 @@ mod tests {
             // Read the request first: a socket closed under an unsent request reads as no reply.
             let _ = std::io::Read::read(&mut stream, &mut [0u8; 4096]);
             stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-            let _ = stream.flush();
         });
         let error = fetch_file(&download_client().unwrap(), &url, &path, 10, &AtomicBool::new(false), |_| {}).unwrap_err();
         assert_eq!(error, SERVER_REFUSED);
