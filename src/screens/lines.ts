@@ -684,7 +684,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
   clipQueueCancelled = false;
   clipQueueTicker = window.setInterval(paintClipQueue, 1000);
   await runVoiceBusy("generate-clips", async () => {
-    while (clipQueue && clipQueue.phase === "working" && clipQueue.index < clipQueue.phraseIds.length) {
+    while (clipQueue && clipQueue.index < clipQueue.phraseIds.length) {
       const phraseId = clipQueue.phraseIds[clipQueue.index];
       const phrase = effectivePhrases().find((item) => item.id === phraseId);
       if (!phrase) {
@@ -712,13 +712,8 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
           showFeedback("Stopped");
           break;
         }
-        if (clipQueue) {
-          clipQueue = { ...clipQueue, phase: "error", error: errorText(error) };
-        }
+        clipQueue = { ...clipQueue, phase: "error", error: errorText(error) };
         paintClipsPanel();
-        break;
-      }
-      if (!clipQueue) {
         break;
       }
       // Cancelled just as the line finished: it is kept, and the rest are not made.
