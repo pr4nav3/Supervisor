@@ -200,18 +200,6 @@ struct ServeReply {
     loaded: Option<bool>,
 }
 
-impl Drop for WorkerInner {
-    fn drop(&mut self) {
-        if let Some(killer) = self.killer.lock().ok().and_then(|mut slot| slot.take()) {
-            killer.terminate();
-        }
-        if let Some(mut worker) = self.live.lock().ok().and_then(|mut slot| slot.take()) {
-            let _ = worker.child.kill();
-            let _ = worker.child.wait();
-        }
-    }
-}
-
 impl VoiceWorker {
     pub fn new() -> Self {
         Self {

@@ -87,12 +87,6 @@ pub struct WebcamPreview {
     gpu_failed: Arc<AtomicBool>,
 }
 
-impl Drop for WebcamPreview {
-    fn drop(&mut self) {
-        stop_preview(self);
-    }
-}
-
 impl WebcamPreview {
     pub fn is_preview(&self) -> bool {
         self.preview.load(Ordering::SeqCst)
