@@ -4,6 +4,11 @@ import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { backend, element, toast } from "./load-screens.mjs";
 
+/** The window's own mouse listeners, so a test can press and release. */
+const mouse = Object.assign(new EventTarget(), { closest: () => null });
+globalThis.addEventListener = (type, ...rest) => type.startsWith("pointer") && mouse.addEventListener(type, ...rest);
+globalThis.removeEventListener = (type, ...rest) => mouse.removeEventListener(type, ...rest);
+
 const rules = await import("../src/screens/rules.ts");
 const shell = await import("../src/core/shell.ts");
 const dom = await import("../src/core/dom.ts");
@@ -471,6 +476,22 @@ test("another camera picked after a failed start is tried, and a failure still s
   state.settings.webcam_enabled = false;
   await webcam.setWebcamCamera(1);
   assert.equal(starts, 4);
+});
+
+test("a click that closes the personality menu still lands on what was clicked", async () => {
+  const parts = { applySnapshot: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, render: nothing, runAction: nothing };
+  const redrawn = mock.fn();
+  await voicePage();
+  await lines.linesAction("toggle-tone-menu");
+  assert.equal(lines.toneMenuOpen, true);
+  shell.wire({ ...parts, bindEvents: redrawn });
+  mouse.dispatchEvent(new Event("pointerdown"));
+  assert.equal(redrawn.mock.callCount(), 0, "the pressed button was replaced before its click");
+  mouse.dispatchEvent(new Event("pointerup"));
+  assert.equal(redrawn.mock.callCount(), 0);
+  await new Promise((done) => setTimeout(done, 5).ref());
+  assert.deepEqual([lines.toneMenuOpen, redrawn.mock.callCount()], [false, 1]);
+  shell.wire({ ...parts, bindEvents: nothing });
 });
 
 test("a week picked in a History left open since Sunday is the week shown", async () => {

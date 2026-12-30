@@ -5,7 +5,7 @@ import type {
   VoiceProfileSummary, VoiceTone,
 } from "../core/types";
 import { formatQueueTime } from "../core/format";
-import { appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
+import { afterPointer, appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import { activeTab, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
@@ -479,7 +479,7 @@ export function closeToneForms(): void {
 window.addEventListener("pointerdown", (event) => {
   if (toneMenuOpen && !(event.target as Element | null)?.closest(".personality-own")) {
     toneMenuOpen = false;
-    paintClipsPanel();
+    afterPointer(paintClipsPanel);
   }
 });
 
