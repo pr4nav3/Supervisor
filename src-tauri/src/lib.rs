@@ -198,7 +198,9 @@ async fn get_session_report(id: u64, state: State<'_, AppState>) -> Result<Sessi
 
 #[tauri::command]
 async fn get_trends(state: State<'_, AppState>) -> Result<TrendsData, String> {
-    sessions(&state).storage()?.get_trends()
+    let trends = sessions(&state).storage()?.get_trends();
+    probe::say("get_trends done");
+    trends
 }
 
 #[tauri::command]
@@ -599,7 +601,9 @@ async fn get_voice_backend_status(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<voice::VoiceBackendStatus, String> {
-    voice::get_status(&app, &state.voice_worker)
+    let status = voice::get_status(&app, &state.voice_worker);
+    probe::say("get_voice_backend_status done");
+    status
 }
 
 /// Async so it runs off the main thread: the check hashes a gigabyte of model files.
@@ -993,7 +997,7 @@ pub fn run() {
             start_automation(app.handle().clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(probe::timed(tauri::generate_handler![
             start_session,
             get_session_snapshot,
             window_painted,
@@ -1071,7 +1075,7 @@ pub fn run() {
             automation_tray,
             automation_input,
             automation_snapshot
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("failed to run Supervisor")
         .run(|app, event| match event {
@@ -1634,6 +1638,8 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         drop(pending);
         place_status_window(&app, size, center)?;
         let _ = window.show();
+        #[cfg(target_os = "macos")]
+        probe::window_state(&window, center);
         Ok(0)
     }
 }
@@ -2253,5 +2259,50 @@ mod tests {
         // A new session starts counting from zero, even if the old one had more.
         assert!(!counted_new_nudge(&mut seen, 2, 0));
         assert!(counted_new_nudge(&mut seen, 2, 1));
+    }
+}
+
+/// Test build only, never for main: when each call from the pages arrives, and what macOS says
+/// about the timer window after it is shown.
+mod probe {
+    use std::{sync::OnceLock, time::Instant};
+
+    pub fn say(what: &str) {
+        static BEGAN: OnceLock<Instant> = OnceLock::new();
+        eprintln!("probe {} {what}", BEGAN.get_or_init(Instant::now).elapsed().as_millis());
+    }
+
+    pub fn timed<F>(handler: F) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
+    where
+        F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+    {
+        say("the app is being built");
+        move |invoke| {
+            let command = invoke.message.command();
+            if !command.starts_with("automation") && command != "get_session_snapshot" {
+                say(&format!("{} {command}", invoke.message.webview_ref().label()));
+            }
+            handler(invoke)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn window_state(window: &tauri::WebviewWindow, center: bool) {
+        let window = window.clone();
+        std::thread::spawn(move || {
+            for wait in [0, 300, 2000] {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                let shown = window.clone();
+                let _ = window.run_on_main_thread(move || {
+                    let Ok(pointer) = shown.ns_window() else { return };
+                    let ns_window: &objc2_app_kit::NSWindow = unsafe { &*pointer.cast() };
+                    say(&format!(
+                        "timer window, card {center}, after {wait} ms: {} level {} behaviour {:#x} style {:#x} visible {} on this Space {} key {}",
+                        ns_window.class().name().to_string_lossy(), ns_window.level(), ns_window.collectionBehavior().0,
+                        ns_window.styleMask().0, ns_window.isVisible(), ns_window.isOnActiveSpace(), ns_window.isKeyWindow(),
+                    ));
+                });
+            }
+        });
     }
 }
