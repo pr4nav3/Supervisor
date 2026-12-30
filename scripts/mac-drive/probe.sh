@@ -71,16 +71,13 @@ ask 1-no-row Probe.app
 printf 'started by the shell, not by open: '; Probe.app/Contents/MacOS/look trusted
 try python3 "$HERE/grant.py" Probe.app Accessibility
 ask 2-row Probe.app
-echo "same certificate, different program:"
+echo "same identifier, another build: the row must not fit it"
 clang -O0 -fobjc-arc -framework Cocoa -framework ApplicationServices -o Probe.app/Contents/MacOS/look "$HERE/look.m"
 try sh "$HERE/sign.sh" Probe.app
-ask 3-rebuilt-same-certificate Probe.app
-echo "same identifier, signed without the certificate:"
-codesign --force --sign - Probe.app
-ask 4-other-signature Probe.app
+ask 3-another-build Probe.app
 bundle Other.app test.macdrive.other
-ask 5-other-app-no-row Other.app
-LIMIT=30 ask 6-prompt Other.app prompt &
+ask 4-other-app-no-row Other.app
+LIMIT=30 ask 5-prompt Other.app prompt &
 sleep 5; shot permission-prompt; try "$LOOK" windows; wait
 
 say full screen

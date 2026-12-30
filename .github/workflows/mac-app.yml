@@ -1,7 +1,7 @@
 # The real app on GitHub's hosted Macs: built once per processor, then driven on each macOS,
 # with and without the Accessibility permission. Screenshots and results are kept as artifacts.
 # Standard runners only, which are free for a public repository. No secrets: each job signs the
-# app with a certificate it makes and throws away.
+# app ad hoc, for itself alone.
 name: mac-app
 
 on:
@@ -77,7 +77,7 @@ jobs:
         with:
           name: app-${{ runner.arch }}
           path: ${{ runner.temp }}/app
-      - name: Sign the app with a certificate of this job's own
+      - name: Sign the app for this job
         run: |
           ditto -x -k "$RUNNER_TEMP/app/Supervisor.zip" "$RUNNER_TEMP/app"
           sh scripts/mac-drive/sign.sh "$RUNNER_TEMP/app/Supervisor.app" src-tauri/Entitlements.plist
