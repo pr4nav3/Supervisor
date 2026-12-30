@@ -306,3 +306,49 @@ test("Escape on the Quit question answers it, not the popup underneath", async (
   history.setAppEdit(null);
   session.setQuitConfirmOpen(false);
 });
+
+test("a form left open on a Settings page doesn't outlive the page", async () => {
+  const settingsPage = await import("../src/screens/settings.ts");
+  const webcam = await import("../src/screens/webcam.ts");
+  lines.setCustomPhraseSets(["Boss"]);
+  backend.start_webcam_preview = () => null;
+  const rename = async () => {
+    state.setActiveTab("settings");
+    state.setSettingsView("voice");
+    await lines.linesAction("rename-tone", { dataset: { tone: "Boss" } });
+    assert.equal(lines.toneRename?.from, "Boss");
+  };
+  const distraction = async () => {
+    state.setActiveTab("settings");
+    state.setSettingsView("home");
+    await rules.handleRuleAction({ dataset: { ruleAction: "add" } });
+    assert.ok(rules.ruleEditor);
+  };
+  const open = () => [lines.toneRename, rules.ruleEditor].filter(Boolean).length;
+  const ways = {
+    "rename, Back": [rename, () => settingsPage.settingsAction("back-settings")],
+    "rename, another tab": [rename, () => lines.leaveVoiceScreen()], // what the tab click calls
+    "rename, a report": [rename, () => history.openHistoryReport(1)],
+    "distraction, Voice page": [distraction, () => settingsPage.settingsAction("open-voice-settings")],
+    "distraction, Webcam page": [distraction, () => webcam.webcamAction("open-webcam-settings")],
+    "distraction, Voice page from the start screen": [
+      async () => {
+        const preflight = await import("../src/screens/preflight.ts");
+        await preflight.preflightAction("open-preflight");
+        await rules.handleRuleAction({ dataset: { ruleAction: "add" } });
+      },
+      async () => (await import("../src/screens/preflight.ts")).preflightAction("open-voice-from-start"),
+    ],
+    "distraction, a report": [distraction, () => history.openHistoryReport(1)],
+  };
+  const left = {};
+  for (const [name, [begin, leave]] of Object.entries(ways)) {
+    await begin();
+    await leave();
+    left[name] = open();
+    lines.closeToneForms();
+    rules.setRuleEditor(null);
+  }
+  state.setSettingsView("home");
+  assert.deepEqual(left, Object.fromEntries(Object.keys(ways).map((name) => [name, 0])));
+});

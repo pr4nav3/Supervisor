@@ -4,6 +4,7 @@ import { errorText, escapeHtml, showProblem, toggle } from "../core/dom";
 import { activeTab, setSettings, setSettingsView, settings, settingsView, snapshot } from "../core/state";
 import { render } from "../core/shell";
 import { captureAccess } from "./firstRun";
+import { setRuleEditor } from "./rules";
 
 let webcamFrame: WebcamFrame | null = null;
 export let webcamError = "";
@@ -418,6 +419,7 @@ function playWebcamAlarm(): void {
 export async function webcamAction(action: string): Promise<void> {
   if (action === "open-webcam-settings") {
     setSettingsView("webcam");
+    setRuleEditor(null);
     webcamError = "";
     render();
     void refreshCameras();

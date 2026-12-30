@@ -484,6 +484,7 @@ window.addEventListener("pointerdown", (event) => {
 });
 
 export function leaveVoiceScreen(): void {
+  closeToneForms(); // left open, one would hold back redraws and reports on every page
   if (clipQueue?.phase === "working") {
     clipQueue.stopAfter = true;
     showFeedback("Generating stops after this line. Come back to the Voice page to continue.", 5000);

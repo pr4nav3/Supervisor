@@ -19,7 +19,7 @@ import { flippedStats, flipStat, renderSessionReport } from "./report";
 import { refreshTrendPeriods, refreshTrends, renderTrends, setTrendPage, trends } from "./trends";
 import { stopWebcamPreview } from "./webcam";
 import { practiceIds } from "./firstRun";
-import { permanentRules, setPermanentRules } from "./rules";
+import { permanentRules, setPermanentRules, setRuleEditor } from "./rules";
 import { leaveVoiceScreen } from "./lines";
 import { renderQuitConfirm, renderReviewLayer, renderSessionOver, setSessionReview } from "./session";
 import { setDayCardKey } from "./home";
@@ -1067,6 +1067,7 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
     }
     historyView = "report";
     setActiveTab("history");
+    setRuleEditor(null);
     setLastError("");
     if (review) {
       localStorage.setItem("review.lastOffered", String(id));

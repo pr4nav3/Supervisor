@@ -6,7 +6,7 @@ import {
 } from "../core/state";
 import { invokeSnapshot, render } from "../core/shell";
 import { renderWebcamSettings, stopWebcamPreview } from "./webcam";
-import { renderRuleManager } from "./rules";
+import { renderRuleManager, setRuleEditor } from "./rules";
 import { leaveVoiceScreen, setPhraseEditor, toneLabel } from "./lines";
 import {
   dismissVoiceInfo, quietVoice, quietVoiceText, refreshVoiceStatus, renderVoiceSettings,
@@ -215,6 +215,7 @@ export async function settingsAction(action: string): Promise<void> {
 
   if (action === "open-voice-settings") {
     setSettingsView("voice");
+    setRuleEditor(null);
     // Drawn from the status already read; it repaints in place when the fresh one answers.
     render();
     await refreshVoiceStatus();
