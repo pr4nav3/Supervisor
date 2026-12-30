@@ -61,6 +61,17 @@ pub fn frontmost_app() -> Option<(u64, String, std::path::PathBuf)> {
     Some((pid, name, path))
 }
 
+/// Whether the window with this number can be seen: open, not minimized, and on the Space in front.
+pub fn window_on_screen(number: u32) -> bool {
+    use objc2_core_graphics::{CGWindowListCreate, CGWindowListOption};
+
+    let Some(windows) = CGWindowListCreate(CGWindowListOption::OptionOnScreenOnly, 0) else {
+        return true;
+    };
+    // SAFETY: the index is in range. The array holds the numbers themselves, not objects.
+    (0..windows.count()).any(|at| unsafe { windows.value_at_index(at) } as usize == number as usize)
+}
+
 /// Nobody is at this Mac: the lock screen is up, another user has the console (fast user
 /// switching), or the display is asleep without a lock ("require password" set to later than
 /// immediately). Like the Windows lock screen, each records nothing; the front window would
