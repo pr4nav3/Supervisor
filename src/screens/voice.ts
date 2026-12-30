@@ -1150,7 +1150,8 @@ export const MINI_ORB = `<span class="mini-orb" aria-hidden="true"><i></i><i></i
  *  before its audio loads, so a card is drawn once with its voice row sized for that line. */
 export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMoment): Promise<boolean> {
   // Never into a recording: the microphone would take the line into the new voice.
-  const playing = recordingState === "recording" || (microphoneOpening && recordingOpen) ? null : clip;
+  const intoRecording = () => recordingState === "recording" || (microphoneOpening && recordingOpen);
+  const playing = intoRecording() ? null : clip;
   const phrase = playing && effectivePhrases().find((item) => clipBelongsToPhrase(playing, item.id));
   const chosen = { voice: selectedVoice().name, line: phrase?.text ?? "", moment, turn: ++lineTurn };
   if (playing) {
@@ -1173,6 +1174,10 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     audio.volume = await playVolume(url);
     if (nudgeAudio !== audio) {
       return false; // another line was started meanwhile
+    }
+    if (intoRecording()) {
+      announceNudge(false);
+      return false;
     }
     // Only the current line reports; one replaced mid-word stays quiet.
     const ended = () => {
