@@ -248,10 +248,6 @@ function hoverTimeline(event: MouseEvent): void {
   }
   const box = bar.getBoundingClientRect();
   const x = event.clientX - box.left;
-  if (x < -8 || x > box.width + 8) {
-    clearTimeline(wrap);
-    return;
-  }
   const runs = JSON.parse(wrap.dataset.runs ?? "[]") as TimelineHoverRun[];
   const px = (percent: number) => (percent / 100) * box.width;
   const groups = timelineGroups(runs, box.width);
