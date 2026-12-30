@@ -108,7 +108,8 @@ function timelineRuns(spans: ReportSpan[]): TimelineRun[] {
   return runs;
 }
 
-const TIMELINE_NAMES: Record<string, string> = { phone: "Phone or watch", idle: "Away" };
+/** The bar's kinds in the legend's order. Idle (no input) and device asleep / unknown are one "Away". */
+const TIMELINE_NAMES: Record<string, string> = { focused: "Work", distracted: "Distraction", phone: "Phone or watch", idle: "Away" };
 
 /** What a run is called on hover: the apps and sites, and how long. Whether it was work or a
  *  distraction is left to the colour and the legend; Away and Phone have no names of their own. */
@@ -308,16 +309,10 @@ document.addEventListener("focusout", (event) => {
 
 /** Only the states this session's bar actually shows. */
 function renderTimelineLegend(report: SessionReport, unrecorded: boolean): string {
-  const present = new Set(report.spans.map((span) => span.state));
-  const items = [
-    [["focused"], "state-focused", "Work"],
-    [["suspicious", "distracted"], "state-distracted", "Distraction"],
-    [["phone"], "state-phone", "Phone or watch"],
-    // Idle (no input) and device asleep / unknown are one "Away"; hovering a segment says which.
-    [["idle", "unknown"], "state-idle", "Away"],
-  ]
-    .filter(([states]) => (states as string[]).some((state) => present.has(state)))
-    .map(([, cls, name]) => [cls as string, name as string]);
+  const present = new Set(report.spans.map((span) => timelineKind(span.state)));
+  const items = Object.entries(TIMELINE_NAMES)
+    .filter(([kind]) => present.has(kind))
+    .map(([kind, name]) => [`state-${kind}`, name]);
   // Only sessions recorded before the gap-free recorder can have these.
   if (unrecorded) {
     items.push(["state-unrecorded", "Not recorded"]);
