@@ -31,7 +31,6 @@ const MIN_AVAILABLE_RAM_BYTES: u64 = 4 * GIBIBYTE;
 const LOADED_WORKER_HEADROOM_BYTES: u64 = GIBIBYTE;
 const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const EXTRA_DOWNLOAD_HEADROOM_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_REFERENCE_AUDIO_BYTES: usize = 60 * 1024 * 1024;
 // The voice needs 20 to 30 s of reading. Past the cap the mic stops and the recording is refused;
 // under the floor there is too little voice to copy.
 const MAX_RECORDING_SECONDS: u32 = 60;
@@ -981,15 +980,6 @@ pub fn save_reference_from_path(
     fs::create_dir_all(&root).map_err(|error| error.to_string())?;
     let profile_id = clean_id(&input.profile_id)?;
     let reference = supervisor_storage_file(&root, &input.reference_audio_path, "recording")?;
-    let bytes = fs::metadata(&reference)
-        .map_err(|error| error.to_string())?
-        .len();
-    if bytes == 0 {
-        return Err("The recording is empty.".to_string());
-    }
-    if bytes > MAX_REFERENCE_AUDIO_BYTES as u64 {
-        return Err("The recording is too large.".to_string());
-    }
 
     let display_name = clean_display_name(input.display_name.as_deref(), &profile_id);
     let dir = profile_dir(&root, &profile_id);
