@@ -364,6 +364,7 @@ impl VoiceWorker {
             }
             *live = Some(worker);
         }
+        let was_loaded = self.inner.loaded.load(Ordering::SeqCst);
         let worker = live.as_mut().ok_or_else(|| "The voice engine could not start.".to_string())?;
         let request = ServeRequest {
             // The worker only echoes it back; one job runs at a time.
@@ -438,8 +439,10 @@ impl VoiceWorker {
             self.kill();
             return Err(if cancelled {
                 "Generating was canceled.".to_string()
-            } else {
+            } else if was_loaded {
                 failure
+            } else {
+                self.load_failure(root, failure)
             });
         };
 
@@ -459,15 +462,30 @@ impl VoiceWorker {
         if !parsed.ok {
             // The engine's own reason names its files and fields; the line shows plain words.
             eprintln!("voice engine: {}", parsed.error.as_deref().unwrap_or("no reason given"));
+            let failure = "The voice engine could not make this line. Try Generate again.".to_string();
             // An engine that could not load the model still holds over a gigabyte, enough for the
             // next try to be refused for memory.
             if !self.inner.loaded.load(Ordering::SeqCst) {
                 drop(live);
                 self.kill();
+                return Err(self.load_failure(root, failure));
             }
-            return Err("The voice engine could not make this line. Try Generate again.".to_string());
+            return Err(failure);
         }
         Ok(())
+    }
+
+    /// The engine never got its model loaded. The page judges the model by size alone, so this is
+    /// where a file that is damaged inside is found; without it the page offers the download again.
+    fn load_failure(&self, root: &Path, failure: String) -> String {
+        let damaged = remove_damaged_files(&model_dir(root), MODEL_FILES, &self.inner.stop_after);
+        if self.inner.stop_after.load(Ordering::SeqCst) {
+            "Generating was canceled.".to_string()
+        } else if damaged {
+            ENGINE_DAMAGED.to_string()
+        } else {
+            failure
+        }
     }
 }
 
@@ -1389,6 +1407,24 @@ fn engine_step_error(error: String, checking: bool) -> String {
     }
 }
 
+/// Deletes the files that have the right size and the wrong contents, or that can't be read to
+/// the end. Reads all of the model, so only for when something is wrong.
+fn remove_damaged_files(dir: &Path, files: &[ModelFile], cancel: &AtomicBool) -> bool {
+    let mut removed = false;
+    for file in files.iter().filter(|file| model_file_valid(dir, file)) {
+        let path = dir.join(file.path);
+        let hash = sha256_file(&path, cancel);
+        if cancel.load(Ordering::SeqCst) {
+            break;
+        }
+        if hash.as_deref() != Ok(file.sha256) && fs::remove_file(&path).is_ok() {
+            eprintln!("voice engine: {} was damaged and is deleted", file.path);
+            removed = true;
+        }
+    }
+    removed
+}
+
 /// What the missing files still need on the disk: a part an earlier attempt left is already there.
 fn missing_bytes(dir: &Path, files: &[ModelFile]) -> u64 {
     files
@@ -2129,6 +2165,7 @@ impl Drop for ClearOnDrop<'_> {
 }
 
 const ENGINE_STOPPED: &str = "The voice engine stopped. Try Generate again.";
+const ENGINE_DAMAGED: &str = "Part of the voice engine is damaged. Download it again, then press Generate.";
 
 /// The person reads that the engine stopped; its last stderr line goes to the log, so a
 /// startup failure can still be traced.
@@ -2686,6 +2723,41 @@ mod tests {
         assert_eq!(running(r#"{"ok":false,"error":"bad line","loaded":true}"#), (false, true), "the model is still good");
         assert_eq!(running(r#"{"ok":true,"loaded":true}"#), (true, true));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_model_file_damaged_at_its_right_size_has_to_be_downloaded_again() {
+        let root = test_dir("damaged-model");
+        let file = model_dir(&root).join(MODEL_FILES[0].path);
+        let error = |reply| {
+            fs::create_dir_all(model_dir(&root)).unwrap();
+            fs::write(&file, vec![0; MODEL_FILES[0].bytes as usize]).unwrap();
+            engine_that_replies(reply).run_job(&root, Path::new("r.wav"), Path::new("out"), &[]).unwrap_err()
+        };
+        assert_ne!(error(r#"{"ok":false,"error":"bad line","loaded":true}"#), ENGINE_DAMAGED);
+        assert!(file.exists(), "the model loaded, so nothing is read again");
+        assert_eq!(error(r#"{"ok":false,"error":"bad model file","loaded":false}"#), ENGINE_DAMAGED);
+        assert!(!file.exists(), "the page would go on saying Up to date");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_a_damaged_file_is_deleted_and_a_cancel_deletes_none() {
+        let dir = test_dir("damaged-files");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("good.bin"), b"good").unwrap();
+        fs::write(dir.join("bad.bin"), b"evil").unwrap();
+        let good = Box::leak(sha256_file(&dir.join("good.bin"), &AtomicBool::new(false)).unwrap().into_boxed_str());
+        let table = [
+            ModelFile { path: "good.bin", bytes: 4, sha256: good },
+            ModelFile { path: "bad.bin", bytes: 4, sha256: good },
+        ];
+        assert!(!remove_damaged_files(&dir, &table, &AtomicBool::new(true)));
+        assert!(dir.join("bad.bin").exists());
+        assert!(remove_damaged_files(&dir, &table, &AtomicBool::new(false)));
+        assert!(dir.join("good.bin").exists() && !dir.join("bad.bin").exists());
+        assert!(!remove_damaged_files(&dir, &table, &AtomicBool::new(false)), "the rest is good");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
