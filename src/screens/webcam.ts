@@ -244,30 +244,27 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
       showProblem(GPU_FALLBACK_COPY, 5000);
     }
     webcamError = frame.error.includes("GPU mode") ? GPU_FALLBACK_COPY : frame.error;
-    if (!frame.jpeg) {
-      if (frame.error.includes("GPU mode") && webcamPreviewStarted) {
-        // That worker has exited; the next one starts on the processor.
-        void stopWebcamPreview().then(startWebcamPreview);
-      }
-      webcamHitStreak = 0;
-      // The last picture is stale now; the stage says what happened instead.
-      webcamFrame = null;
-      const onWebcamPage = settingsView === "webcam" && activeTab === "settings";
-      if (onWebcamPage) {
-        paintWebcamDom();
-      } else if (snapshot?.current && webcamError !== lastWebcamToast && !frame.error.includes("stopped") && !frame.error.includes("GPU mode")) {
-        // A session wanted the camera and it isn't working: say so once, wherever the user is.
-        // A stopped worker restarts by itself and a GPU failure has its own toast.
-        // The worker's message already names the camera; the toast stays as long as it takes to read.
-        lastWebcamToast = webcamError;
-        showProblem(/camera|webcam/i.test(webcamError) ? webcamError : `Webcam: ${webcamError}`);
-      }
-      return;
+    if (frame.error.includes("GPU mode") && webcamPreviewStarted) {
+      // That worker has exited; the next one starts on the processor.
+      void stopWebcamPreview().then(startWebcamPreview);
     }
-  } else {
-    webcamError = "";
-    lastWebcamToast = "";
+    webcamHitStreak = 0;
+    // The last picture is stale now; the stage says what happened instead.
+    webcamFrame = null;
+    const onWebcamPage = settingsView === "webcam" && activeTab === "settings";
+    if (onWebcamPage) {
+      paintWebcamDom();
+    } else if (snapshot?.current && webcamError !== lastWebcamToast && !frame.error.includes("stopped") && !frame.error.includes("GPU mode")) {
+      // A session wanted the camera and it isn't working: say so once, wherever the user is.
+      // A stopped worker restarts by itself and a GPU failure has its own toast.
+      // The worker's message already names the camera; the toast stays as long as it takes to read.
+      lastWebcamToast = webcamError;
+      showProblem(/camera|webcam/i.test(webcamError) ? webcamError : `Webcam: ${webcamError}`);
+    }
+    return;
   }
+  webcamError = "";
+  lastWebcamToast = "";
   webcamFrame = frame;
   const alerting = webcamWouldAlert(frame);
   if (frame.detected !== false) {
