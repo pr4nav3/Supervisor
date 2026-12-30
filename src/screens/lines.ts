@@ -91,8 +91,8 @@ export function paintClipsPanel(): void {
   }
 }
 
-/** After a line or personality change: the lines panel and any open voice dialog. Voice cards don't show
- *  lines, so the rest of the page stays; an error shows above the page, so it needs the page. */
+/** After a personality's form closes with nothing changed: the lines panel and any open voice dialog.
+ *  A change needs the page: the voice cards say how many lines are ready. */
 function paintLines(): void {
   if (voiceError) {
     render();
@@ -576,7 +576,7 @@ async function saveLine(regenerate: boolean): Promise<void> {
   if (existing && existing.text !== text) {
     await dropLineAudio(id);
   }
-  paintLines();
+  render();
   if (regenerate) {
     reopenLineAfterQueue = id;
     if (!(await runClipQueue([id]))) {
@@ -648,7 +648,7 @@ async function deletePhrase(phraseId: string): Promise<void> {
     return;
   }
   phraseEditor = null;
-  paintLines();
+  render();
   showFeedback("Line deleted");
 }
 

@@ -399,6 +399,31 @@ test("nothing plays into a new recording", async () => {
   delete backend["plugin:event|emit"];
 });
 
+test("a voice's card follows its lines as they are added and deleted", async () => {
+  const parts = { applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, runAction: nothing };
+  await voicePage();
+  const all = lines.effectivePhrases().filter((phrase) => phrase.tone === "stern");
+  const clips = all.map(({ id }) => ({ clip_id: id, phrase_id: id, path: `${id}.wav` }));
+  const status = backend.get_voice_backend_status();
+  backend.get_voice_backend_status = () => ({ ...status, profiles: [...status.profiles, { ...status.profiles[0], profile_id: "nan", display_name: "Nan", clips }] });
+  await voice.refreshVoiceStatus(false);
+  let card = "";
+  const draw = () => (card = voice.renderVoiceCard(voice.availableVoices().find((item) => item.profile?.profile_id === "nan")));
+  shell.wire({ ...parts, render: draw });
+  try {
+    draw();
+    assert.match(card, /data-action="select-voice"/);
+    assert.doesNotMatch(card, /lines ready/);
+    const { id } = await addLine("Eyes on the page.");
+    assert.match(card, new RegExp(`${all.length} of ${all.length + 1} lines ready`));
+    lines.setPhraseEditor({ phraseId: id, tone: "stern", moment: "nudge", text: "Eyes on the page.", confirmDelete: true });
+    await lines.linesAction("delete-phrase", { dataset: { phraseId: id } });
+    assert.doesNotMatch(card, /lines ready/);
+  } finally {
+    shell.wire({ ...parts, render: nothing });
+  }
+});
+
 test("the lines panel stays on a voice just recorded", async () => {
   const saved = { profile_id: "nan", display_name: "Nan", profile_dir: "", reference_path: "nan/reference.wav", tone: null, clips: [] };
   backend.start_voice_recording = () => ({ phase: "recorded", path: "recordings/1.wav", bytes: 9, duration_seconds: 20, elapsed_seconds: 20, message: "" });
