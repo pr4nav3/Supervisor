@@ -1418,7 +1418,6 @@ fn download_model_files(
     ensure_free_space(dir, missing_bytes(dir, files))?;
     let client = voice_runtime::download_client()?;
     let mut completed_bytes = 0u64;
-    let mut fetched = false;
 
     for file in files {
         if cancel.load(Ordering::SeqCst) {
@@ -1435,7 +1434,6 @@ fn download_model_files(
             report(completed_bytes, DownloadStep::Checking);
             continue;
         }
-        fetched = true;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
@@ -1461,7 +1459,7 @@ fn download_model_files(
         completed_bytes += file.bytes;
     }
 
-    Ok(fetched)
+    Ok(true)
 }
 
 const LINE_NOT_SAVED: &str = "The line could not be saved. Check that the disk isn't full, then try again.";
