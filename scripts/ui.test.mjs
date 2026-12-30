@@ -128,7 +128,7 @@ test("the timer window reads only the names it shows at launch", () => {
   // Any other call there could read something on the timer window's behalf: a helper that
   // invokes, or invokeSnapshot. A new one must be looked at, and added here if it reads nothing.
   const calls = [...both.matchAll(/([\w.]+)\s*(?:<[^(]*?>)?\(/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(calls)].sort(), ["Promise.all", "init", "invoke", "render"]);
+  assert.deepEqual([...new Set(calls)].sort(), ["Promise.allSettled", "init", "invoke", "render"]);
   // Every invoke names its command, typed or not.
   const reads = [...both.matchAll(/\binvoke\s*(?:<[^(]*?>)?\(\s*"(\w+)"/g)].map((m) => m[1]).sort();
   assert.equal(reads.length, calls.filter((name) => name === "invoke").length);

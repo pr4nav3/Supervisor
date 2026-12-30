@@ -50,10 +50,30 @@ const history = await import("../src/screens/history.ts");
 const firstRun = await import("../src/screens/firstRun.ts");
 const shell = await import("../src/core/shell.ts");
 const state = await import("../src/core/state.ts");
+const dom = await import("../src/core/dom.ts");
+const rules = await import("../src/screens/rules.ts");
 const settle = () => new Promise((done) => setImmediate(() => setImmediate(done)));
 await settle();
 await main.refreshSnapshotNow();
 await settle();
+
+/** Opens the window again on a page with nothing loaded, with some answers changed. */
+let launches = 0;
+async function launch(answers) {
+  const before = { ...backend };
+  Object.assign(backend, answers);
+  rules.setPermanentRules([]);
+  state.setSiteNames({});
+  state.setLastError("");
+  state.setActiveTab("session");
+  try {
+    await import(`../src/main.ts?launch=${++launches}`);
+    await settle();
+  } finally {
+    Object.assign(backend, before);
+  }
+  return dom.app.innerHTML;
+}
 
 /** Runs session `id` for a poll, then ends it. */
 async function runSession(id) {
@@ -173,4 +193,34 @@ test("Escape asks before it throws away a finished recording", async () => {
   await escape();
   await voice.voiceAction("discard-recording");
   assert.deepEqual([voice.recordingOpen, voice.recordedVoice, cleared], [false, null, 1]);
+});
+
+test("a launch read that fails doesn't hide what the others brought", async () => {
+  const youtube = { target: "website", value: "youtube.com" };
+  let accessChecks = 0;
+  const fail = (why) => () => {
+    throw why;
+  };
+  const others = {
+    get_rules: () => [youtube],
+    get_site_names: () => ({ "youtube.com": "YouTube" }),
+    get_capture_access: () => ((accessChecks += 1), { platform: "macos", permissions: { accessibility: "granted" } }),
+  };
+  const page = await launch({ ...others, get_phrase_library: fail("EOF while parsing a value"), get_app_names: fail("disk I/O error") });
+  assert.deepEqual([rules.permanentRules, state.siteNames["youtube.com"], accessChecks], [[youtube], "YouTube", 1]);
+  assert.match(page, /id="last-error"[^>]*>Supervisor couldn&#039;t read your lines and your names for apps\. Restart it to try again\.</);
+
+  // With history off everything read from it fails, and the storage notice alone says so.
+  const off = fail("History is off: Supervisor could not open its storage.");
+  const noHistory = await launch({
+    ...others,
+    ...Object.fromEntries(["get_phrase_library", "get_rule_names", "get_app_names", "get_trends", "get_history_week", "get_week_recap"].map((name) => [name, off])),
+    get_history: () => [],
+    get_session_snapshot: () => ({ ...snapshotNow(), storage_notice: { kind: "off", reason: "the disk is full" } }),
+  });
+  assert.deepEqual([rules.permanentRules, state.siteNames["youtube.com"], accessChecks], [[youtube], "YouTube", 2]);
+  assert.match(noHistory, /History isn&#039;t being saved right now because the disk is full/);
+  assert.doesNotMatch(noHistory, /last-error|History is off/);
+  // No sessions there doesn't make it a first launch.
+  assert.equal(firstRun.firstRunOpen, false);
 });

@@ -76,10 +76,10 @@ export function setLastError(value: string): void {
 
 /** What each read that runs beside others last failed with. */
 const readErrors: Record<string, string> = {};
-/** A read started ("") or failed. Only its own error goes when it is tried again: another step's
+/** A read started ("") or failed. It takes back or replaces only its own error: another step's
  *  stays until that is tried again or left. */
 export function setReadError(read: "trends" | "periods" | "week", value: string): void {
-  if (value || lastError === readErrors[read]) {
+  if (!lastError || lastError === readErrors[read]) {
     lastError = value;
   }
   readErrors[read] = value;
