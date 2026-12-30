@@ -65,6 +65,10 @@ class MakeStarterClips(unittest.TestCase):
         (self.root / "voice_worker/chatterbox_nano_worker.py").write_text("raise SystemExit('asked again')")
         self.assertEqual(self.make().returncode, 0)
 
+    def test_ids_with_nothing_after_it_is_refused(self):
+        self.assertEqual(self.make("--ids").returncode, 2)
+        self.assertEqual(self.clips(), {})
+
 
 if __name__ == "__main__":
     unittest.main()

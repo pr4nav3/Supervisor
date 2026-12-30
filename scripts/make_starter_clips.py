@@ -71,7 +71,7 @@ def main() -> int:
     parser.add_argument("--seeds", type=int, nargs="+", default=[11, 22, 23])
     parser.add_argument("--voices", nargs="+", default=["derek", "elise"])
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--ids", nargs="*", help="only these line ids; the other clips are kept")
+    parser.add_argument("--ids", nargs="+", help="only these line ids; the other clips are kept")
     parser.add_argument("--intros", action="store_true", help="make each voice's hello instead of its lines")
     args = parser.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)
