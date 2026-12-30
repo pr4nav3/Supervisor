@@ -789,7 +789,6 @@ pub fn start_model_download(
     state: Arc<Mutex<VoiceDownloadState>>,
 ) -> Result<VoiceDownloadSnapshot, String> {
     let root = voice_root(&app)?;
-    fs::create_dir_all(model_dir(&root)).map_err(|error| error.to_string())?;
 
     // Hashing the installed model takes seconds, so it happens on the worker thread: this
     // returns at once in the Checking phase, and Downloading starts with the first fetch.
