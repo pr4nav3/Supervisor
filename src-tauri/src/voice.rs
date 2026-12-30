@@ -56,6 +56,12 @@ pub enum VoiceDownloadPhase {
     Error,
 }
 
+impl VoiceDownloadPhase {
+    fn is_active(self) -> bool {
+        matches!(self, Self::Checking | Self::Downloading | Self::Cancelling)
+    }
+}
+
 /// How much of the worker's stderr to keep for error messages.
 const STDERR_TAIL_BYTES: usize = 4096;
 
@@ -764,10 +770,7 @@ fn prepare_voice_folder(root: &Path, app: Option<&AppHandle>) {
 /// One lock for the look and the mark: the person's click and the daily check can come together.
 fn claim_download(state: &Mutex<VoiceDownloadState>, total_bytes: u64) -> Result<Option<Arc<AtomicBool>>, String> {
     let mut download = state.lock().map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
-    if matches!(
-        download.phase,
-        VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading | VoiceDownloadPhase::Cancelling
-    ) {
+    if download.phase.is_active() {
         return Ok(None);
     }
     let cancel = Arc::new(AtomicBool::new(false));
@@ -807,14 +810,9 @@ pub fn start_model_download(
                         download.started_at = Some(Instant::now());
                         download.started_downloaded_bytes = progress.downloaded_bytes;
                     }
-                    if matches!(
-                        download.phase,
-                        VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading | VoiceDownloadPhase::Cancelling
-                    ) {
-                        download.downloaded_bytes = progress.downloaded_bytes;
-                        download.total_bytes = progress.total_bytes;
-                        download.step = progress.step;
-                    }
+                    download.downloaded_bytes = progress.downloaded_bytes;
+                    download.total_bytes = progress.total_bytes;
+                    download.step = progress.step;
                 }
             })
         }))
@@ -912,10 +910,7 @@ pub fn settle_quiet_check(state: &Arc<Mutex<VoiceDownloadState>>) -> Option<bool
 
 /// Whether a check or download is running, so nothing deletes the files under it.
 pub fn download_active(state: &Arc<Mutex<VoiceDownloadState>>) -> bool {
-    state.lock().map(|download| matches!(
-        download.phase,
-        VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading | VoiceDownloadPhase::Cancelling
-    )).unwrap_or(false)
+    state.lock().map(|download| download.phase.is_active()).unwrap_or(false)
 }
 
 pub fn model_download_snapshot(
