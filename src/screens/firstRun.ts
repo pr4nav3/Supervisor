@@ -437,12 +437,7 @@ export async function firstRunAction(action: string): Promise<void> {
   }
 
   if (action === "onboard-accessibility") {
-    try {
-      await invoke("open_accessibility_settings");
-    } catch (error) {
-      setLastError(errorText(error));
-      render();
-    }
+    await invoke("open_accessibility_settings");
     return;
   }
 }

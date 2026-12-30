@@ -1116,22 +1116,17 @@ async function runHistoryCommand(
   message: string,
   forget: () => void,
 ): Promise<void> {
-  try {
-    await invoke(command, args ?? {});
-    forget();
-    historyView = "list";
-    sessionReport = null;
-    await refreshHistory();
-    history.forEach((item) => knownHistoryIds.add(item.id));
-    setLastError("");
-    await refreshTrends(false);
-    await refreshHistoryWeek();
-    showFeedback(message);
-  } catch (error) {
-    // The reason shows; a delete that failed leaves the report open.
-    setLastError(errorText(error));
-    render();
-  }
+  // One that fails throws here, which leaves the report open and says why (showFailure).
+  await invoke(command, args ?? {});
+  forget();
+  historyView = "list";
+  sessionReport = null;
+  await refreshHistory();
+  history.forEach((item) => knownHistoryIds.add(item.id));
+  setLastError("");
+  await refreshTrends(false);
+  await refreshHistoryWeek();
+  showFeedback(message);
 }
 
 /**
