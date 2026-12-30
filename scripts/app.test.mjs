@@ -865,6 +865,22 @@ test("a report says every minute was on the distractions list only when it was",
   assert.equal(says(app("Distractions", "phone")), false);
 });
 
+test("a deleted session's number given to the next one doesn't hide its report at launch", async (t) => {
+  const kept = { "review.lastOffered": "12" };
+  t.mock.method(localStorage, "getItem", (key) => kept[key] ?? null);
+  t.mock.method(localStorage, "setItem", (key, value) => (kept[key] = value));
+  backend.delete_session = nothing;
+  backend.get_history = () => [];
+  const remove = async (id) => {
+    history.setHistoryConfirm({ kind: "delete-session", id });
+    await history.historyAction("confirm-history");
+    return kept["review.lastOffered"];
+  };
+  // An older one's number isn't given out again, and the newest stays offered.
+  assert.equal(await remove(5), "12");
+  assert.equal(await remove(12), "11");
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });

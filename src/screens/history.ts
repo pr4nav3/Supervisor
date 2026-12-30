@@ -1095,10 +1095,14 @@ async function confirmHistoryAction(): Promise<void> {
   historyConfirm = null;
   if (confirm.kind === "delete-session" && confirm.id) {
     const id = confirm.id;
-    // SQLite can hand a deleted id to the next session, which must still get its Session done card.
+    // SQLite can hand a deleted id to the next session, which must still get its Session done card
+    // and, ended by quitting, its report at the next launch.
     await runHistoryCommand("delete_session", { id }, "Session deleted", () => {
       knownHistoryIds.delete(id);
       practiceIds.delete(id);
+      if (localStorage.getItem("review.lastOffered") === String(id)) {
+        localStorage.setItem("review.lastOffered", String(id - 1));
+      }
       animateOnArrival("history");
     });
     return;
