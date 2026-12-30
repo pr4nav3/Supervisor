@@ -1468,12 +1468,12 @@ fn download_model_files(
             total_bytes: total,
             step: DownloadStep::Checking,
         });
-        let hash = sha256_file(&tmp, &cancel)?;
+        let hash = sha256_file(&tmp, &cancel);
         if cancel.load(Ordering::SeqCst) {
             let _ = fs::remove_file(&tmp);
             return Err(DOWNLOAD_CANCELLED.to_string());
         }
-        if hash != file.sha256 {
+        if hash? != file.sha256 {
             let _ = fs::remove_file(&tmp);
             return Err(crate::plain("Part of the download was damaged. Try again.", file.path));
         }
@@ -2912,6 +2912,30 @@ mod tests {
         assert_eq!(result, Err(voice_runtime::SERVER_REFUSED.to_string()));
         assert_eq!(server.join().unwrap(), "GET /chatterbox-nano-short.bin HTTP/1.1");
         assert_eq!(fs::read(&path).unwrap(), b"short", "the installed file stays until a good one replaces it");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn canceling_while_a_fetched_file_is_checked_leaves_nothing_behind() {
+        let dir = test_dir("cancel-check");
+        let table = [ModelFile { path: "a.bin", bytes: 5, sha256: "00" }];
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let release = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmodel").unwrap();
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let result = download_model_files(&dir, &table, &release, Arc::clone(&cancel), |progress| {
+            // All of it is here and its check is about to start.
+            if progress.step == DownloadStep::Checking {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        });
+        server.join().unwrap();
+        assert_eq!(result, Err(DOWNLOAD_CANCELLED.to_string()));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "the fetched file stayed on the disk");
         let _ = fs::remove_dir_all(dir);
     }
 
