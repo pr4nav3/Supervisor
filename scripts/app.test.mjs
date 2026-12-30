@@ -627,6 +627,23 @@ test("a report that can't be opened says so", async () => {
   assert.deepEqual(toast(), { text: "This session could not be read.", problem: true });
 });
 
+test("the after-session question that can't be read is not taken for nothing to ask", async () => {
+  backend.get_session_report = ({ id }) => ({ ...row(id), strictness: "normal", focus_percent: 100, nudge_count: 0, phone_seconds: 0, longest_stretch_seconds: 342, spans: [], events: [], apps: [] });
+  const open = async (candidates) => {
+    dom.showFeedback("");
+    backend.review_candidates = candidates;
+    await history.openHistoryReport(1, true);
+    return [history.sessionReport?.id, session.sessionReview, toast()];
+  };
+  const quiet = { text: "", problem: false };
+  assert.deepEqual(await open(() => []), [1, null, quiet]);
+  const failed = await open(() => {
+    throw "database is locked";
+  });
+  assert.deepEqual(failed, [1, null, { text: "Couldn't check this session for missed distractions.", problem: true }]);
+  history.setSessionReport(null);
+});
+
 test("a second click where Delete was lands on Keep it", async () => {
   rules.setPermanentRules([{ target: "app", value: "Steam" }]);
   await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });

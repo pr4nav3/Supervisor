@@ -1048,7 +1048,11 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
   try {
     sessionReport = await invoke<SessionReport>("get_session_report", { id });
     if (review) {
-      const items = await invoke<RecapApp[]>("review_candidates", { id }).catch(() => []);
+      const items = await invoke<RecapApp[]>("review_candidates", { id }).catch((error): RecapApp[] => {
+        console.error(error);
+        showProblem("Couldn't check this session for missed distractions.");
+        return [];
+      });
       setSessionReview(items.length
         ? { id, saving: false, items: items.map((app) => ({ ...app, distraction: false, renaming: false, name: app.label })) }
         : null);
