@@ -54,8 +54,13 @@ export function medianOf(values: number[]): number | null {
   return sorted.length % 2 === 0 ? Math.floor((sorted[mid - 1] + sorted[mid]) / 2) : sorted[mid];
 }
 
+/** "1 session", "2 sessions". */
+export function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 export function streakLabel(days: number): string {
-  return `${days} day${days === 1 ? "" : "s"}`;
+  return counted(days, "day");
 }
 
 export function dayKey(date: Date): string {

@@ -4,7 +4,7 @@ import type {
   ClipQueue, PhraseDefinition, PhraseEditor, PhraseLibraryState, PhraseMoment, VoiceOption,
   VoiceProfileSummary, VoiceTone,
 } from "../core/types";
-import { formatQueueTime } from "../core/format";
+import { counted, formatQueueTime } from "../core/format";
 import { afterPointer, appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import { activeTab, draft, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
@@ -221,7 +221,7 @@ function renderPersonalityPanel(): string {
     const count = tonePhrases(toneDeleteArmed).length;
     form = `
       <div class="personality-form">
-        <span>Delete ${escapeHtml(toneLabel(toneDeleteArmed))}${count ? ` and its ${count === 1 ? "1 line" : `${count} lines`}` : ""}? Voices that speak like it go back to ${escapeHtml(toneLabel(toneOrder[0]))}.</span>
+        <span>Delete ${escapeHtml(toneLabel(toneDeleteArmed))}${count ? ` and its ${counted(count, "line")}` : ""}? Voices that speak like it go back to ${escapeHtml(toneLabel(toneOrder[0]))}.</span>
         <button class="small-button danger" type="button" data-action="delete-tone" data-tone="${attr(toneDeleteArmed)}">Delete</button>
         <button class="small-button" type="button" data-action="cancel-delete-tone">Cancel</button>
       </div>`;
@@ -301,7 +301,7 @@ function renderMomentCard(voice: VoiceOption, tone: VoiceTone, moment: (typeof M
     <div class="clips-card moment-card">
       <div class="moment-head">
         <p class="eyebrow">${escapeHtml(moment.label)}</p>
-        <span>${count === 1 ? "1 line" : `${count} lines`}</span>
+        <span>${counted(count, "line")}</span>
         <span class="moment-when">${escapeHtml(moment.when)}</span>
       </div>
       ${count ? `<div class="line-list">${phrases.map((phrase) => renderLineRow(voice, phrase)).join("")}</div>` : `<p class="empty">No lines yet. ${escapeHtml(quiet[moment.id])}</p>`}

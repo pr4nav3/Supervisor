@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TrendPeriod, TrendsData, TrendUnit } from "../core/types";
 import {
-  addDaysKey, averageOf, dayKey, formatHours, formatMinutes, formatSpan, formatWeekStart,
+  addDaysKey, averageOf, counted, dayKey, formatHours, formatMinutes, formatSpan, formatWeekStart,
   medianOf, parseDayKey, smartBarHeight,
 } from "../core/format";
 import { appView, attr, errorText, escapeHtml } from "../core/dom";
@@ -70,10 +70,6 @@ function trendWindow(list: TrendPeriod[], page: number): TrendPeriod[] {
 
 function trendPageCount(list: TrendPeriod[]): number {
   return Math.max(1, Math.ceil(list.length / TREND_WINDOW));
-}
-
-function trendUnitWord(count: number): string {
-  return `${count} ${trendUnit}${count === 1 ? "" : "s"}`;
 }
 
 /** The last day of the period that starts on `start`. */
@@ -188,7 +184,7 @@ function renderTrendsBody(): string {
     <div class="panel history-toolbar trends-toolbar">
       <div class="history-week-nav">
         <button type="button" class="history-week-arrow" data-action="trend-older" ${atFirst ? "disabled" : ""} aria-label="Earlier ${trendUnit}s">‹</button>
-        <h2>${escapeHtml(formatTrendRange(shown[0].start, trendPeriodEnd(shown[shown.length - 1].start)))}<span>${atFirst ? "From your first session" : trendUnitWord(shown.length)}</span></h2>
+        <h2>${escapeHtml(formatTrendRange(shown[0].start, trendPeriodEnd(shown[shown.length - 1].start)))}<span>${atFirst ? "From your first session" : counted(shown.length, trendUnit)}</span></h2>
         <button type="button" class="history-week-arrow" data-action="trend-newer" ${trendPage === 0 ? "disabled" : ""} aria-label="Later ${trendUnit}s">›</button>
       </div>
       <div class="history-seg" role="group" aria-label="Bars show">
@@ -203,7 +199,7 @@ function renderTrendsBody(): string {
         value: focusNow == null ? formatHours(shown[shown.length - 1].focus_seconds) : formatHours(focusNow),
         suffix: focusNow == null ? "so far" : `a ${trendUnit}`,
         pill: trendPill(focusNow, focusBefore, before.length, 60, formatHours, false),
-        line: `${formatHours(total)} total · ${sessions === 1 ? "1 session" : `${sessions} sessions`}`,
+        line: `${formatHours(total)} total · ${counted(sessions, "session")}`,
         plot: renderTrendBars(shown, running, focusNow, ticks, animate),
       })}
       ${renderTrendCard({
@@ -283,7 +279,7 @@ function renderTrendBars(shown: TrendPeriod[], running: string, average: number 
     .map((period, index) => {
       const on = period.focus_seconds > 0;
       const now = period.start === running;
-      const sessions = period.session_count === 1 ? "1 session" : `${period.session_count} sessions`;
+      const sessions = counted(period.session_count, "session");
       const tip = on ? `${formatHours(period.focus_seconds)}${now ? " so far" : ""} · ${sessions}` : "No sessions";
       return `
         <button type="button" class="recap-bar-col" aria-label="${attr(`${trendPeriodName(period.start)}: ${tip}`)}">

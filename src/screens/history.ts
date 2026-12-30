@@ -4,7 +4,7 @@ import type {
   SessionReport, SessionSummary, Tab, TrendPeriod, WeekRecap,
 } from "../core/types";
 import {
-  addDaysKey, addMonthsKey, dayKey, formatBytes, formatHours, formatSpan,
+  addDaysKey, addMonthsKey, counted, dayKey, formatBytes, formatHours, formatSpan,
   formatWeekRange, formatWeekStart, mondayKey, monthKey, parseDayKey,
   smartBarHeight, thisMondayKey,
 } from "../core/format";
@@ -552,7 +552,7 @@ function renderDoorChart(shown: TrendPeriod[], weekStart: string, animate: boole
       ${shown
         .map((week, index) => {
           const classes = ["trend-spark-bar", week.start === weekStart ? "is-viewed" : "", week.start === running ? "is-running" : "", week.focus_seconds === 0 ? "is-empty" : ""].filter(Boolean).join(" ");
-          const sessions = week.session_count === 1 ? "1 session" : `${week.session_count} sessions`;
+          const sessions = counted(week.session_count, "session");
           const tip = `${formatWeekStart(week.start)} · ${formatHours(week.focus_seconds)}${week.start === running ? " so far" : ""}`;
           return `
             <button type="button" class="trend-spark-track" data-action="pick-week" data-day="${attr(week.start)}" aria-label="${attr(`${tip} · ${sessions}. Show this week`)}">
@@ -616,7 +616,7 @@ function renderSearchResults(): string {
   if (results === null) {
     return `<section class="panel history-list-panel"><p class="empty">Searching…</p></section>`;
   }
-  const count = results.length === 1 ? "1 session" : `${results.length} sessions`;
+  const count = counted(results.length, "session");
   return `
     <div class="history-search-head">
       <p class="eyebrow">${count} matching “${escapeHtml(query)}”</p>
@@ -1205,7 +1205,7 @@ function groupSessionsByDay(items: SessionSummary[]): { label: string; items: Se
 }
 
 function dayTotalLine(items: SessionSummary[]): string {
-  const sessions = items.length === 1 ? "1 session" : `${items.length} sessions`;
+  const sessions = counted(items.length, "session");
   const focused = items.reduce((sum, item) => sum + item.focus_seconds, 0);
   return `${formatHours(focused)} focused · ${sessions}`;
 }
