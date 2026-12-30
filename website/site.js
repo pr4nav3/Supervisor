@@ -287,13 +287,15 @@
      next one has covered it; the voice starts talking when its card is in */
   var sheets = Array.from(document.querySelectorAll(".deal"));
   /* the hand leans to the right; if the lean would reach past the first screen's edge, the whole
-     hand slides left by that much, so no card is ever cut off */
+     hand slides left by that much, so no card is ever cut off. The cards turn into place and take
+     turns at the front, so an unseen one that is already in the last place is measured instead */
   var fanBox = $("fan");
   function fitFan() {
     if (!fanBox || innerWidth <= 920) { if (fanBox) fanBox.style.transform = ""; return; }
     fanBox.style.transform = "";
-    var edge = innerWidth - 12, right = 0;
-    fcards.forEach(function (c) { right = Math.max(right, c.getBoundingClientRect().right); });
+    var last = fcards[0].cloneNode(); last.className = "fcard r3"; last.style.visibility = "hidden"; fanBox.appendChild(last);
+    var edge = innerWidth - 12, right = last.getBoundingClientRect().right;
+    last.remove();
     if (right > edge) fanBox.style.transform = "translateX(" + Math.round(edge - right) + "px)";
   }
   fitFan(); addEventListener("resize", fitFan); if (document.fonts) document.fonts.ready.then(function () { fitFan(); tail(); });
