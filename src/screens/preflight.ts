@@ -1,5 +1,5 @@
 import type { AppRule, Strictness } from "../core/types";
-import { attr, composing, escapeHtml, modal, showProblem } from "../core/dom";
+import { attr, composing, escapeHtml, modal, modalHead, showProblem } from "../core/dom";
 import { clearLastError, draft, setActiveTab, settings } from "../core/state";
 import { invokeSnapshot, paintSlot, render, runAction } from "../core/shell";
 import { renderAccessNotice } from "./firstRun";
@@ -32,13 +32,7 @@ export function renderPreflightModal(): string {
   const allowedCount = groups.filter((group) => groupAllowed(group, preflightExceptions)).length;
   const progress = (draft.duration_minutes - 15) / 75;
   return modal("preflight-panel", "preflight-title", `
-        <div class="modal-head">
-          <div>
-            <p class="eyebrow">New session</p>
-            <h2 id="preflight-title">Start a focus session</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-preflight">Cancel</button>
-        </div>
+        ${modalHead("modal-head", "preflight-title", "New session", "Start a focus session", "close-preflight", "Cancel")}
 
         <div class="preflight-main">
           <label class="preflight-goal">

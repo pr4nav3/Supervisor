@@ -4,7 +4,7 @@ import type {
   SessionReport, SessionSummary,
 } from "../core/types";
 import { formatDuration, formatHours, formatSpan, monthLabel, roundOverMuted, STREAK_DAY_SECONDS } from "../core/format";
-import { attr, composing, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
+import { attr, composing, confirmModal, errorText, escapeHtml, modal, modalHead, showFeedback, showProblem } from "../core/dom";
 import {
   clearLastError, draft, history, knownHistoryIds, lastSessionId, setAppNames, setSiteNames,
   snapshot,
@@ -432,13 +432,7 @@ export function bindSessionReview(root: ParentNode): void {
 
 function renderSessionRulesModal(): string {
   return modal("session-rules-panel", "session-rules-title", `
-        <div class="modal-head">
-          <div>
-            <p class="eyebrow">CURRENT SESSION</p>
-            <h2 id="session-rules-title">Edit distractions</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-session-rules">Done</button>
-        </div>
+        ${modalHead("modal-head", "session-rules-title", "CURRENT SESSION", "Edit distractions", "close-session-rules", "Done")}
         ${renderRuleManager("")}
       `);
 }

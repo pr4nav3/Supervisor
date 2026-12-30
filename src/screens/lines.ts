@@ -5,7 +5,7 @@ import type {
   VoiceProfileSummary, VoiceTone,
 } from "../core/types";
 import { counted, formatQueueTime } from "../core/format";
-import { afterPointer, appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
+import { afterPointer, appView, attr, composing, errorText, escapeHtml, modal, modalHead, showFeedback, showProblem } from "../core/dom";
 import { activeTab, draft, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
@@ -427,13 +427,7 @@ export function renderLinePopup(): string {
       </div>`
     : "";
   return modal("voice-popup line-popup", "line-popup-title", `
-        <div class="voice-info-head">
-          <div>
-            <p class="eyebrow">${escapeHtml(toneLabel(editor.tone))} · ${escapeHtml(voice.name)}</p>
-            <h2 id="line-popup-title">${existing ? "Edit line" : "New line"}</h2>
-          </div>
-          <button class="small-button" type="button" data-action="cancel-phrase-editor">Close</button>
-        </div>
+        ${modalHead("voice-info-head", "line-popup-title", `${escapeHtml(toneLabel(editor.tone))} · ${escapeHtml(voice.name)}`, existing ? "Edit line" : "New line", "cancel-phrase-editor")}
         <form class="phrase-editor" id="phrase-editor">
           <label>
             <textarea id="phrase-editor-text" aria-label="Line" name="text" rows="1" maxlength="140" placeholder="Back to the task." autocomplete="off" autofocus>${escapeHtml(editor.text)}</textarea>

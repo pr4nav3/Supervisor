@@ -7,7 +7,7 @@ import type {
 } from "../core/types";
 import { formatBytes, formatDuration } from "../core/format";
 import {
-  afterPointer, attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem,
+  afterPointer, attr, confirmModal, errorText, escapeHtml, modal, modalHead, showFeedback, showProblem,
 } from "../core/dom";
 import { decodeClip, playVolume } from "../core/audio";
 import { activeTab, draft, setSettings, settingsView, theme } from "../core/state";
@@ -308,13 +308,7 @@ function memoryTileValue(): string {
 }
 function renderVoiceHelpModal(): string {
   return modal("voice-popup", "voice-help-title", `
-        <div class="voice-info-head">
-          <div>
-            <p class="eyebrow">Voices</p>
-            <h2 id="voice-help-title">How voice cloning works</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-voice-help">Close</button>
-        </div>
+        ${modalHead("voice-info-head", "voice-help-title", "Voices", "How voice cloning works", "close-voice-help")}
         <p>Supervisor reminds you with short spoken lines. Record anyone for about twenty seconds and generate their lines once. After that the lines are files on this computer, ready to play.</p>
         <ol class="voice-help-steps">
           <li><strong>Record a voice.</strong> Press + New voice and read the prompt aloud. The starter voices come ready.</li>
@@ -331,13 +325,7 @@ function renderModelInfoModal(): string {
   const installed = modelInstalled();
   const busy = voiceBusy !== null || ["checking", "downloading", "cancelling"].includes(voiceDownload?.phase ?? "");
   return modal("voice-popup", "model-info-title", `
-        <div class="voice-info-head">
-          <div>
-            <p class="eyebrow">Voice engine</p>
-            <h2 id="model-info-title">${installed ? "Installed" : "Not installed"}</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-model-info">Close</button>
-        </div>
+        ${modalHead("voice-info-head", "model-info-title", "Voice engine", installed ? "Installed" : "Not installed", "close-model-info")}
         ${installed && model ? `<p>Takes up ${escapeHtml(formatBytes(model.installed_bytes))} on disk.</p>` : ""}
         <p>${
           installed && voiceDownload?.phase === "complete" && voiceDownload.up_to_date
@@ -362,13 +350,7 @@ function renderMemoryInfoModal(): string {
   const peak = system?.last_peak_ram_bytes ?? null;
   const locked = ramGenerationLocked();
   return modal("voice-popup", "memory-info-title", `
-        <div class="voice-info-head">
-          <div>
-            <p class="eyebrow">Memory</p>
-            <h2 id="memory-info-title">${locked ? "Not enough free memory" : "Enough memory"}</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-memory-info">Close</button>
-        </div>
+        ${modalHead("voice-info-head", "memory-info-title", "Memory", locked ? "Not enough free memory" : "Enough memory", "close-memory-info")}
         <p>Generating lines starts the voice engine (about ${FIRST_CLIP_SECONDS} seconds the first time) and needs:</p>
         <div class="voice-kv">
           <div><span>Needs free</span><strong>${escapeHtml(need ? formatBytes(need) : "—")}</strong></div>
@@ -442,13 +424,7 @@ function renderRecordingModal(): string {
   const canSave = Boolean(recordedVoice?.bytes && recordedVoice.name.trim() && voiceBusy === null);
 
   return modal("recording-panel", "record-title", `
-        <div class="modal-head">
-          <div>
-            <p class="eyebrow">New voice</p>
-            <h2 id="record-title">Record voice</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-recording">Close</button>
-        </div>
+        ${modalHead("modal-head", "record-title", "New voice", "Record voice", "close-recording")}
 
         <div class="recording-grid ${recordedVoice ? "has-review" : ""}">
           <section class="recording-stage">
@@ -555,13 +531,7 @@ function renderDeleteVoiceModal(): string {
   }
 
   return modal("confirm-panel", "delete-voice-title", `
-        <div class="modal-head">
-          <div>
-            <p class="eyebrow">Delete voice</p>
-            <h2 id="delete-voice-title">${escapeHtml(profile.display_name)}</h2>
-          </div>
-          <button class="small-button" type="button" data-action="cancel-delete-voice">Close</button>
-        </div>
+        ${modalHead("modal-head", "delete-voice-title", "Delete voice", escapeHtml(profile.display_name), "cancel-delete-voice")}
         <p class="quiet">Its lines can be regenerated from the recording. Deleting the voice removes the recording too.</p>
         <div class="delete-choice-grid">
           <button type="button" data-action="delete-voice-files" ${profile.clips.length === 0 ? "disabled" : ""}>Delete its lines, keep the recording</button>
