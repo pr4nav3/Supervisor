@@ -399,6 +399,25 @@ test("nothing plays into a new recording", async () => {
   delete backend["plugin:event|emit"];
 });
 
+test("the lines panel stays on a voice just recorded", async () => {
+  const saved = { profile_id: "nan", display_name: "Nan", profile_dir: "", reference_path: "nan/reference.wav", tone: null, clips: [] };
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "recordings/1.wav", bytes: 9, duration_seconds: 20, elapsed_seconds: 20, message: "" });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  backend.save_voice_reference_from_path = () => saved;
+  await voicePage();
+  const before = backend.get_voice_backend_status();
+  const picked = state.draft.voiceId;
+  state.draft.voiceId = "starter-female";
+  backend.get_voice_backend_status = () => ({ ...before, profiles: [...before.profiles, saved] });
+  await voice.voiceAction("record-voice");
+  await voice.voiceAction("start-recording");
+  await voice.voiceAction("save-recorded-voice");
+  assert.equal(voice.clipsVoice().name, "Nan");
+  await voice.refreshVoiceStatus(false); // as after Generate, or a second into a session
+  assert.equal(voice.clipsVoice().name, "Nan");
+  state.draft.voiceId = picked;
+});
+
 test("a voice recorded again under a deleted one's name plays the new recording", async () => {
   slowAudio(0);
   const saved = { profile_id: "voice_3", display_name: "Voice 3", profile_dir: "", reference_path: "voice_3/reference.wav", tone: null, clips: [] };

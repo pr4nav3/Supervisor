@@ -974,6 +974,7 @@ async function saveRecordedVoice(): Promise<void> {
     upsertProfile(saved);
     await refreshVoiceStatus(false);
     clipsVoiceId = voiceOptionId(saved.profile_id);
+    clipsVoiceTouched = true;
     await clearVoiceRecording();
     resetRecordedVoice();
     recordingOpen = false;
