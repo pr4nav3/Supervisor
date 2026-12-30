@@ -25,7 +25,7 @@ const preflight = await import("../src/screens/preflight.ts");
 const session = await import("../src/screens/session.ts");
 const firstRun = await import("../src/screens/firstRun.ts");
 const settingsPage = await import("../src/screens/settings.ts");
-const { addDaysKey, dayKey } = await import("../src/core/format.ts");
+const { addDaysKey, dayKey, thisMondayKey } = await import("../src/core/format.ts");
 
 const nothing = () => {};
 shell.wire({ applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, render: nothing, runAction: nothing });
@@ -62,6 +62,32 @@ test("a failed read of the week says so, though Trends beside it is read", async
   await trends.refreshTrends(false);
   assert.equal(state.lastError, "The timer could not be paused.");
   state.clearLastError();
+});
+
+test("after a long break, the Trends card compares with the empty week before", async () => {
+  const thisWeek = thisMondayKey();
+  const card = async (weekStart, sessions, weeks, has_earlier) => {
+    backend.get_trends = () => ({ weeks, has_earlier, daily_focus: [] });
+    backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: "2024-01-01", sessions: [] });
+    backend.get_week_recap = ({ start }) => ({ ...week, start, session_count: sessions, focus_seconds: sessions * 7200 });
+    await history.historyAction("pick-week", { dataset: { day: weekStart } });
+    await trends.refreshTrends(false);
+    const html = history.renderHistory();
+    return ["value", "caption"].map((part) => html.match(new RegExp(`trend-door-${part}">([^<]*)<`))[1].replace(/, so far$/, ""));
+  };
+  const back = (weeks) => addDaysKey(thisWeek, -7 * weeks);
+  const only = [{ start: thisWeek, session_count: 1, focus_seconds: 7200, median_stretch_seconds: null, recovery_median_seconds: null }];
+  try {
+    assert.deepEqual(await card(thisWeek, 1, only, true), ["↑ 2h 00m", "vs last week"]);
+    assert.deepEqual(await card(thisWeek, 0, [], true), ["Quiet", "no sessions this week or last"]);
+    assert.deepEqual(await card(back(11), 1, [], true), ["Off the chart", "older weeks are in Trends"]);
+    // The oldest week read: what came before it isn't known.
+    assert.deepEqual(await card(back(7), 1, only, true), ["Off the chart", "older weeks are in Trends"]);
+    assert.deepEqual(await card(thisWeek, 1, only, false), ["First week", "nothing before it"]);
+    assert.equal((await card(thisWeek, 0, [], false))[0], "No weeks yet");
+  } finally {
+    await history.historyAction("pick-week", { dataset: { day: thisWeek } });
+  }
 });
 
 /** A new rule's editor, with `values` typed into the Name box one after another. */

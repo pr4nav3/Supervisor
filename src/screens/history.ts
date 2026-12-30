@@ -487,18 +487,20 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
 function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: boolean): string {
   const weeks = trends.weeks;
   const previousStart = addDaysKey(weekStart, -7);
-  const previous = weeks.find((week) => week.start === previousStart);
+  // The weeks read start at the first with a session: one before that, but among the last eight, was empty.
+  const wasEmpty = trends.has_earlier && previousStart >= addDaysKey(thisMondayKey(), -7 * 7);
+  const previous = weeks.find((week) => week.start === previousStart) ?? (wasEmpty ? { session_count: 0, focus_seconds: 0 } : undefined);
   const current = weekStart === thisMondayKey();
   const todayIndex = (new Date().getDay() + 6) % 7;
   let value = "—";
   let caption = "Nothing to compare";
   if (!recap) {
     caption = "";
-  } else if (weeks.length === 0) {
+  } else if (weeks.length === 0 && !trends.has_earlier) {
     value = "No weeks yet";
     caption = "Finish a session and this week starts the chart.";
   } else if (!previous) {
-    const first = weeks[0].start === weekStart && !trends.has_earlier;
+    const first = weeks[0]?.start === weekStart && !trends.has_earlier;
     value = first ? "First week" : "Off the chart";
     caption = first ? "nothing before it" : "older weeks are in Trends";
   } else if (previous.session_count === 0 && recap.session_count === 0) {
