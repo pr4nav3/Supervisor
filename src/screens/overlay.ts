@@ -7,7 +7,7 @@ import { setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
 import {
-  breakOverLine, isOnBreak, liveTimer, renderRoundDots, resumeLabel, stateClass, stateTitle,
+  breakOverLine, isOnBreak, liveTimer, renderRoundDots, resumeLabel, stateLook,
 } from "./session";
 
 export let overlayMoreOpen = false;
@@ -118,11 +118,12 @@ function renderCornerOverlay(current: CurrentSession | null): string {
   const held = current?.status === "paused";
   const nudgesMuted = current?.status === "snoozed";
   const pinned = settings.status_window_on_top;
+  const { title, colour } = stateLook(current);
   return `
     <main class="overlay-shell">
-      <section class="state-slab overlay-slab ${stateClass(current)}">
+      <section class="state-slab overlay-slab ${colour}">
         ${nudgesMuted ? `<span class="overlay-muted-tag" title="Reminders muted. Still tracking.">Muted</span>` : current && cameraDown(current) ? `<span class="overlay-muted-tag" title="${attr(CAMERA_DOWN_COPY)}">No camera</span>` : ""}
-        <h2 aria-live="polite">${escapeHtml(stateTitle(current))}</h2>
+        <h2 aria-live="polite">${escapeHtml(title)}</h2>
         <p>${escapeHtml(current?.goal ?? "No session running.")}</p>
         ${current ? renderOverlayProgress(current) : ""}
       </section>

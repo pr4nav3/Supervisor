@@ -67,7 +67,7 @@ import {
   bindSessionReview, breakOverLine, liveTimer, paintReviewLayer, paintSessionRulesLayer, paintSoFar,
   playMoment, playNudge, playSessionOver, quitConfirmOpen, renderSession, sessionAction,
   sessionOver, sessionReview, sessionRulesOpen, setQuitConfirmOpen, setSessionOver,
-  setSessionReview, setSessionRulesOpen, stateClass, stateTitle, statusChip,
+  setSessionReview, setSessionRulesOpen, stateLook, statusChip,
 } from "./screens/session";
 import { dayCardKey, fitQuote, homeAction, homeTip, renderStreakChip } from "./screens/home";
 
@@ -663,10 +663,11 @@ function paintLive(current: CurrentSession | null): void {
   }
   const slab = document.querySelector<HTMLElement>(".active-state-card");
   if (slab) {
-    slab.className = `state-slab active-state-card ${stateClass(current)}`;
-    const title = slab.querySelector("h2");
-    if (title) {
-      title.textContent = stateTitle(current);
+    const { title, colour } = stateLook(current);
+    slab.className = `state-slab active-state-card ${colour}`;
+    const headline = slab.querySelector("h2");
+    if (headline) {
+      headline.textContent = title;
     }
   }
   const { label, percent } = liveTimer(current);

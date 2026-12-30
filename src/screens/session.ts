@@ -88,17 +88,18 @@ export function renderSession(current: CurrentSession | null): string {
   }
 
   const timer = liveTimer(current);
+  const { title, colour } = stateLook(current);
   const onBreak = isOnBreak(current);
   return `
     <section class="active-session-page">
       <div class="active-session-grid">
-        <section class="state-slab active-state-card ${stateClass(current)}">
+        <section class="state-slab active-state-card ${colour}">
           ${
             current.pomodoro
               ? `<div class="eyebrow-row"><p class="eyebrow">${escapeHtml(roundLabel(current.pomodoro))}</p>${renderRoundDots(current.pomodoro)}</div>`
               : `<p class="eyebrow">Current session</p>`
           }
-          <h2 aria-live="polite">${escapeHtml(stateTitle(current))}</h2>
+          <h2 aria-live="polite">${escapeHtml(title)}</h2>
           <div class="active-goal">
             <span>Session goal</span>
             <strong>${escapeHtml(current.goal)}</strong>
@@ -507,63 +508,30 @@ export function statusChip(current: CurrentSession | null): string {
   return current.focus?.interrupt ? "PAY ATTENTION" : "LIVE";
 }
 
-export function stateTitle(current: CurrentSession | null): string {
+/** What the session is doing, as its slab says it: the headline and the class that colours it. */
+export function stateLook(current: CurrentSession | null): { title: string; colour: string } {
   if (!current) {
-    return "Ready";
+    return { title: "Ready", colour: "state-ready" };
   }
-
   if (isOnBreak(current)) {
-    return current.pomodoro?.phase === "break_over" ? "Break over" : "Break";
+    return { title: current.pomodoro?.phase === "break_over" ? "Break over" : "Break", colour: "state-break" };
   }
-
   if (current.status === "paused") {
-    return "Paused";
+    return { title: "Paused", colour: "state-paused" };
   }
-
   if (current.camera.phone) {
-    return current.camera.phone_distracted ? "Phone or watch out" : "Phone or watch in view";
+    return current.camera.phone_distracted
+      ? { title: "Phone or watch out", colour: "state-distracted" }
+      : { title: "Phone or watch in view", colour: "state-suspicious" };
   }
-
   // Looking at Supervisor: the place the user came from keeps its clock held, and this time
   // is work, so the headline must not still say Distracted.
-  if (current.supervisor_in_front && current.focus?.state !== "idle") {
-    return "On task";
+  const state = current.focus?.state;
+  if (current.supervisor_in_front && state !== "idle") {
+    return { title: "On task", colour: "state-focused" };
   }
-  switch (current.focus?.state) {
-    case "focused":
-      return "On task";
-    case "suspicious":
-      return "Distraction open";
-    case "distracted":
-      return "Distracted";
-    case "idle":
-      return "Away";
-    default:
-      return "Watching";
-  }
-}
-
-export function stateClass(current: CurrentSession | null): string {
-  if (!current) {
-    return "state-ready";
-  }
-
-  if (isOnBreak(current)) {
-    return "state-break";
-  }
-
-  if (current.status === "paused") {
-    return "state-paused";
-  }
-
-  if (current.camera.phone) {
-    return current.camera.phone_distracted ? "state-distracted" : "state-suspicious";
-  }
-
-  if (current.supervisor_in_front && current.focus?.state !== "idle") {
-    return "state-focused";
-  }
-  return `state-${current.focus?.state ?? "waiting"}`;
+  const titles: Record<string, string> = { focused: "On task", suspicious: "Distraction open", distracted: "Distracted", idle: "Away" };
+  return { title: titles[state ?? ""] ?? "Watching", colour: `state-${state ?? "waiting"}` };
 }
 
 export async function playNudge(current: CurrentSession | null): Promise<void> {
