@@ -1,0 +1,89 @@
+# The real app on GitHub's hosted Macs: built once per processor, then driven on each macOS,
+# with and without the Accessibility permission. Screenshots and results are kept as artifacts.
+# Standard runners only, which are free for a public repository. No secrets: each job signs the
+# app with a certificate it makes and throws away.
+name: mac-app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mac-harness]
+    paths: [src/**, src-tauri/**, scripts/mac-drive/drive.py, scripts/mac-drive/grant.py, scripts/mac-drive/look.m, .github/workflows/mac-app.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The finished app, reused until something it is built from changes.
+      - id: app
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: Supervisor.zip
+          key: mac-app-${{ runner.arch }}-${{ hashFiles('src/**', 'src-tauri/**', 'index.html', 'package-lock.json', 'vite.config.ts', '.github/workflows/mac-app.yml') }}
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+      - if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          npm ci
+          npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}'
+          ditto -c -k --keepParent src-tauri/target/debug/bundle/macos/Supervisor.app Supervisor.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: app-${{ runner.arch }}
+          path: Supervisor.zip
+          retention-days: 7
+
+  drive:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-15-intel, macos-26-intel]
+        accessibility: [missing, granted]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: app-${{ runner.arch }}
+          path: ${{ runner.temp }}/app
+      - name: Sign the app with this job's own certificate
+        run: |
+          cd "$RUNNER_TEMP/app" && ditto -x -k Supervisor.zip .
+          sh "$GITHUB_WORKSPACE/scripts/make_mac_dev_cert.sh" "Runner Only"
+          codesign --force --sign "Runner Only" --entitlements "$GITHUB_WORKSPACE/src-tauri/Entitlements.plist" Supervisor.app
+          codesign --verify --strict Supervisor.app && codesign -d -r- Supervisor.app
+      - run: python3 scripts/mac-drive/drive.py "$RUNNER_TEMP/app/Supervisor.app" "$RUNNER_TEMP/out" ${{ matrix.accessibility }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: drive-${{ matrix.os }}-${{ matrix.accessibility }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
