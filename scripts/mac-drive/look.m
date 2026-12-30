@@ -122,6 +122,33 @@ static NSDictionary *readWindow(pid_t pid) {
     return out;
 }
 
+// Presses the button called NAME in any window of the app, the way VoiceOver does: found and
+// pressed through Accessibility, with no mouse and without the app coming to the front.
+static NSDictionary *pressNamed(pid_t pid, NSString *name) {
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app, 2);
+    AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+    NSArray *windows = attribute(app, kAXWindowsAttribute, nil);
+    NSMutableArray *queue = [NSMutableArray arrayWithArray:[windows isKindOfClass:NSArray.class] ? windows : @[]];
+    NSMutableArray *names = [NSMutableArray array];
+    for (int seen = 0; queue.count && seen < 3000; seen++) {
+        id kept = queue.firstObject;
+        AXUIElementRef element = (__bridge AXUIElementRef)kept;
+        [queue removeObjectAtIndex:0];
+        if ([attribute(element, kAXRoleAttribute, nil) isEqual:@"AXButton"]) {
+            for (id said in @[attribute(element, kAXTitleAttribute, nil) ?: @"", attribute(element, kAXDescriptionAttribute, nil) ?: @""]) {
+                if (![said isKindOfClass:NSString.class] || ![said length]) continue;
+                [names addObject:said];
+                if ([said caseInsensitiveCompare:name] == NSOrderedSame)
+                    return @{@"pressed": said, @"error": @(AXUIElementPerformAction(element, kAXPressAction))};
+            }
+        }
+        NSArray *children = attribute(element, kAXChildrenAttribute, nil);
+        if ([children isKindOfClass:NSArray.class]) [queue addObjectsFromArray:children];
+    }
+    return @{@"windows": @([windows count]), @"buttons": names};
+}
+
 // Input as the hardware would make it: the app tells a person who is away by hardware input.
 static CGEventSourceRef hardware(void) {
     static CGEventSourceRef source;
@@ -341,6 +368,7 @@ int main(int argc, const char **argv) {
             NSDictionary *answer = @{@"accessibility": @(AXIsProcessTrusted() ? YES : NO), @"seconds": @(second)};
             [[NSJSONSerialization dataWithJSONObject:answer options:NSJSONWritingSortedKeys error:nil] writeToFile:args[2] atomically:YES];
         } else if ([job isEqual:@"read"] && argc > 2) say(readWindow(args[2].intValue));
+        else if ([job isEqual:@"press"] && argc > 3) say(pressNamed(args[2].intValue, args[3]));
         else if ([job isEqual:@"key"] && argc > 2) {
             CGEventFlags flags = 0;
             if ([args containsObject:@"cmd"]) flags |= kCGEventFlagMaskCommand;

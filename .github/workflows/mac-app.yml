@@ -31,10 +31,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # mac-fixed: main with every fix that is on GitHub (audit-bugs-rust, audit-bugs-screens)
+          # main with audit-bugs-rust and the card made as a panel (mac-card)
+          - { app: card, commit: 42b3c5525009b141ff5fdca9b01b1bbc7dda8136 }
+          # mac-fixed: main with every fix that is on GitHub, the card as it was
           - { app: after, commit: f41476e56571c833e45ed8cb178f3459568c126a }
-          # The same, printing when each call arrives and what macOS says about the timer window
-          - { app: timed, commit: 9fddfde30db1b8fbf19781740d856497a697ae09 }
+          # mac-fixed without the 50 ms timer at launch, to compare
+          - { app: nofix, commit: 1460c9bf0930ca2f56f1a974f91c235d13ea39cf }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -79,8 +81,10 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26, app: after, accessibility: granted, scenarios: closed_window desktop_clicked quitting card_buttons card_over_full_screen floats }
-          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch card_over_full_screen }
+          - { os: macos-26, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden }
+          - { os: macos-26, app: nofix, accessibility: missing, scenarios: launch first_moments }
+          - { os: macos-26, app: after, accessibility: missing, scenarios: launch first_moments }
+          - { os: macos-15, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: &drive
@@ -113,9 +117,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # main with audit-bugs-rust and the card made as a panel (mac-card)
+          - { app: card, commit: 42b3c5525009b141ff5fdca9b01b1bbc7dda8136 }
+          # mac-fixed: main with every fix that is on GitHub, the card as it was
           - { app: after, commit: f41476e56571c833e45ed8cb178f3459568c126a }
-          # Without the fixes for closed windows and for Cmd-Q asking twice
-          - { app: before, commit: ea6fc1214e68eb3892e1ebf17e44dec30e3d5bee }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *build
@@ -128,8 +133,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: closed_window desktop_clicked quitting card_buttons card_over_full_screen floats }
-          - { os: macos-26-intel, app: before, accessibility: granted, scenarios: closed_window desktop_clicked quitting }
+          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden }
+          - { os: macos-26-intel, app: after, accessibility: granted, scenarios: card_buttons card_reached }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: *drive

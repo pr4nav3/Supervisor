@@ -294,7 +294,10 @@ class Mac(App):
             raise RuntimeError("Supervisor is already running")
         for name in ("cmd.js", "result.json"):
             (self.hook / name).unlink(missing_ok=True)
-        self.stderr = self.out / f"app-stderr-{self.count:02d}.txt"
+        # A file for each start: `open` adds to one that is there, and the message of one launch
+        # would count for the next.
+        self.starts = getattr(self, "starts", 0) + 1
+        self.stderr = self.out / f"app-stderr-{self.starts:02d}.txt"
         opened = time.time()
         subprocess.run(["open", "-n", str(self.app), "--env", f"SUPERVISOR_AUTOMATION={self.hook}",
                         "--stderr", str(self.stderr)], check=True, timeout=60)
@@ -508,7 +511,7 @@ def first_moments(mac):
 
     def never_blank():
         launches = []
-        for turn in range(1, 4):
+        for turn in range(1, 9):
             mac.stop()
             seen = mac.first_frames("Supervisor", f"launch {turn}", mac.start)
             blank = [at for at, share in seen if share >= BLANK]
@@ -880,6 +883,48 @@ def card_buttons(mac):
         close("Neutral")
 
 
+def card_reached(mac):
+    """The card leaves the keyboard alone, and must still be there for somebody who goes to it."""
+    def card():
+        mac.start_session(STAGE)
+        open_stage(mac)
+        mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+        time.sleep(1)
+
+    def gone():
+        return mac.wait("the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None, 5)
+
+    def by_voiceover():
+        card()
+        got = mac.look("press", mac.pid(), "Back to my task")
+        if got.get("error") != 0:
+            raise Failed(f"Accessibility did not press the button: {got}")
+        gone()
+        return equal(mac.front(), "Neutral", "the app in front after that press")
+
+    def by_keyboard():
+        card()
+        window = mac.timer_window()
+        # Its heading: somebody goes to the card and uses no button of it.
+        at = mac.js("const r = document.querySelector('.interrupt-alert h2').getBoundingClientRect();"
+                    "return { x: r.x + r.width / 2, y: r.y + r.height / 2, h: innerHeight }", "overlay")
+        mac.look("click", window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"])
+        passed = []
+        for _ in range(8):
+            mac.look("key", 48, "alt")  # Option-Tab goes to buttons too, however the Mac is set
+            passed.append(mac.js("return document.activeElement?.dataset?.action ?? document.activeElement?.tagName", "overlay"))
+            if passed[-1] == "dismiss-distraction":
+                mac.look("key", 49)  # space
+                gone()
+                return passed
+        raise Failed(f"the keyboard never came to the button: {passed}")
+    for name, test in (("VoiceOver can press a button of the card", by_voiceover),
+                       ("the keyboard can go to a button of the card and press it", by_keyboard)):
+        mac.check(name, test)
+        mac.end_session()
+        close("Neutral")
+
+
 def full_screen(mac, app):
     """Waits until `app` alone fills the screen. The hosted macOS 26 on Intel lists the window at
     full size and goes on showing the desktop, so the menu bar and our own window must be gone."""
@@ -1235,7 +1280,7 @@ def screen_off(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons,
+    "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,
