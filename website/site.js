@@ -331,7 +331,7 @@
       var now = was ? r.bottom > 0 && r.top < innerHeight : r.top < innerHeight * 0.66 && r.bottom > 0;
       if (now !== was) {
         el.classList.toggle("in", now);
-        if (el.id === "voice-screen") { if (now && !reduce) recRun(); else recReset(); }
+        if (el.id === "voice-screen" && !reduce) { if (now) recRun(); else recReset(); }
       }
       /* covered once the next row has slid over it, or once the end of the stack has pushed it
          up past its parking spot (a tall row under a short last one) */
