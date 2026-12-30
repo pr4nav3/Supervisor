@@ -19,7 +19,6 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
-from typing import Sequence
 
 
 WORKER_NAME = "supervisor-voice-worker"
@@ -105,14 +104,13 @@ def build_runtime(output: Path) -> None:
     zip_dir(runtime_dir, output)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build a Supervisor voice runtime zip for this computer.")
-    parser.add_argument("--output", type=Path, help="Output zip path.")
-    args = parser.parse_args(argv)
+def main() -> int:
+    # No options, but --help or a mistyped one shouldn't start the long build.
+    argparse.ArgumentParser(description="Build a Supervisor voice runtime zip for this computer.").parse_args()
     # PyInstaller cannot cross-compile, so the zip is always for this host.
     target = runtime_target()
     repo = Path(__file__).resolve().parents[1]
-    output = args.output or (repo / "build" / "voice-runtime" / f"supervisor-voice-runtime-{target}.zip")
+    output = repo / "build" / "voice-runtime" / f"supervisor-voice-runtime-{target}.zip"
     build_runtime(output)
     with output.open("rb") as handle:
         sha256 = hashlib.file_digest(handle, "sha256").hexdigest()
