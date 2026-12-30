@@ -48,6 +48,10 @@ globalThis.localStorage.getItem = (key) => (key === "review.lastOffered" ? "1" :
 const keydown = [];
 globalThis.addEventListener = (type, listener) => type === "keydown" && keydown.push(listener);
 
+/** The page's own click listeners, so a test can click a tab. */
+const clicked = [];
+document.addEventListener = (type, listener) => type === "click" && clicked.push(listener);
+
 // The window starts out of sight, where WebKit runs no animation frames.
 const { requestAnimationFrame } = globalThis;
 globalThis.requestAnimationFrame = () => 0;
@@ -407,6 +411,31 @@ test("a form left open on a Settings page doesn't outlive the page", async () =>
   }
   state.setSettingsView("home");
   assert.deepEqual(left, Object.fromEntries(Object.keys(ways).map((name) => [name, 0])));
+});
+
+test("every way off a Settings page switches the camera off and lets go of the voice engine", async () => {
+  const settingsPage = await import("../src/screens/settings.ts");
+  const voice = await import("../src/screens/voice.ts");
+  const calls = [];
+  backend.stop_webcam_preview = () => void calls.push("camera");
+  backend.release_voice_worker = () => void calls.push("engine");
+  const tab = (name) => clicked.forEach((listener) => listener({ target: { closest: (selector) => (selector === "[data-tab]" ? { dataset: { tab: name } } : null) } }));
+  const ways = { back: () => settingsPage.settingsAction("back-settings"), tab: () => tab("session"), report: () => history.openHistoryReport(1) };
+  const seen = {};
+  for (const [name, leave] of Object.entries(ways)) {
+    for (const page of ["webcam", "voice"]) {
+      state.setActiveTab("settings");
+      state.setSettingsView(page);
+      calls.length = 0;
+      await leave();
+      await settle();
+      seen[`${page}, ${name}`] = [calls.join(), state.settingsView, voice.voiceInfoId];
+    }
+  }
+  delete backend.stop_webcam_preview;
+  delete backend.release_voice_worker;
+  state.setActiveTab("session");
+  assert.deepEqual(seen, Object.fromEntries(Object.keys(ways).flatMap((name) => [[`webcam, ${name}`, ["camera", "home", null]], [`voice, ${name}`, ["engine", "home", null]]])));
 });
 
 test("a microphone that opens after the recording dialog closed is stopped, and reminders still play", async () => {
