@@ -798,12 +798,12 @@ async function renameTone(): Promise<void> {
     return;
   }
   const next = edit.value.trim().slice(0, 80);
-  if (sameTone(next, edit.from)) {
+  if (next === edit.from) {
     toneRename = null;
     paintLines();
     return;
   }
-  const problem = toneNameProblem(next);
+  const problem = sameTone(next, edit.from) ? null : toneNameProblem(next); // only its capitals
   if (problem) {
     showProblem(problem);
     return;

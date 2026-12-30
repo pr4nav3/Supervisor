@@ -766,6 +766,33 @@ test("Play pressed twice quickly on a recording is no failure", async (t) => {
   await voice.voiceAction("discard-recording");
 });
 
+/** One of the Voice page's name forms, typed into and submitted as a user would. */
+async function submitForm(form, input, value) {
+  const heard = {};
+  lines.bindClipsControls({ querySelector: (selector) => ({ addEventListener: (type, listener) => (heard[`${selector} ${type}`] = listener) }) });
+  heard[`${input} input`]({ target: { value } });
+  heard[`${form} submit`]({ preventDefault: nothing });
+  await new Promise((done) => setImmediate(done));
+}
+
+test("a personality can be renamed to change only its capitals", async () => {
+  await voicePage();
+  backend.set_voice_tone = ({ tone }) => ({ ...backend.get_voice_backend_status().profiles[0], tone });
+  const own = () => lines.phraseToneOrder().filter((tone) => /^coach$/i.test(tone));
+  await lines.linesAction("new-tone");
+  await submitForm("#new-tone", "#new-tone-input", "coach");
+  assert.deepEqual(own(), ["coach"]);
+  await lines.linesAction("rename-tone", { dataset: { tone: "coach" } });
+  await submitForm("#tone-rename", "#tone-rename-input", "Coach");
+  assert.deepEqual([own(), lines.toneRename], [["Coach"], null]);
+  // Another personality's name is still refused.
+  await lines.linesAction("rename-tone", { dataset: { tone: "Coach" } });
+  await submitForm("#tone-rename", "#tone-rename-input", "STERN");
+  assert.deepEqual([own(), toast().problem], [["Coach"], true]);
+  await lines.linesAction("delete-tone", { dataset: { tone: "Coach" } });
+  lines.closeToneForms();
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
