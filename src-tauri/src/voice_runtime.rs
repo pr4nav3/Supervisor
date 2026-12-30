@@ -456,9 +456,6 @@ fn install_archive(
         if sha256_file(archive_path, cancel)? != asset.sha256 {
             return Err(DOWNLOAD_DAMAGED.to_string());
         }
-        if cancel.load(Ordering::SeqCst) {
-            return Err(DOWNLOAD_CANCELLED.to_string());
-        }
 
         if staging.exists() {
             fs::remove_dir_all(&staging).map_err(|error| error.to_string())?;
