@@ -1,0 +1,35 @@
+# What GitHub's hosted Macs can show (desktop, permissions, full screen, lock), per image.
+# Run it again when an image changes; the checks of the app itself rest on its answers.
+# Standard runners only, which are free for a public repository. No secrets.
+name: mac-probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mac-harness]
+    paths: [scripts/mac-drive/probe.sh, scripts/mac-drive/grant.py, scripts/mac-drive/look.m, .github/workflows/mac-probe.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-latest, xcode-27, macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/mac-drive/probe.sh
+        env:
+          OUT: ${{ runner.temp }}/probe
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: probe-${{ matrix.os }}
+          path: ${{ runner.temp }}/probe
+          retention-days: 14
