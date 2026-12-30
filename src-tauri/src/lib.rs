@@ -716,7 +716,7 @@ async fn delete_voice_profile(
     if state.voice_worker.is_busy() {
         return Err("Wait for the line being generated to finish, then delete the voice.".to_string());
     }
-    voice::delete_profile(&app, profile_id)
+    voice::delete_profile(&app, &state.voice_worker, profile_id)
 }
 
 #[tauri::command]
