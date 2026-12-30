@@ -428,6 +428,21 @@ test("the card comes back with the next reminder when Back to my task didn't tak
   state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
 });
 
+test("the distraction added, and the toast, are what the button named", async () => {
+  const front = (kind, key, label, markable) => ({ current: { id: 1, focus: { activity: { kind, key, label }, markable, distracting: false } }, settings: state.settings, storage_notice: null });
+  state.setSnapshot(front("website", "youtube.com", "YouTube", true));
+  let sent;
+  // The answer comes with a New Tab in front.
+  backend.flag_current_distracting = (args) => {
+    sent = args;
+    state.setSnapshot(front("app", "chrome", "Google Chrome", false));
+    return state.snapshot;
+  };
+  await session.sessionAction("mark-distracting");
+  assert.deepEqual([sent, toast()], [{ rule: { target: "website", value: "youtube.com" } }, { text: "YouTube added to distractions", problem: false }]);
+  state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+});
+
 test("a save that is refused says so where the user is, and keeps what was typed", async () => {
   await voicePage();
   const refuse = () => {
