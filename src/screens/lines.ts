@@ -538,8 +538,7 @@ async function saveLine(regenerate: boolean): Promise<void> {
     return;
   }
   const text = editor.text.replace(/\s+/g, " ").trim();
-  const tone = phraseToneOrder().find((item) => sameTone(item, editor.tone)) ?? editor.tone;
-  const moment = editor.moment;
+  const { tone, moment } = editor;
   if (!text) {
     showProblem("The line needs words");
     return;
@@ -548,9 +547,6 @@ async function saveLine(regenerate: boolean): Promise<void> {
   let id = "";
   savingLine = true;
   const saved = await editLibrary(() => {
-    if (!phraseToneOrder().some((item) => sameTone(item, tone))) {
-      customPhraseSets.push(tone);
-    }
     if (existing) {
       id = existing.id;
       const index = customPhrases.findIndex((phrase) => phrase.id === existing.id);
@@ -852,14 +848,9 @@ function openPhraseEditor(phraseId: string | null, tone: VoiceTone, moment: Phra
 }
 export function phraseToneOrder(): VoiceTone[] {
   const tones: VoiceTone[] = [...toneOrder];
-  for (const tone of customPhraseSets) {
-    if (!tones.some((item) => item.toLowerCase() === tone.toLowerCase())) {
+  for (const tone of [...customPhraseSets, ...effectivePhrases().map((phrase) => phrase.tone)]) {
+    if (!tones.some((item) => sameTone(item, tone))) {
       tones.push(tone);
-    }
-  }
-  for (const phrase of effectivePhrases()) {
-    if (!tones.some((tone) => tone.toLowerCase() === phrase.tone.toLowerCase())) {
-      tones.push(phrase.tone);
     }
   }
   return tones;
