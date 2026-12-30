@@ -1,6 +1,7 @@
 use crate::activity::{ActivitySample, Bounds, BrowserRead, CapturePermissions};
 use crate::app_identity::{file_stem, host_script, host_script_label, is_shared_host, windows_identity, VersionNames};
 use crate::website::is_browser;
+use super::{left_for_the_desktop, GONE_SAMPLES};
 use super::activity_normalize::{
     app_label, app_name_from_process_path, classify_foreground_surface, is_inside_dir, main_program,
     normalize_title_for_browser, ForegroundDisposition,
@@ -8,7 +9,7 @@ use super::activity_normalize::{
 };
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
@@ -176,21 +177,8 @@ fn front_window() -> HWND {
     if stands_for_owner { owner } else { front }
 }
 
-/// The last real window in front, and for how many samples in a row it has been gone while shell
-/// UI is in front.
+/// The last real window in front.
 static LAST_WINDOW: AtomicIsize = AtomicIsize::new(0);
-static GONE_SAMPLES: AtomicU32 = AtomicU32::new(0);
-
-/// Shell UI stands in for the window the user came from only while that window is there. Once
-/// it is closed or minimized the desktop is what is in front: YouTube closed must not go on
-/// counting, or bring a reminder. Three samples, because windows blink out during a switch.
-fn left_for_the_desktop(gone_samples: &AtomicU32, gone: bool) -> bool {
-    if !gone {
-        gone_samples.store(0, Ordering::Relaxed);
-        return false;
-    }
-    gone_samples.fetch_add(1, Ordering::Relaxed) >= 2
-}
 
 /// The desktop as itself: Windows Explorer, the program that draws it.
 fn desktop_sample(
@@ -775,7 +763,7 @@ mod tests {
 
     #[test]
     fn a_closed_window_gives_way_to_the_desktop() {
-        let samples = AtomicU32::new(0);
+        let samples = std::sync::atomic::AtomicU32::new(0);
         let gone = [true, true, false, true, true, true, true];
         assert_eq!(gone.map(|gone| left_for_the_desktop(&samples, gone)), [false, false, false, false, false, true, true]);
         assert!(!on_screen(HWND(std::ptr::null_mut())));
