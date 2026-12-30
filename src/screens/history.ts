@@ -13,7 +13,7 @@ import {
   activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, lastError, setActiveTab,
   setAppNames, setLastError, setReadError, setSiteNames,
 } from "../core/state";
-import { paintSlot, reconcilePolling, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
+import { paintSlot, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
 import { copyCanvas, drawMonthCard, drawWeekCard } from "../core/cards";
 import { flippedStats, flipStat, renderSessionReport } from "./report";
 import { refreshTrendPeriods, refreshTrends, renderTrends, setTrendPage, trends } from "./trends";
@@ -371,9 +371,8 @@ function renderWeekPicker(weekStart: string, oldestMonday: string): string {
       .filter(Boolean)
       .join(" ");
     const info = pickerDays[day];
-    const label = info
-      ? `${parseDayKey(day).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}, ${formatHours(info.focus_seconds)} focused`
-      : parseDayKey(day).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const when = parseDayKey(day).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const label = info ? `${when}, ${formatHours(info.focus_seconds)} focused` : when;
     return `<button type="button" class="${classes}" data-action="pick-week" data-day="${day}" ${future ? "disabled" : ""} aria-label="${attr(label)}" title="${attr(label)}">${Number(day.slice(8))}</button>`;
   });
   // Each week is one row, so hovering any of its days lights the whole week: the thing a click picks.
@@ -1074,7 +1073,6 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
   }
   await refreshTrends();
   render();
-  reconcilePolling();
 }
 
 async function confirmHistoryAction(): Promise<void> {

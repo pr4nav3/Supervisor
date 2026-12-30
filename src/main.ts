@@ -80,7 +80,6 @@ window.addEventListener("storage", (event) => {
   setTheme(event.newValue === "dark" ? "dark" : "light");
   document.documentElement.dataset.theme = theme;
   windowPainted();
-  bindVoiceWaveforms();
 });
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
@@ -317,7 +316,6 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   }
   // The first snapshot brings the saved settings: the start screen begins from them.
   if (appView === "main" && !snapshot) {
-    draft.strictness = next.settings.default_strictness;
     draft.voiceId = normalizeStoredVoiceId(next.settings.voice_profile);
   }
   // SQLite can hand a deleted id (the practice's) to a new session, whose report must still open.

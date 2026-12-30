@@ -97,7 +97,7 @@ export function composing(event: KeyboardEvent): boolean {
 }
 
 export function label(value: string): string {
-  return value.replaceAll("_", " ").replace(/^\w/, (letter) => letter.toUpperCase());
+  return value.replace(/^\w/, (letter) => letter.toUpperCase());
 }
 
 export function errorText(error: unknown): string {

@@ -73,13 +73,12 @@ async function runAppUpdate(action: "check-app-update" | "install-app-update"): 
 }
 
 async function openProblemForm(): Promise<void> {
-  const version = await invoke<string>("app_version").catch(() => "?");
   const system = await invoke<string>("system_line").catch(() => "?");
   const voice = selectedVoice();
   // Nothing personal goes in the form: the voice's kind, not a recorded person's name, and an
   // error without its file paths (a path can carry the user's name).
   const details = [
-    `Supervisor ${version}`,
+    `Supervisor ${appVersion || "?"}`,
     `System: ${system}`,
     `Voice: ${voice.source === "none" ? "none" : `${voice.source === "starter" ? "starter voice" : "recorded voice"}, ${toneLabel(voiceTone(voice))}`}`,
     `Voice engine: ${voiceBackend ? (voiceBackend.runtime.installed && voiceBackend.model.installed ? "installed" : "not installed") : "not checked"}`,

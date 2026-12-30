@@ -187,7 +187,7 @@ export function renderVoiceLinesArea(): string {
 function renderPersonalityPanel(): string {
   const voice = clipsVoice();
   const speaks = voiceTone(voice);
-  const locked = !voice.profile || voiceBusy !== null || clipQueue?.phase === "working";
+  const locked = !voice.profile || voiceBusy !== null;
   const cards = phraseToneOrder()
     .map((tone) => {
       const on = sameTone(tone, speaks);
@@ -320,7 +320,7 @@ function renderLineRow(voice: VoiceOption, phrase: PhraseDefinition): string {
   const busy = Boolean(job && position === job.index && job.phase === "working");
   const failed = Boolean(job && position === job.index && job.phase === "error");
   const queued = Boolean(job && job.phase === "working" && position > job.index);
-  const edit = `<button class="small-button" type="button" data-action="open-phrase-editor" data-phrase-id="${attr(phrase.id)}" ${!busy && canEditPhrases() ? "" : "disabled"}>Edit</button>`;
+  const edit = `<button class="small-button" type="button" data-action="open-phrase-editor" data-phrase-id="${attr(phrase.id)}" ${canEditPhrases() ? "" : "disabled"}>Edit</button>`;
   const play = clip
     ? `<button class="voice-play" type="button" data-action="play-clip" data-clip-path="${attr(clip.path)}" aria-label="Play">
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.2v9.6L11 6z" fill="currentColor"/></svg>${MINI_ORB}
@@ -501,7 +501,7 @@ async function editLibrary(mutate: () => void): Promise<boolean> {
     return false;
   }
   const backup = {
-    customPhrases: customPhrases.map((phrase) => ({ ...phrase })),
+    customPhrases: [...customPhrases],
     customPhraseSets: [...customPhraseSets],
     phraseOverrides: { ...phraseOverrides },
     hiddenPhrases: new Set(hiddenPhrases),
@@ -587,7 +587,7 @@ async function saveLine(regenerate: boolean): Promise<void> {
  *  play them under the new words on the card. Dropping it makes the row say Not generated, and
  *  a voice left without lines is warned about like any quiet voice. */
 async function dropLineAudio(phraseId: string): Promise<void> {
-  for (const profile of [...(voiceBackend?.profiles ?? [])]) {
+  for (const profile of voiceBackend?.profiles ?? []) {
     for (const clip of profile.clips.filter((item) => item.phrase_id === phraseId)) {
       try {
         upsertProfile(await invoke<VoiceProfileSummary>("delete_voice_clip", { input: { profile_id: profile.profile_id, clip_id: clip.clip_id } }));
@@ -727,7 +727,8 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
     clipQueue = null;
   }
   await refreshVoiceStatus(false);
-  if (finished && finished.phase === "working" && finished.index >= finished.phraseIds.length) {
+  const done = finished && finished.phase === "working" && finished.index >= finished.phraseIds.length;
+  if (done) {
     const now = clipsVoice();
     if (now.selectable && pickWhenReady === now.id) {
       setPickWhenReady(null);
@@ -744,7 +745,6 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
   }
   const reopen = reopenLineAfterQueue;
   reopenLineAfterQueue = null;
-  const done = finished && finished.phase === "working" && finished.index >= finished.phraseIds.length;
   const onPage = appView === "main" && activeTab === "settings" && settingsView === "voice";
   const phrase = reopen ? effectivePhrases().find((item) => item.id === reopen) : null;
   if (done && onPage && phrase && !editorIsOpen() && clipForPhrase(clipsVoice(), phrase)) {
@@ -1025,7 +1025,6 @@ export async function linesAction(action: string, source?: HTMLElement): Promise
   if (action === "generate-clip") {
     const phraseId = source?.dataset.phraseId;
     if (phraseId) {
-      clearFailedQueue();
       await runClipQueue([phraseId]);
     }
     return;
