@@ -81,6 +81,8 @@ struct RuntimeAsset {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RuntimeInstall {
+    /// Written for Supervisor 1.0, which can't read a record without it: going back to that
+    /// version would download the engine again. Nothing here reads it.
     version: String,
     target: String,
     worker_api: u32,
