@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
 import { cardLineComing, formatHours } from "../core/format";
-import { app, appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
+import { app, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
@@ -431,11 +431,9 @@ export function overlayMayDraw(): boolean {
 }
 
 /** After every redraw of the timer window's page (main.ts's render). */
-export function syncOverlayPlacement(_current: CurrentSession | null): void {
-  if (appView === "overlay") {
-    holdCardVoiceLines();
-    fitOverlayWindow();
-  }
+export function syncOverlayPlacement(): void {
+  holdCardVoiceLines();
+  fitOverlayWindow();
 }
 
 /** The card's row just drew sized for its first line: how many lines of text that took. */

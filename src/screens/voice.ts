@@ -7,7 +7,7 @@ import type {
 } from "../core/types";
 import { formatBytes, formatDuration } from "../core/format";
 import {
-  afterPointer, appView, attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem,
+  afterPointer, attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem,
 } from "../core/dom";
 import { decodeClip, playVolume } from "../core/audio";
 import { activeTab, draft, setSettings, settingsView, theme } from "../core/state";
@@ -416,10 +416,6 @@ function paintVoiceRam(): void {
 }
 
 export function renderVoiceDialogs(): string {
-  if (appView !== "main") {
-    return "";
-  }
-
   const showVoiceDialog = activeTab === "settings" && settingsView === "voice";
   return `
     ${showVoiceDialog && recordingOpen ? (recordingDiscardAsked ? renderDiscardRecordingModal() : renderRecordingModal()) : ""}
@@ -780,9 +776,6 @@ export function dismissDownloadModal(): void {
 }
 
 function paintDownloadProgress(): void {
-  if (voiceDownload?.phase === "complete" || voiceDownload?.phase === "idle" || voiceDownload?.phase === "error") {
-    return;
-  }
   const download = voiceDownload;
   if (!download || !document.querySelector(".busy-panel")) {
     return;

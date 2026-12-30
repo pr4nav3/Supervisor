@@ -704,7 +704,7 @@ export function render(): void {
     }
     app.innerHTML = page;
     bindEvents();
-    syncOverlayPlacement(current);
+    syncOverlayPlacement();
     restoreUiState(ui);
     // This window has no banner: an error shows once as a toast.
     if (lastError !== toastedError) {
@@ -763,9 +763,7 @@ export function render(): void {
   fitShareStats();
   if (document.fonts.status !== "loaded") {
     void document.fonts.ready.then(() => {
-      if (document.querySelector(".voice-card")) {
-        fitVoiceCardNames();
-      }
+      fitVoiceCardNames();
       // The webfont changes the other cards' heights, and so the room the quote has.
       fitQuote();
       fitShareStats();
