@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import stat
 import subprocess
 import sys
@@ -72,8 +71,6 @@ def build_runtime(output: Path) -> None:
     spec_dir = build_root / "spec"
     runtime_dir = dist_dir / WORKER_NAME
 
-    if runtime_dir.exists():
-        shutil.rmtree(runtime_dir)
     env = os.environ.copy()
     env.setdefault("PYINSTALLER_CONFIG_DIR", str(build_root / "config"))
     env.setdefault("MPLCONFIGDIR", str(build_root / "matplotlib"))
