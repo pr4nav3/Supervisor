@@ -2540,9 +2540,6 @@ fn unix_millis() -> u128 {
 }
 
 fn dir_size(path: &Path) -> io::Result<u64> {
-    if !path.exists() {
-        return Ok(0);
-    }
     let mut total = 0;
     for entry in fs::read_dir(path)? {
         let path = entry?.path();
