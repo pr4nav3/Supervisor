@@ -1830,16 +1830,27 @@ fn microphone_start_failed() -> String {
 /// switch off) instead of failing; a voice made from that would be a voice of nothing.
 fn silent_recording_message() -> String {
     format!(
-        "The recording is silent. Check that Supervisor can use the microphone{} and that the right input is selected, then record again.",
+        "No voice was heard in that recording. Check that Supervisor can use the microphone{} and that the right one is selected in your sound settings, then record again.",
         microphone_settings_hint()
     )
 }
 
 const RECORDING_TOO_SHORT: &str = "That recording is too short. Read for 20 to 30 seconds.";
 
-/// No sample louder than the quietest room noise a working microphone picks up.
-fn is_silent(samples: &[i16]) -> bool {
-    samples.iter().all(|sample| sample.unsigned_abs() < 40)
+/// Under a second of sound above -50 dBFS, in 20 ms blocks: digital silence, or the hum of a quiet
+/// room through a microphone that isn't the one being spoken into (its peak measured at -50 dBFS
+/// on a laptop). Someone reading aloud is at about -20, so a faint microphone still passes.
+fn is_silent(samples: &[i16], sample_rate: u32) -> bool {
+    const FLOOR: f64 = 104.0;
+    let block = (sample_rate as usize / 50).max(1);
+    let heard = samples
+        .chunks_exact(block)
+        .filter(|chunk| {
+            let power: f64 = chunk.iter().map(|&sample| f64::from(sample).powi(2)).sum();
+            power / block as f64 > FLOOR * FLOOR
+        })
+        .count();
+    heard < 50
 }
 
 fn recording_clip_from_samples(
@@ -1853,7 +1864,7 @@ fn recording_clip_from_samples(
     if samples.len() < sample_rate as usize * MIN_RECORDING_SECONDS as usize {
         return Err(RECORDING_TOO_SHORT.to_string());
     }
-    if is_silent(&samples) {
+    if is_silent(&samples, sample_rate) {
         return Err(silent_recording_message());
     }
     write_wav(&path, &samples, sample_rate)?;
@@ -2597,9 +2608,9 @@ mod tests {
 
     #[test]
     fn a_silent_or_too_short_recording_is_refused() {
-        assert!(is_silent(&[0; 48_000]));
-        assert!(is_silent(&[3, -5, 12, -20]));
-        assert!(!is_silent(&[0, 900, -1200, 40]));
+        assert!(is_silent(&[0; 48_000], 48_000));
+        assert!(is_silent(&[3, -5, 12, -20].repeat(12_000), 48_000));
+        assert!(!is_silent(&[0, 900, -1200, 40].repeat(12_000), 48_000));
         let path = std::env::temp_dir().join(format!("supervisor-silent-test-{}.wav", std::process::id()));
         let five_seconds = 48_000 * MIN_RECORDING_SECONDS as usize;
         assert_eq!(
@@ -2609,6 +2620,21 @@ mod tests {
         let mut short = vec![0i16; five_seconds - 1];
         short[10] = 900;
         assert_eq!(recording_clip_from_samples(path.clone(), short, 48_000).unwrap_err(), RECORDING_TOO_SHORT);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_empty_room_is_refused_and_a_faint_voice_is_not() {
+        let path = std::env::temp_dir().join(format!("supervisor-room-test-{}.wav", std::process::id()));
+        // As loud as an empty room was on a laptop's own microphone.
+        let room: Vec<i16> = (0..48_000 * 8).map(|n: i64| (n * 7919 % 211 - 105) as i16).collect();
+        assert_eq!(recording_clip_from_samples(path.clone(), room, 48_000).unwrap_err(), silent_recording_message());
+        // A starter voice turned down by 20 dB: a microphone far too quiet, but a voice.
+        let voice = Path::new(env!("CARGO_MANIFEST_DIR")).join("voices").join("derek.wav");
+        let mut reader = hound::WavReader::open(voice).unwrap();
+        let rate = reader.spec().sample_rate;
+        let faint: Vec<i16> = reader.samples::<i16>().map(|sample| sample.unwrap() / 10).collect();
+        assert!(recording_clip_from_samples(path.clone(), faint, rate).is_ok());
         let _ = fs::remove_file(path);
     }
 
