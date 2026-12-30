@@ -543,26 +543,6 @@ export function stateTitle(current: CurrentSession | null): string {
   }
 }
 
-export function stateCopy(current: CurrentSession | null): string {
-  if (!current) {
-    return "No session running.";
-  }
-
-  if (current.status === "paused") {
-    return "No judgment recorded.";
-  }
-
-  if (current.camera.phone_distracted) {
-    return "Put the phone or watch down.";
-  }
-
-  if (current.focus?.interrupt) {
-    return "You have been here long enough. Pay attention.";
-  }
-
-  return current.goal;
-}
-
 export function stateClass(current: CurrentSession | null): string {
   if (!current) {
     return "state-ready";
