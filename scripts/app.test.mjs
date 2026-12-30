@@ -837,6 +837,26 @@ test("a report whose time was all away offers no row to click", () => {
   assert.equal(hint(app("Away", "code", "Code"), app("Work", "code", "Code")), true);
 });
 
+test("Share names a past week and month as past", async () => {
+  const thisWeek = thisMondayKey();
+  const notes = async (day) => {
+    backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: "2024-01-01", sessions: [] });
+    backend.get_week_recap = ({ start }) => ({ ...week, start, session_count: 0 });
+    backend.get_month_recap = ({ start }) => ({ start, session_count: 0 });
+    await history.historyAction("pick-week", { dataset: { day } });
+    await history.historyAction("open-share");
+    const html = history.renderModalLayer();
+    await history.historyAction("close-share");
+    return [...html.matchAll(/share-note">([^<]*)</g)].map((note) => note[1]);
+  };
+  try {
+    assert.equal((await notes(thisWeek))[0], "No sessions this week");
+    assert.deepEqual(await notes(addDaysKey(thisWeek, -77)), ["No sessions that week", "No sessions that month"]);
+  } finally {
+    await history.historyAction("pick-week", { dataset: { day: thisWeek } });
+  }
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });

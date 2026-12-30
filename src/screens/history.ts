@@ -263,8 +263,8 @@ function renderShareModal(): string {
           <button type="button" data-action="close-share">Cancel</button>
         </div>
         <div class="share-grid">
-          ${renderShareColumn(week !== null, "week", "copy-week-card", week !== null && week.session_count > 0, "No sessions this week")}
-          ${renderShareColumn(month !== null, "month", "copy-month-card", month !== null && month.session_count > 0, "No sessions this month")}
+          ${renderShareColumn(week !== null, "week", "copy-week-card", week !== null && week.session_count > 0, `No sessions ${shownWeekWords()}`)}
+          ${renderShareColumn(month !== null, "month", "copy-month-card", month !== null && month.session_count > 0, `No sessions ${historyWeekStart.slice(0, 7) === dayKey(new Date()).slice(0, 7) ? "this" : "that"} month`)}
         </div>
       `);
 }
