@@ -885,7 +885,6 @@ async function closeRecordingDialog(): Promise<void> {
   // Closed first: a microphone still opening finds it so, and is stopped (startVoiceRecording).
   recordingOpen = false;
   paintVoiceLayer();
-  await stopVoiceRecording(false);
   await clearVoiceRecording();
   recordingState = "idle";
   recordingError = "";
@@ -937,17 +936,12 @@ async function startVoiceRecording(): Promise<void> {
   paintVoiceLayer();
 }
 
-async function stopVoiceRecording(keepClip = true): Promise<void> {
+async function stopVoiceRecording(): Promise<void> {
   if (recordingState !== "recording") {
     return;
   }
 
   clearRecordingTick();
-
-  if (!keepClip) {
-    await invoke<VoiceRecordingSnapshot>("stop_voice_recording").catch(() => null);
-    return;
-  }
 
   try {
     const recording = await invoke<VoiceRecordingSnapshot>("stop_voice_recording");
