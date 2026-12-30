@@ -962,6 +962,26 @@ test("See how it went never opens another session's report", async () => {
   state.setHistory([]);
 });
 
+test("the distraction form's error goes as soon as the box it is about is typed in", async () => {
+  backend.resolve_rule_input = ({ text }) => ({ target: "website", value: text });
+  rules.setPermanentRules([]);
+  await typeName("");
+  const shown = { gone: false, remove: () => (shown.gone = true), closest: () => null, scrollIntoView: nothing };
+  const { querySelector } = document;
+  document.querySelector = (selector) => (selector === ".rule-editor-error" ? shown : null);
+  try {
+    for (const id of ["rule-site", "rule-app"]) {
+      rules.ruleEditor.error = "Type the website's address, like netflix.com.";
+      shown.gone = false;
+      rules.ruleEditorInput({ id, value: "netflix.com" });
+      assert.deepEqual([rules.ruleEditor.error, shown.gone], ["", true], id);
+    }
+  } finally {
+    document.querySelector = querySelector;
+    rules.setRuleEditor(null);
+  }
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });

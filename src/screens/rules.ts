@@ -222,7 +222,10 @@ export function ruleEditorInput(input: HTMLInputElement): void {
     editor.name = input.value;
     fillFromName(editor, before);
     paintRuleEditorLive();
-  } else if (input.id === "rule-site") {
+    return;
+  }
+  document.querySelector(".rule-editor-error")?.remove(); // the boxes aren't redrawn while typed in
+  if (input.id === "rule-site") {
     editor.site = input.value;
     editor.siteTouched = true;
     editor.siteOnTouched = true;
