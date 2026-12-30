@@ -41,7 +41,7 @@ trap 'security lock-keychain "$keychain"' EXIT
 sh scripts/sign_webcam_runtime.sh "$IDENTITY"
 APPLE_SIGNING_IDENTITY="$IDENTITY" npx tauri build --bundles app --config src-tauri/tauri.bundle.conf.json
 
-app="src-tauri/target/release/bundle/macos/Supervisor.app"
+app="${CARGO_TARGET_DIR:-src-tauri/target}/release/bundle/macos/Supervisor.app"
 codesign --verify --deep --strict -R="$REQUIREMENT" "$app" \
   || { echo "the app is not signed with Supervisor's certificate (notes/plans/distribution.md)" >&2; exit 1; }
 
