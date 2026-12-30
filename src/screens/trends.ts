@@ -369,7 +369,7 @@ export async function refreshTrendPeriods(): Promise<void> {
   }
 }
 
-export async function refreshTrends(shouldRender = true): Promise<void> {
+export async function refreshTrends(): Promise<void> {
   setReadError("trends", "");
   try {
     trends = await invoke<TrendsData>("get_trends");
@@ -380,9 +380,6 @@ export async function refreshTrends(shouldRender = true): Promise<void> {
   // A finished session changes the open Trends page too.
   if (appView === "main" && activeTab === "history" && historyView === "trends") {
     await refreshTrendPeriods();
-  }
-  if (shouldRender) {
-    render();
   }
 }
 

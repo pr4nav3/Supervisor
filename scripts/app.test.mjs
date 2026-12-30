@@ -57,13 +57,13 @@ test("a failed read of the week says so, though Trends beside it is read", async
   backend.get_trends = () => {
     throw "Trends could not be read.";
   };
-  await trends.refreshTrends(false);
+  await trends.refreshTrends();
   assert.equal(state.lastError, "Trends could not be read.");
   backend.get_trends = () => day;
-  await trends.refreshTrends(false);
+  await trends.refreshTrends();
   assert.equal(state.lastError, "");
   state.setLastError("The timer could not be paused.");
-  await trends.refreshTrends(false);
+  await trends.refreshTrends();
   assert.equal(state.lastError, "The timer could not be paused.");
   state.clearLastError();
 });
@@ -75,7 +75,7 @@ test("after a long break, the Trends card compares with the empty week before", 
     backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: "2024-01-01", sessions: [] });
     backend.get_week_recap = ({ start }) => ({ ...week, start, session_count: sessions, focus_seconds: sessions * 7200 });
     await history.historyAction("pick-week", { dataset: { day: weekStart } });
-    await trends.refreshTrends(false);
+    await trends.refreshTrends();
     const html = history.renderHistory();
     return ["value", "caption"].map((part) => html.match(new RegExp(`trend-door-${part}">([^<]*)<`))[1].replace(/, so far$/, ""));
   };
@@ -225,7 +225,7 @@ test("the copied day card has the streak the card shows", async () => {
   backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [5, 4, 3].map((days) => ({ date: ago(days), focus_seconds: 3000 })) });
   backend.get_history = () => [{ ...row(1), started_at }];
   backend.get_session_report = () => ({ ...row(1), started_at, focused_seconds: 3000, spans: [], events: [], apps: [] });
-  await trends.refreshTrends(false);
+  await trends.refreshTrends();
   await shell.refreshHistory();
   await home.ensureDayCard();
   const shown = home.renderDayCard(home.streakDays()).match(/Streak<\/small><strong>([^<]*)</)[1];
@@ -931,7 +931,7 @@ test("Share your week is offered to someone with many sessions a day too", async
   const recent = Array.from({ length: 20 }, (_, index) => ({ ...row(20 - index), started_at: new Date(today.getTime() - Math.floor(index / 4) * 86_400_000).toISOString() }));
   const tip = async (firstDay) => {
     backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [firstDay, 0].map((ago) => ({ date: addDaysKey(dayKey(today), -ago), focus_seconds: 60 })) });
-    await trends.refreshTrends(false);
+    await trends.refreshTrends();
     return home.homeTip()?.id;
   };
   state.setHistory(recent);

@@ -891,7 +891,7 @@ export async function saveAppEdit(): Promise<void> {
     setDayCardKey("");
     await refreshHistory();
     await refreshSnapshotNow();
-    await Promise.all([refreshHistoryWeek(false), refreshTrends(false)]);
+    await Promise.all([refreshHistoryWeek(false), refreshTrends()]);
   } catch (error) {
     edit.error = errorText(error);
     paintModalLayer();
@@ -1076,7 +1076,7 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
     historyView = "list";
     sessionReport = null;
   }
-  await refreshTrends(false);
+  await refreshTrends();
   render();
   reconcilePolling();
 }
@@ -1124,7 +1124,7 @@ async function runHistoryCommand(
   await refreshHistory();
   history.forEach((item) => knownHistoryIds.add(item.id));
   setLastError("");
-  await refreshTrends(false);
+  await refreshTrends();
   await refreshHistoryWeek();
   showFeedback(message);
 }
@@ -1161,7 +1161,7 @@ export async function arriveAtWeek(): Promise<void> {
   weekArriving = historyWeek?.week_start !== week || weekRecap?.start !== week;
   const before = drawnFrom();
   render();
-  await Promise.all([refreshTrends(false), refreshHistoryWeek(false)]);
+  await Promise.all([refreshTrends(), refreshHistoryWeek(false)]);
   if (arrival !== weekArrival) {
     return;
   }
@@ -1252,7 +1252,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     setTrendPage(0);
     pendingAnimations.add("trends");
     clearLastError();
-    await refreshTrends(false);
+    await refreshTrends();
     await refreshTrendPeriods();
     render();
     return;

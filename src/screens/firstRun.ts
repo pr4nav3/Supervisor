@@ -395,7 +395,7 @@ export async function discardPractice(id: number): Promise<void> {
   localStorage.removeItem(PRACTICE_KEY);
   try {
     await refreshHistory();
-    await refreshTrends(false);
+    await refreshTrends();
   } catch (error) {
     setLastError(errorText(error));
   }

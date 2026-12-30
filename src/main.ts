@@ -266,7 +266,7 @@ async function init(): Promise<void> {
     }
     // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
     // with its data. That is the first frame worth showing.
-    void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).catch(showFailure).then(() => {
+    void Promise.all([refreshTrends(), refreshVoiceStatus(false)]).catch(showFailure).then(() => {
       render();
       showOnceOnScreen();
     });
