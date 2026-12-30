@@ -286,10 +286,12 @@ function windowPainted(): void {
  *  the frame just drawn is on the screen. Animation frames can't tell when that is (out of sight
  *  they run ahead of the frames reaching the screen), so the brand heading, new in every render,
  *  carries `elementtiming`: its entry comes once the frame it is in has been presented. Without
- *  element timing (WebKit), the next animation frame. */
+ *  element timing (WebKit), the next animation frame, or a moment later: out of sight there may
+ *  be none. */
 function showOnceOnScreen(): void {
   if (!PerformanceObserver.supportedEntryTypes.includes("element")) {
     requestAnimationFrame(windowPainted);
+    setTimeout(windowPainted, 50);
     return;
   }
   new PerformanceObserver((list, observer) => {

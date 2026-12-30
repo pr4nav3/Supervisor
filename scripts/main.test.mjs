@@ -1,6 +1,7 @@
 // The main window's own life, on main.ts itself: a session ending, the first run's practice,
 // midnight. The page and the backend are stand-ins (load-screens.mjs).
 import { mock, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { backend, toast } from "./load-screens.mjs";
 
@@ -37,7 +38,9 @@ Object.assign(backend, {
   }),
   review_candidates: () => [],
   "plugin:event|listen": () => 0,
+  window_painted: () => { asksToShow += 1; },
 });
+let asksToShow = 0;
 // Only the newest session no report was offered for opens one at launch.
 globalThis.localStorage.getItem = (key) => (key === "review.lastOffered" ? "1" : null);
 
@@ -45,6 +48,9 @@ globalThis.localStorage.getItem = (key) => (key === "review.lastOffered" ? "1" :
 const keydown = [];
 globalThis.addEventListener = (type, listener) => type === "keydown" && keydown.push(listener);
 
+// The window starts out of sight, where WebKit runs no animation frames.
+const { requestAnimationFrame } = globalThis;
+globalThis.requestAnimationFrame = () => 0;
 const main = await import("../src/main.ts");
 const history = await import("../src/screens/history.ts");
 const firstRun = await import("../src/screens/firstRun.ts");
@@ -57,6 +63,12 @@ const settle = () => new Promise((done) => setImmediate(() => setImmediate(done)
 await settle();
 await main.refreshSnapshotNow();
 await settle();
+
+test("without element timing or animation frames, the main window still asks to be shown soon", async () => {
+  await wait(300); // the page's own timers are stand-ins that don't keep the test alive
+  globalThis.requestAnimationFrame = requestAnimationFrame;
+  assert.ok(asksToShow > 0);
+});
 
 /** Opens the window again on a page with nothing loaded, with some answers changed. */
 let launches = 0;
