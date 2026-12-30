@@ -176,6 +176,7 @@ export async function setWebcamEnabled(enabled: boolean): Promise<void> {
 }
 
 export async function setWebcamGpu(enabled: boolean): Promise<void> {
+  webcamGpuFailed = false; // the backend tries the GPU afresh too
   await updateWebcamWorkerSetting({ webcam_gpu: enabled }, () => {
     const box = document.getElementById("webcam-gpu") as HTMLInputElement | null;
     if (box) {

@@ -898,6 +898,27 @@ test("a save that finishes leaves another app's popup open", async () => {
   history.setAppEdit(null);
 });
 
+test("the GPU note goes when Run on GPU is tried again", async () => {
+  backend.start_webcam_preview = nothing;
+  backend.stop_webcam_preview = nothing;
+  backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+  Object.assign(state.settings, { webcam_enabled: true, webcam_gpu: true });
+  const noted = () => !/id="webcam-gpu-note"[^>]* hidden/.test(webcam.renderWebcamSettings());
+  const failed = { error: "GPU mode: DmlExecutionProvider could not start", jpeg: "", face_in_frame: false, phone_in_frame: false, detected: true };
+  await webcam.webcamAction("open-webcam-settings");
+  webcam.applyWebcamFrame(failed);
+  await wait(1);
+  assert.equal(noted(), true);
+  await webcam.setWebcamGpu(false);
+  await webcam.setWebcamGpu(true);
+  assert.equal(noted(), false);
+  dom.showFeedback("");
+  webcam.applyWebcamFrame(failed);
+  await wait(1);
+  assert.deepEqual([noted(), toast().problem], [true, true]);
+  await webcam.stopWebcamPreview();
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
