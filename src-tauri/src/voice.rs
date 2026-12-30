@@ -968,18 +968,25 @@ pub fn delete_model(app: &AppHandle) -> Result<VoiceModelStatus, String> {
 
 pub fn delete_profile(
     app: &AppHandle,
+    worker: &VoiceWorker,
     profile_id: String,
 ) -> Result<Vec<VoiceProfileSummary>, String> {
-    let root = voice_root(app)?;
-    let id = clean_id(&profile_id)?;
+    delete_profile_at(&voice_root(app)?, worker, &profile_id)
+}
+
+fn delete_profile_at(root: &Path, worker: &VoiceWorker, profile_id: &str) -> Result<Vec<VoiceProfileSummary>, String> {
+    let id = clean_id(profile_id)?;
     if is_starter_profile(&id) {
         return Err("Starter voices stay on this computer.".into());
     }
-    let dir = profile_dir(&root, &id);
+    // The engine knows a voice by its recording's path. A new voice under the same name gets the
+    // same path, and would be spoken in the deleted voice.
+    worker.release();
+    let dir = profile_dir(root, &id);
     if dir.exists() {
         fs::remove_dir_all(dir).map_err(|error| error.to_string())?;
     }
-    Ok(profile_summaries(&root))
+    Ok(profile_summaries(root))
 }
 
 pub fn save_reference_from_path(
@@ -2672,6 +2679,19 @@ mod tests {
         assert_eq!(running(r#"{"ok":false,"error":"bad model file","loaded":false}"#), (false, false));
         assert_eq!(running(r#"{"ok":false,"error":"bad line","loaded":true}"#), (false, true), "the model is still good");
         assert_eq!(running(r#"{"ok":true,"loaded":true}"#), (true, true));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deleting_a_voice_makes_the_engine_forget_it() {
+        let root = test_dir("delete-voice");
+        fs::create_dir_all(profile_dir(&root, "voice_3")).unwrap();
+        let engine = engine_that_replies(r#"{"ok":true,"loaded":true}"#);
+        engine.run_job(&root, Path::new("r.wav"), Path::new("out"), &[]).unwrap();
+        assert!(engine.is_loaded());
+        delete_profile_at(&root, &engine, "voice_3").unwrap();
+        assert!(!profile_dir(&root, "voice_3").exists());
+        assert!(!engine.is_loaded(), "a new voice_3 would be spoken in the old voice");
         let _ = fs::remove_dir_all(root);
     }
 
