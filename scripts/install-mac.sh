@@ -87,7 +87,8 @@ main() {
     $run mv "$DEST/$APP.app" "$old" || fail "could not move the old app aside."
   fi
   if ! $run mv "$staged" "$DEST/$APP.app"; then
-    [ -e "$old" ] && $run mv "$old" "$DEST/$APP.app"
+    [ -e "$old" ] || fail "could not put the new app in place."
+    $run mv "$old" "$DEST/$APP.app" || fail "could not put the new app in place; the old one is in $old."
     fail "could not put the new app in place; the old one is back."
   fi
   $run rm -rf "$old" || true
