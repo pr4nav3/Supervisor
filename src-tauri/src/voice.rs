@@ -1390,8 +1390,18 @@ fn engine_step_error(error: String, checking: bool) -> String {
     }
 }
 
+/// What the missing files still need on the disk: a part an earlier attempt left is already there.
 fn missing_bytes(dir: &Path, files: &[ModelFile]) -> u64 {
-    files.iter().filter(|file| !model_file_valid(dir, file)).map(|file| file.bytes).sum()
+    files
+        .iter()
+        .filter(|file| !model_file_valid(dir, file))
+        .map(|file| file.bytes.saturating_sub(voice_runtime::file_bytes(&part_path(&dir.join(file.path)))))
+        .sum()
+}
+
+/// A failed attempt leaves `<file>.download` for the next one to resume from.
+fn part_path(target: &Path) -> PathBuf {
+    target.with_extension("download")
 }
 
 /// Fetches only the files whose size or hash disagrees with the table; a file that matches is
@@ -1405,16 +1415,14 @@ fn download_model_files(
     mut progress: impl FnMut(VoiceDownloadProgress),
 ) -> Result<bool, String> {
     let total: u64 = files.iter().map(|file| file.bytes).sum();
-    // Only what is missing by size needs room; a resumed partial already has its share.
-    let missing = missing_bytes(dir, files);
     // Every file the right size: each was hashed before it was moved into place, so the daily
     // check does not read 1.9 GB again.
-    if missing == 0 {
+    if files.iter().all(|file| model_file_valid(dir, file)) {
         progress(VoiceDownloadProgress { downloaded_bytes: total, total_bytes: total, step: DownloadStep::Checking });
         return Ok(false);
     }
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    ensure_free_space(dir, missing)?;
+    ensure_free_space(dir, missing_bytes(dir, files))?;
     let client = voice_runtime::download_client()?;
     let mut completed_bytes = 0u64;
     let mut fetched = false;
@@ -1447,8 +1455,7 @@ fn download_model_files(
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
 
-        // A failed attempt leaves `<file>.download` for the next one to resume from.
-        let tmp = target.with_extension("download");
+        let tmp = part_path(&target);
         voice_runtime::fetch_file(&client, &model_file_url(release, file.path), &tmp, file.bytes, &cancel, |bytes| {
             progress(VoiceDownloadProgress {
                 downloaded_bytes: completed_bytes + bytes,
@@ -2916,6 +2923,21 @@ mod tests {
         assert_eq!(missing_bytes(&dir, MODEL_FILES), required_model_bytes(), "nothing is installed");
         assert!(space(missing_bytes(&dir, MODEL_FILES)) >= 3 * engine + required_model_bytes());
         assert_eq!(space(0), 3 * engine, "an engine update with the model in place asks for its own room only");
+    }
+
+    #[test]
+    fn a_resumed_download_asks_only_for_the_room_it_still_needs() {
+        let dir = test_dir("resume-space");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("installed.bin"), [0; 50]).unwrap();
+        fs::write(dir.join("half.download"), [0; 60]).unwrap();
+        let table = [
+            ModelFile { path: "installed.bin", bytes: 50, sha256: "00" },
+            ModelFile { path: "half.bin", bytes: 100, sha256: "00" },
+            ModelFile { path: "absent.bin", bytes: 7, sha256: "00" },
+        ];
+        assert_eq!(missing_bytes(&dir, &table), 40 + 7);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

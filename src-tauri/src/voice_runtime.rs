@@ -156,7 +156,9 @@ pub fn install_runtime(
     // resumed into the new one (old bytes + new bytes fail the hash). Older partials go.
     remove_other_partials(&runtime_root(root), &archive_path);
     // The zip, then its unpacked copy (about twice the zip) beside it until the zip is removed.
-    crate::voice::ensure_free_space(root, install_space(asset.bytes, rest_bytes))?;
+    // A part kept from an earlier attempt already has its share.
+    let kept = file_bytes(&archive_path).min(asset.bytes);
+    crate::voice::ensure_free_space(root, install_space(asset.bytes, rest_bytes) - kept)?;
     let client = download_client()?;
     // A failed attempt leaves the partial zip for the next one to resume; a cancel removes it.
     fetch_file(&client, &asset.url, &archive_path, asset.bytes, &cancel, |downloaded| {
@@ -186,6 +188,11 @@ pub fn install_runtime(
 
 pub(crate) fn install_space(archive_bytes: u64, rest_bytes: u64) -> u64 {
     archive_bytes.saturating_mul(3).saturating_add(rest_bytes)
+}
+
+/// 0 when there is no such file.
+pub(crate) fn file_bytes(path: &Path) -> u64 {
+    fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
 }
 
 fn download_file(sha256: &str) -> String {
@@ -300,7 +307,7 @@ pub(crate) fn fetch_file(
     if cancel.load(Ordering::SeqCst) {
         return Err(DOWNLOAD_CANCELLED.to_string());
     }
-    let partial = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    let partial = file_bytes(path);
     let mut start = range_start(partial, expected_bytes);
     let send = |start: Option<u64>| {
         let mut request = client.get(url);
