@@ -2440,8 +2440,7 @@ fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>) {
         // rather than among the clips, and a newer bundled take replaces it.
         if let Some(intro) = starter_resource(&format!("{id}-intro.wav"), app) {
             let dest = dir.join("intro.wav");
-            let same = fs::metadata(&dest).and_then(|have| fs::metadata(&intro).map(|want| have.len() == want.len()));
-            if !same.unwrap_or(false) {
+            if length(&dest) != length(&intro) {
                 let _ = copy_whole(&intro, &dest);
             }
         }
