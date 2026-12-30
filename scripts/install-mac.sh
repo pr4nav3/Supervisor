@@ -53,6 +53,8 @@ main() {
   codesign --verify --deep --strict -R="$REQUIREMENT" "$tmp/out/$APP.app" 2>/dev/null \
     || fail "the app is not signed with Supervisor's certificate."
 
+  # A Mac has no ~/Applications until something makes one.
+  mkdir -p "$DEST" 2>/dev/null || true
   # Writing to /Applications may need an admin password.
   run=""
   if [ ! -w "$DEST" ] || { [ -e "$DEST/$APP.app" ] && [ ! -w "$DEST/$APP.app" ]; }; then
