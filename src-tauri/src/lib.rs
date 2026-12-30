@@ -1212,8 +1212,12 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
         .show_menu_on_left_click(false)
-        // Quit is its only item.
-        .on_menu_event(|app, _| quit(app))
+        // The tray hears every menu in the app, so Cmd-Q reaches this too and must not ask twice.
+        .on_menu_event(|app, event| {
+            if event.id() == "quit" {
+                quit(app);
+            }
+        })
         .on_tray_icon_event(|tray, event| {
             if matches!(
                 event,
