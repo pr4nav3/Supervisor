@@ -1087,10 +1087,8 @@ pub fn stop_recording(
 }
 
 pub fn clear_recording(
-    app: &AppHandle,
     state: &Mutex<VoiceRecordingState>,
 ) -> Result<VoiceRecordingSnapshot, String> {
-    let root = voice_root(app)?;
     let command = {
         let mut recording = state
             .lock()
@@ -1112,7 +1110,6 @@ pub fn clear_recording(
     recording.phase = VoiceRecordingPhase::Idle;
     recording.started_at = None;
     recording.error = None;
-    fs::create_dir_all(recordings_dir(&root)).map_err(|error| error.to_string())?;
     Ok(recording_snapshot(&recording))
 }
 
