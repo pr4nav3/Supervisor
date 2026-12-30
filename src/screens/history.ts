@@ -1258,12 +1258,6 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     return;
   }
 
-  if (action === "close-recap") {
-    historyView = "list";
-    await arriveAtWeek();
-    return;
-  }
-
   if (action === "toggle-week-picker") {
     if (weekPickerOpen) {
       closeWeekPicker();

@@ -36,7 +36,7 @@ export function renderTrends(): string {
   return `
     <section class="history-page recap-page">
       <div class="subpage-head recap-head">
-        <button type="button" data-action="close-recap">Back</button>
+        <button type="button" data-action="close-report">Back</button>
         <div>
           <p class="eyebrow">History</p>
           <h2>Trends</h2>
