@@ -231,17 +231,15 @@ function dayFocusMap(): Map<string, number> {
  *  Today doesn't break it while there is still time to count. */
 export function streakDays(): number {
   const focus = dayFocusMap();
-  const today = dayKey(new Date());
-  const cursor = parseDayKey(today);
+  const cursor = parseDayKey(dayKey(new Date()));
+  const counts = () => (focus.get(dayKey(cursor)) ?? 0) >= STREAK_DAY_SECONDS;
+  const back = () => cursor.setDate(cursor.getDate() - 1);
+  if (!counts()) {
+    back();
+  }
   let days = 0;
-  for (let step = 0; step < 400; step += 1) {
-    const key = dayKey(cursor);
-    if ((focus.get(key) ?? 0) >= STREAK_DAY_SECONDS) {
-      days += 1;
-    } else if (!(step === 0 && key === today)) {
-      break;
-    }
-    cursor.setDate(cursor.getDate() - 1);
+  for (; counts(); back()) {
+    days += 1;
   }
   return days;
 }
