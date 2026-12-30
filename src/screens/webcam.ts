@@ -200,7 +200,6 @@ async function updateWebcamWorkerSetting(update: Partial<SessionSettings>, rever
     setSettings(await invoke<SessionSettings>("update_settings", { update }));
     if (webcamPreviewStarted) {
       await stopWebcamPreview();
-      webcamFrame = null;
       await startWebcamPreview();
     }
     webcamError = "";
@@ -239,6 +238,7 @@ export async function stopWebcamPreview(): Promise<void> {
   } catch {
     // Worker may already be gone.
   }
+  webcamFrame = null; // the next preview must not open on this one's last picture
 }
 
 export function applyWebcamFrame(frame: WebcamFrame): void {

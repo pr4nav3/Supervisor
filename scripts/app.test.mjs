@@ -434,6 +434,19 @@ test("switching the webcam off while it starts stops it", async () => {
   assert.deepEqual(calls, ["stop"]);
 });
 
+test("the Webcam page opened again doesn't show the last visit's picture as live", async () => {
+  const seen = { error: null, jpeg: "AAAA", face_in_frame: true, phone_in_frame: true, detected: true };
+  backend.start_webcam_preview = nothing;
+  // A picture already on its way still lands while the camera is being stopped.
+  backend.stop_webcam_preview = () => webcam.applyWebcamFrame(seen);
+  state.settings.webcam_enabled = true;
+  await webcam.webcamAction("open-webcam-settings");
+  webcam.applyWebcamFrame(seen);
+  assert.match(webcam.renderWebcamSettings(), /is-live/);
+  await webcam.stopWebcamPreview();
+  assert.doesNotMatch(webcam.renderWebcamSettings(), /is-live|Your phone or watch is out/);
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
