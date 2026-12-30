@@ -362,7 +362,6 @@ export function stripOffTask(state: string): boolean {
 
 interface DaySummary {
   day: string;
-  isToday: boolean;
   focusedSeconds: number;
   attentionSeconds: number;
   /** Sessions laid end to end: each segment's share of the strip and its spans and nudges. */
@@ -380,7 +379,6 @@ function summarizeDay(card: { day: string; reports: SessionReport[] }): DaySumma
   });
   return {
     day: card.day,
-    isToday: card.day === dayKey(new Date()),
     focusedSeconds: card.reports.reduce((sum, report) => sum + report.focused_seconds, 0),
     attentionSeconds: medianOf(card.reports.flatMap((report) => focusedStretches(report.spans))) ?? 0,
     segments,
