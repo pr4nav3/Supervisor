@@ -96,6 +96,8 @@ let recordingDiscardAsked = false;
 let recordingState: RecordingState = "idle";
 let recordingError = "";
 export let recordedVoice: RecordedVoice | null = null;
+/** The name typed before Re-record, for the next recording. */
+let recordingName = "";
 /** Asked for and not answered yet: macOS can take as long as its question stays up. */
 let microphoneOpening = false;
 let recordingTickId: number | undefined;
@@ -871,6 +873,7 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
 
 function openRecordingDialog(): void {
   dismissVoiceInfo();
+  recordingName = "";
   recordingOpen = true;
   recordingDiscardAsked = false;
   recordingState = recordedVoice ? "recorded" : "idle";
@@ -1119,7 +1122,7 @@ function applyRecordingSnapshot(recording: VoiceRecordingSnapshot): void {
       path: recording.path,
       bytes: recording.bytes,
       seconds: recording.duration_seconds,
-      name: recordedVoice?.name || defaultVoiceName(),
+      name: recordingName || defaultVoiceName(),
     };
   }
 }
@@ -2085,6 +2088,7 @@ export async function voiceAction(action: string, source?: HTMLElement): Promise
   }
 
   if (action === "rerecord-voice") {
+    recordingName = recordedVoice?.name ?? "";
     resetRecordedVoice();
     await clearVoiceRecording();
     await startVoiceRecording();

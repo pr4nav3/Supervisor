@@ -710,6 +710,28 @@ test("a reminder due while the microphone is still opening stays quiet", async (
   delete backend["plugin:event|emit"];
 });
 
+test("recording again keeps the name typed for the voice", async () => {
+  backend.start_voice_recording = () => ({ phase: "recording", elapsed_seconds: 0 });
+  backend.stop_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  const record = async (first) => {
+    await voice.voiceAction(first);
+    await voice.voiceAction("stop-recording");
+    return voice.recordedVoice.name;
+  };
+  await voice.voiceAction("record-voice");
+  const offered = await record("start-recording");
+  voice.recordedVoice.name = "Nan";
+  assert.equal(await record("rerecord-voice"), "Nan");
+  assert.equal(await record("rerecord-voice"), "Nan");
+  await voice.voiceAction("discard-recording");
+  // Another voice starts from the offered name again.
+  await voice.voiceAction("record-voice");
+  assert.equal(await record("start-recording"), offered);
+  await voice.voiceAction("discard-recording");
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
