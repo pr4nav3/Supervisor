@@ -50,6 +50,8 @@ pub struct SessionManager {
     /// was last tried.
     unfinished: Vec<EndedSession>,
     unfinished_tried_at: Duration,
+    /// The rules in use could not be saved; tried again along with `unfinished`.
+    rules_unsaved: bool,
 }
 
 impl SessionManager {
@@ -65,6 +67,7 @@ impl SessionManager {
                 startup_notice,
                 unfinished: Vec::new(),
                 unfinished_tried_at: Duration::ZERO,
+                rules_unsaved: false,
             },
             None => Self::without_storage(startup_notice),
         }
@@ -80,6 +83,7 @@ impl SessionManager {
             startup_notice,
             unfinished: Vec::new(),
             unfinished_tried_at: Duration::ZERO,
+            rules_unsaved: false,
         }
     }
 
@@ -175,27 +179,40 @@ impl SessionManager {
         });
     }
 
-    /// Writes the rules. History is never rescored: what a session recorded stands.
-    fn save_rules(&mut self, rules: Vec<AppRule>) {
-        if rules == self.persisted_rules {
-            return;
+    /// Puts the rules in use and writes them. History is never rescored: what a session recorded
+    /// stands. An error means they are in use but not saved yet.
+    fn save_rules(&mut self, rules: Vec<AppRule>) -> Result<(), String> {
+        if rules != self.persisted_rules {
+            self.persisted_rules = rules;
+            self.rules_unsaved = self.storage.is_some();
         }
-        save(self.storage.as_ref(), "save rules", |storage| storage.replace_rules(&rules));
-        self.persisted_rules = rules;
+        self.write_unsaved_rules();
+        match self.storage.as_ref().and_then(SessionStorage::failure) {
+            Some(reason) if self.rules_unsaved => Err(format!(
+                "The change is in use, but it couldn't be saved because {reason}. Supervisor will keep trying."
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    fn write_unsaved_rules(&mut self) {
+        if self.rules_unsaved {
+            self.rules_unsaved = !save(self.storage.as_ref(), "save rules", |storage| storage.replace_rules(&self.persisted_rules));
+        }
     }
 
     pub fn rules(&self) -> Vec<AppRule> {
         keep_current_rules(self.persisted_rules.clone())
     }
 
-    /// Saves the rules and applies them to the running session from its next sample.
+    /// Saves the rules and applies them to the running session from its next sample, saved or not.
     pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> Result<RulesSaved, String> {
         let rules = checked_rules(rules)?;
-        self.save_rules(rules.clone());
+        let saved = self.save_rules(rules.clone());
         if let Some(session) = self.current.as_mut() {
             session.set_rules(rules.clone(), now, self.storage.as_ref());
         }
-        Ok(RulesSaved { rules })
+        saved.map(|()| RulesSaved { rules })
     }
 
     pub fn site_names(&self) -> HashMap<String, String> {
@@ -250,9 +267,9 @@ impl SessionManager {
         // Refused before anything is written.
         let rules = checked_rules(rules)?;
         self.storage()?.review_session(id, &keys, &work)?;
-        let saved = self.update_rules(rules, now)?;
+        let saved = self.update_rules(rules, now);
         self.refresh_history();
-        Ok(saved)
+        saved
     }
 
     /// From a report: one app's or site's time in that session counts as a distraction, or as
@@ -444,7 +461,7 @@ impl SessionManager {
     pub fn flag_current(&mut self, now: Duration) -> Result<SessionSnapshot, String> {
         if let Some(session) = self.current.as_mut() {
             if let Some(rules) = session.flag_current(now, self.storage.as_ref())? {
-                self.save_rules(rules);
+                self.save_rules(rules)?;
             }
         }
         Ok(self.snapshot(now))
@@ -599,11 +616,13 @@ impl SessionManager {
         self.refresh_history();
     }
 
-    /// Tries again to save the sessions that ended while nothing could be saved.
+    /// Tries again to save the sessions that ended, and the rules, while nothing could be saved.
     fn save_unfinished(&mut self, now: Duration) {
-        if !self.unfinished.is_empty() && now.saturating_sub(self.unfinished_tried_at) >= SAVE_EVERY {
+        let waiting = !self.unfinished.is_empty() || self.rules_unsaved;
+        if waiting && now.saturating_sub(self.unfinished_tried_at) >= SAVE_EVERY {
             self.unfinished_tried_at = now;
             self.retry_unfinished();
+            self.write_unsaved_rules();
         }
     }
 
@@ -3962,6 +3981,35 @@ mod tests {
         for (from, to) in [(100, 400), (0, 60), (1400, 1510), (0, 1510)] {
             assert_eq!(saved(&session_with_a_full_disk(from, to)), whole, "full from {from} to {to}");
         }
+    }
+
+    #[test]
+    fn a_distraction_added_on_a_full_disk_is_saved_once_there_is_room() {
+        let mut manager = test_manager();
+        manager.start(input("Focus", Strictness::Normal), seconds(0));
+        record(&mut manager, sample("Notes", "Plan", 0.0), seconds(1));
+        let on_disk = |manager: &SessionManager| manager.storage().unwrap().read_rules().unwrap();
+        let full = |manager: &SessionManager, full: bool| manager.storage().unwrap().refuse_writes(full);
+        let with = |manager: &SessionManager, name: &str| [vec![AppRule::app(name)], manager.rules()].concat();
+
+        // Tried again by itself, and used in the meantime.
+        full(&manager, true);
+        let told = manager.update_rules(with(&manager, "steam"), seconds(2)).map(|_| ());
+        assert!(manager.rules().contains(&AppRule::app("steam")));
+        full(&manager, false);
+        manager.tick(seconds(20));
+        assert_eq!(on_disk(&manager), manager.rules());
+        assert_eq!(told, Err("The change is in use, but it couldn't be saved because a write failed. Supervisor will keep trying.".to_string()));
+
+        // Or by the user, saving the same list again.
+        full(&manager, true);
+        let rules = with(&manager, "slack");
+        assert!(manager.update_rules(rules.clone(), seconds(21)).is_err());
+        assert!(manager.update_rules(rules.clone(), seconds(22)).is_err(), "still full");
+        full(&manager, false);
+        assert_eq!(manager.update_rules(rules.clone(), seconds(23)).map(|_| ()), Ok(()));
+        assert_eq!(on_disk(&manager), rules);
+        assert_eq!(manager.update_rules(rules, seconds(24)).map(|_| ()), Ok(()), "nothing left to save");
     }
 
     /// Ran 100 s and was stopped on a disk full since `from`; there is room again now.
