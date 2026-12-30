@@ -58,9 +58,26 @@ def requirement(app):
     return text, out.read_bytes()
 
 
-def grant(app, permission):
+def identifier(app):
     with open(Path(app) / "Contents/Info.plist", "rb") as file:
-        bundle = plistlib.load(file)["CFBundleIdentifier"]
+        return plistlib.load(file)["CFBundleIdentifier"]
+
+
+def change(permission, sql):
+    refuse_unless_disposable()
+    run("sudo", "sqlite3", "-cmd", ".timeout 10000", DATABASE[permission], sql)
+    # The daemons keep answers in memory; both start again by themselves.
+    subprocess.run(["sudo", "killall", "tccd"], check=False)
+    time.sleep(2)
+
+
+def revoke(app, permission):
+    """Takes away what `grant` gave, as the minus button in System Settings does."""
+    change(permission, f"DELETE FROM access WHERE service = 'kTCCService{permission}' AND client = '{identifier(app)}';")
+
+
+def grant(app, permission):
+    bundle = identifier(app)
     text, blob = requirement(app)
     row = {
         "service": "kTCCService" + permission,
@@ -76,12 +93,7 @@ def grant(app, permission):
     }
     names = ", ".join(row)
     values = ", ".join("X'%s'" % v.hex() if isinstance(v, bytes) else repr(v) for v in row.values())
-    database = DATABASE[permission]
-    sql = f"INSERT OR REPLACE INTO access ({names}) VALUES ({values});"
-    run("sudo", "sqlite3", "-cmd", ".timeout 10000", database, sql)
-    # The daemons keep answers in memory; both start again by themselves.
-    subprocess.run(["sudo", "killall", "tccd"], check=False)
-    time.sleep(2)
+    change(permission, f"INSERT OR REPLACE INTO access ({names}) VALUES ({values});")
     print(f"{permission} given to {bundle}, for code matching: {text}")
 
 

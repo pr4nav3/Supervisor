@@ -130,9 +130,13 @@ class App:
         if self.session():
             self.call("stop_session")
 
+    def attend(self):
+        """Somebody is at the machine. Nobody touches a hosted one, and the app would say Away."""
+
     def wait(self, what, ready, seconds):
         until, last = time.time() + seconds, None
         while time.time() < until:
+            self.attend()
             try:
                 value = ready()
                 if value:
@@ -206,6 +210,7 @@ class Mac(App):
     def __init__(self, app, out):
         super().__init__(out)
         self.app = Path(app).resolve()
+        self.present, self.attended = True, 0
         self.look_tool = self.out / "look"
         subprocess.run(
             ["clang", "-O", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices",
@@ -263,7 +268,18 @@ class Mac(App):
                 return {**window, "covered_by": [w["app"] for w in everything[:index] if overlaps(w, window)]}
         return None
 
+    def attend(self):
+        if self.present and time.time() - self.attended > 10:
+            self.attended = time.time()
+            # At the left edge, clear of the card, the timer and the Dock.
+            self.look("move", 40 + int(self.attended) % 2, 400)
+
     # The app
+    def start_session(self, *rules, **options):
+        super().start_session(*rules, **options)
+        self.attend()
+        self.wait("the app to see somebody at the Mac", lambda: self.focus().get("state") not in (None, "idle"), 15)
+
     def start(self):
         if self.pid():
             raise RuntimeError("Supervisor is already running")
@@ -361,6 +377,14 @@ def card_up(mac, name, seconds=CARD_WAIT):
 
 
 def launch(mac):
+    def attended():
+        before = mac.look("idle")["seconds"]
+        mac.look("move", 40, 400)
+        after = mac.look("idle")["seconds"]
+        if after > 5:
+            raise Failed(f"{after:.0f} s since the last input after moving the mouse; every session here would read Away")
+        return {"seconds without input before": before, "after": after}
+    mac.check("the harness can stand in for a person at the Mac", attended)
     mac.check("the main window is shown once its page has drawn", lambda: (
         equal("did not draw in time" in mac.stderr.read_text(errors="replace"), False, "the launch fell back to its 3 s timer"),
         f"shown after {mac.shown_after} s"))
@@ -389,6 +413,38 @@ def corner_timer(mac):
         "no timer window", lambda: mac.timer_window() is None, 10))
 
 
+def permission_changes(mac):
+    """The same app, still running, as its row in the system's list comes and goes: the row is
+    what gives it the permission, and nothing the tests or this script are allowed to do."""
+    def says(wanted):
+        return mac.wait(f"Accessibility to read {wanted}", lambda: mac.call(
+            "get_capture_access")["permissions"]["accessibility"] == wanted, 20)
+
+    def noticed():
+        return mac.wait("the Accessibility notice", lambda: "Accessibility" in (mac.text(".notice-access") or ""), 10)
+
+    def taken_away():
+        grant.revoke(str(mac.app), "Accessibility")
+        says("missing")
+        return noticed()
+
+    def given():
+        grant.grant(str(mac.app), "Accessibility")
+        says("granted")
+        mac.wait("the notice gone", lambda: mac.text(".notice-access") is None, 10)
+        return "without a restart"
+
+    mac.start_session()
+    if mac.granted:
+        mac.check("the permission taken away during a session is noticed", taken_away)
+        mac.check("and given back", given)
+    else:
+        mac.check("the permission given during a session is noticed", given)
+        # Left as this run found it.
+        grant.revoke(str(mac.app), "Accessibility")
+    mac.end_session()
+
+
 def card_over_an_app(mac):
     def over(*rules):
         mac.start_session(*rules)
@@ -406,6 +462,25 @@ def card_over_an_app(mac):
         mac.check("typing still reaches the app under the card", keyboard_kept)
     mac.end_session()
     close("TextEdit")
+
+    def never_in_the_corner():
+        mac.start_session(TEXT_EDIT)
+        # What each frame the page draws holds, and the window it is drawn in.
+        mac.js("window.driveFrames = []; const frame = () => { window.driveFrames.push([!!document.querySelector("
+               "'.overlay-interrupt'), innerWidth, screenX, screenY]); requestAnimationFrame(frame); }; frame();", "overlay")
+        open_document(mac)
+        mac.wait("the card on screen", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+        time.sleep(2)
+        card = [f[1:] for f in mac.js("return window.driveFrames.splice(0)", "overlay") if f[0]]
+        if not card:
+            raise Failed("no frame of the card was drawn")
+        early = [frame for frame in card if frame != card[-1]]
+        if early:
+            raise Failed(f"{len(early)} of {len(card)} frames drew the card elsewhere: {early[0]}, then {card[-1]}")
+        return f"{len(card)} frames, all at {card[-1]}"
+    mac.check("the card is never drawn in the corner window first", never_in_the_corner)
+    mac.end_session()
+    close("TextEdit")
     mac.control("no card for an app that is not on the list", over, "for the card on screen")
     mac.end_session()
     close("TextEdit")
@@ -418,7 +493,9 @@ def card_buttons(mac):
         mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
         mac.click_in_timer("dismiss-distraction")
         mac.wait("the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None, 5)
-        return {"front": mac.front()}
+
+    def still_in_front():
+        return equal(mac.front(), "TextEdit", "the app in front after the click")
 
     def allow_once():
         mac.start_session(TEXT_EDIT)
@@ -432,7 +509,8 @@ def card_buttons(mac):
 
     for name, test in (("a real click on Back to my task closes the card", back_to_my_task),
                        ("a real click on Allow once allows the app", allow_once)):
-        mac.check(name, test)
+        if mac.check(name, test) and test is back_to_my_task:
+            mac.check("the app underneath is still in front after that click", still_in_front)
         mac.end_session()
         close("TextEdit")
 
@@ -461,7 +539,7 @@ def card_when_hidden(mac):
         open_document(mac)
         card = card_up(mac, "TextEdit")
         equal(mac.front(), "TextEdit", "the app in front")
-        return card
+        return {**card, "the main window came back too": bool(mac.main_window())}
     mac.check("a reminder card with Supervisor hidden", over)
     mac.end_session()
     close("TextEdit")
@@ -484,6 +562,20 @@ def sites(mac):
         equal(seen["distracting"], True, "counted as a distraction")
         return seen["activity"]
 
+    def over_full_screen(browser):
+        mac.end_session()
+        mac.start_session(SITE)
+        visit(browser, DISTRACTION)
+        mac.look("key", 3, "cmd", "ctrl")  # F, the browser's own full screen
+        mac.wait(f"{browser} in full screen", lambda: any(
+            w["app"] == browser and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows()), 15)
+        try:
+            return card_up(mac, DISTRACTION)
+        finally:
+            mac.step(f"the full-screen {browser} with its card due")
+            mac.look("key", 3, "cmd", "ctrl")
+            time.sleep(3)
+
     def work_left_alone(browser):
         visit(browser, WORK)
         seen = mac.wait(f"{WORK} told in {browser}", lambda: (
@@ -494,6 +586,7 @@ def sites(mac):
         if mac.granted:
             if mac.check(f"a site told by its address in {browser}", lambda: told(browser)):
                 mac.check(f"a reminder card over {browser}", lambda: card_up(mac, DISTRACTION))
+                mac.check(f"a reminder card over a full-screen {browser}", lambda: over_full_screen(browser))
                 mac.check(f"a site not on the list is left alone in {browser}", lambda: work_left_alone(browser))
         else:
             mac.control(f"no permission, no site in {browser}", lambda: told(browser), f"for {DISTRACTION} told in")
@@ -610,12 +703,11 @@ def runs_out(mac):
         mac.start_session(minutes=5, goal="Runs out by itself")
         open_document(mac)
         mac.wait("the session over", lambda: mac.session() is None, 5 * 60 + 30)
-        title = mac.wait("the report or its review", lambda: mac.js(
-            "return document.querySelector('.modal-panel h2, .report h2, .report h1')?.textContent?.trim() ?? null"), 15)
+        title = mac.wait("the end card", lambda: mac.text("#session-over-title"), 15)
         history = mac.call("get_history")
         equal(history[0]["goal"], "Runs out by itself", "the newest session in History")
         return {"on the page": title, "saved": history[0]}
-    mac.check("a session runs out and its report opens", to_the_report)
+    mac.check("a session runs out and says so", to_the_report)
     close("TextEdit")
 
 
@@ -624,6 +716,8 @@ def screen_off(mac):
         mac.start_session()
         open_document(mac)
         time.sleep(6)
+        # A touch of the mouse would wake the display.
+        mac.present = False
         turn_off()
         mac.wait("the screen off or locked", ready, 15)
         time.sleep(3)
@@ -637,6 +731,7 @@ def screen_off(mac):
         lambda: subprocess.run(["pmset", "displaysleepnow"], check=True),
         lambda: all(screen["asleep"] for screen in mac.look("screens"))))
     subprocess.run(["caffeinate", "-u", "-t", "3"])
+    mac.present = True
     mac.end_session()
     # Last of all: nothing here can type the runner's password.
     mac.check("a locked screen counts for nothing", lambda: nothing_counted(
@@ -646,13 +741,14 @@ def screen_off(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "permission": permission, "corner_timer": corner_timer, "card_over_an_app": card_over_an_app,
+    "launch": launch, "permission": permission, "permission_changes": permission_changes,
+    "corner_timer": corner_timer, "card_over_an_app": card_over_an_app,
     "card_buttons": card_buttons, "card_over_full_screen": card_over_full_screen, "card_when_hidden": card_when_hidden,
     "sites": sites, "quitting": quitting, "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out,
     "screen_off": screen_off,
 }
 # Without the permission only what it changes is worth the time.
-MISSING = ("launch", "permission", "corner_timer", "card_over_an_app", "sites")
+MISSING = ("launch", "permission", "corner_timer", "card_over_an_app", "sites", "permission_changes")
 
 
 def serve_stand_ins(mac):

@@ -115,8 +115,15 @@ static NSDictionary *readWindow(pid_t pid) {
     return out;
 }
 
+// Input as the hardware would make it: the app tells a person who is away by hardware input.
+static CGEventSourceRef hardware(void) {
+    static CGEventSourceRef source;
+    if (!source) source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    return source;
+}
+
 static void mouse(CGEventType type, CGPoint at) {
-    CGEventRef event = CGEventCreateMouseEvent(NULL, type, at, kCGMouseButtonLeft);
+    CGEventRef event = CGEventCreateMouseEvent(hardware(), type, at, kCGMouseButtonLeft);
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
     usleep(80000);
@@ -153,6 +160,8 @@ int main(int argc, const char **argv) {
         else if ([job isEqual:@"front"]) say(front());
         else if ([job isEqual:@"session"]) say(session());
         else if ([job isEqual:@"screens"]) say(screens());
+        else if ([job isEqual:@"idle"]) say(@{@"seconds": @(CGEventSourceSecondsSinceLastEventType(
+            kCGEventSourceStateHIDSystemState, kCGAnyInputEventType))});
         else if ([job isEqual:@"trusted"]) say(trusted(NO));
         else if ([job isEqual:@"trusted-out"] && argc > 2) {
             NSDictionary *answer = trusted([args containsObject:@"prompt"]);
@@ -168,7 +177,7 @@ int main(int argc, const char **argv) {
             if ([args containsObject:@"alt"]) flags |= kCGEventFlagMaskAlternate;
             if ([args containsObject:@"shift"]) flags |= kCGEventFlagMaskShift;
             for (int down = 1; down >= 0; down--) {
-                CGEventRef event = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)args[2].intValue, down);
+                CGEventRef event = CGEventCreateKeyboardEvent(hardware(), (CGKeyCode)args[2].intValue, down);
                 CGEventSetFlags(event, flags);
                 CGEventPost(kCGHIDEventTap, event);
                 CFRelease(event);

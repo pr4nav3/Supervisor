@@ -30,7 +30,8 @@ if [ ! -f "$KEYCHAIN" ]; then
   # shellcheck disable=SC2046
   security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '" ')
   # Trusted for the whole machine, through sudo: the user's own trust list asks with a dialog.
-  sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$work/cert.pem"
+  sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$work/cert.pem" \
+    || echo "the certificate could not be trusted; signing is tried without that" >&2
   rm -rf "$work"
 fi
 
