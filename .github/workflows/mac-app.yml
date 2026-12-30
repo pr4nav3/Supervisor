@@ -63,6 +63,8 @@ jobs:
 
   drive:
     needs: build
+    # One processor's failed build must not skip the other's runs.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
