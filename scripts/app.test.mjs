@@ -674,6 +674,50 @@ test("the after-session question that can't be read is not taken for nothing to 
   history.setSessionReport(null);
 });
 
+test("a name being typed after a session is kept by the main button and by another Rename", async () => {
+  const item = (key) => ({ key, kind: "website", label: key, name: key, seconds: 600, group: "Work", distraction: false, renaming: false });
+  const saved = {};
+  Object.assign(backend, {
+    review_session: () => ({ rules: [] }),
+    set_site_name: ({ key, name }) => ((saved[key] = name), {}),
+    get_history: () => [],
+    review_candidates: () => [],
+  });
+  const review = { id: 1, saving: false, items: [item("github.com"), item("figma.com"), item("notion.so")] };
+  session.setSessionReview(review);
+  // The popup as drawn: a Rename button per item, and a box for the one being renamed.
+  const click = {};
+  let typedName = "";
+  const page = {
+    querySelector: () => null,
+    querySelectorAll: (selector) => {
+      if (selector === "[data-review-name]") {
+        const index = review.items.findIndex(({ renaming }) => renaming);
+        return index < 0 ? [] : [{ dataset: { reviewName: String(index) }, value: typedName, addEventListener() {} }];
+      }
+      return selector === "[data-review-rename]"
+        ? review.items.map((_, index) => ({ dataset: { reviewRename: String(index) }, addEventListener: (type, listener) => (click[index] = listener) }))
+        : [];
+    },
+  };
+  const { querySelectorAll } = document;
+  document.querySelectorAll = page.querySelectorAll;
+  try {
+    session.bindSessionReview(page);
+    click[0]();
+    typedName = "Code";
+    click[1]();
+    assert.deepEqual(review.items.map(({ name, renaming }) => [name, renaming]), [["Code", false], ["figma.com", true], ["notion.so", false]]);
+    typedName = " Design ";
+    await session.sessionAction("review-save");
+    assert.deepEqual(saved, { "github.com": "Code", "figma.com": "Design" });
+  } finally {
+    document.querySelectorAll = querySelectorAll;
+  }
+  assert.equal(session.sessionReview, null);
+  history.setSessionReport(null);
+});
+
 test("a second click where Delete was lands on Keep it", async () => {
   rules.setPermanentRules([{ target: "app", value: "Steam" }]);
   await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
