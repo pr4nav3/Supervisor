@@ -1823,10 +1823,9 @@ export function normalizeStoredVoiceId(value: string): string {
 }
 
 export function ensureSelectedVoice(): void {
-  if (draft.voiceId !== "none" && draft.voiceId !== "starter-male" && draft.voiceId !== "starter-female") {
-    if (voiceBackend && !availableVoices().some((item) => item.id === draft.voiceId)) {
-      draft.voiceId = "starter-female";
-    }
+  // Only once the saved voices are read: until then a recorded one is missing from the list.
+  if (voiceBackend && !availableVoices().some((item) => item.id === draft.voiceId)) {
+    draft.voiceId = "starter-female";
   }
   if (!availableVoices().some((item) => item.id === clipsVoiceId)) {
     clipsVoiceId = "starter-female";
