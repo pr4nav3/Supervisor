@@ -245,8 +245,8 @@ impl SessionManager {
         let mut apps: Vec<_> = self.session_report(id)?.apps.into_iter()
             .filter(|app| app.group == "Work" && app.seconds >= 120)
             .filter(|app| crate::storage::ratable(&app.kind, &app.key))
-            // The empty desktop on Windows is Explorer too, and nobody means that by a distraction.
-            .filter(|app| app.key != "explorer")
+            // The empty desktop is Explorer or Finder too, and nobody means that by a distraction.
+            .filter(|app| !["explorer", "finder"].contains(&app.key.as_str()))
             .filter(|app| !known.contains(&app.key))
             .filter(|app| !rules.iter().any(|rule| rule.value.eq_ignore_ascii_case(&app.key)))
             .collect();
