@@ -1530,13 +1530,6 @@ async function fillWaveform(
   const duration = audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
   const progress = timed && duration && audio ? audio.currentTime / duration : 1;
   drawWaveform(canvas, peaks, timed ? progress : 1, timed);
-  if (canvas.clientWidth < 2) {
-    requestAnimationFrame(() => {
-      if (canvas.isConnected) {
-        drawWaveform(canvas, peaks, timed ? progress : 1, timed);
-      }
-    });
-  }
 }
 
 function peaksForCanvas(canvas: HTMLCanvasElement): number[] | null {
