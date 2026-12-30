@@ -9,6 +9,10 @@ const mouse = Object.assign(new EventTarget(), { closest: () => null });
 globalThis.addEventListener = (type, ...rest) => type.startsWith("pointer") && mouse.addEventListener(type, ...rest);
 globalThis.removeEventListener = (type, ...rest) => mouse.removeEventListener(type, ...rest);
 
+/** The report timeline's hover. */
+let hoverAt;
+document.addEventListener = (type, listener) => type === "mousemove" && (hoverAt = listener);
+
 const rules = await import("../src/screens/rules.ts");
 const shell = await import("../src/core/shell.ts");
 const dom = await import("../src/core/dom.ts");
@@ -1036,6 +1040,20 @@ test("each first-run step opens at its top", async () => {
     firstRun.setFirstRunOpen(false);
     document.querySelector = querySelector;
   }
+});
+
+test("pointing at an unrecorded stretch of the timeline picks no part", () => {
+  const runs = [{ from: 0, to: 33 }, { from: 66, to: 90 }].map((run) => ({ ...run, line: "Code", when: "0:00 to 1:00" }));
+  const bar = Object.assign(element(), { getBoundingClientRect: () => ({ left: 0, width: 600 }) });
+  const wrap = { dataset: { runs: JSON.stringify(runs) }, querySelector: (selector) => (selector === ".timeline-bar" ? bar : element()) };
+  globalThis.getComputedStyle = () => ({});
+  const at = (x) => (hoverAt({ target: { closest: () => wrap }, clientX: x }), wrap.dataset.pick);
+  // Before the left edge is still the first part; the blank middle and end are nobody's.
+  assert.deepEqual([100, 300, 450, 580, -4].map(at), ["0", undefined, "1", undefined, "0"]);
+  runs[1].to = 100;
+  wrap.dataset.runs = JSON.stringify(runs);
+  assert.deepEqual([600, 604].map(at), ["1", "1"]);
+  delete globalThis.getComputedStyle;
 });
 
 test("a week picked in a History left open since Sunday is the week shown", async () => {

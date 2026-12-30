@@ -258,7 +258,9 @@ function hoverTimeline(event: MouseEvent): void {
     const from = px(runs[group[0]].from);
     return [from, Math.max(px(runs[group[group.length - 1]].to), from + 3)];
   };
-  let pick = groups.find((group) => x >= reach(group)[0] && x < reach(group)[1]) ?? groups[groups.length - 1];
+  // Just past an end is still the part at that end; a stretch nothing was recorded for is no part.
+  const inside = Math.min(Math.max(x, 0), box.width - 1);
+  let pick = groups.find((group) => inside >= reach(group)[0] && inside < reach(group)[1]);
   let nearest = Infinity;
   groups.forEach((group) => {
     const [from, to] = reach(group);
@@ -268,6 +270,10 @@ function hoverTimeline(event: MouseEvent): void {
       pick = group;
     }
   });
+  if (!pick) {
+    clearTimeline(wrap);
+    return;
+  }
   showTimelineGroup(wrap, pick);
 }
 
