@@ -151,9 +151,6 @@ function moveFirstRun(by: number): void {
   firstRunStep = next;
   setRuleEditor(null);
   stopClip();
-  if (next === "done") {
-    localStorage.setItem(FIRST_RUN_KEY, "1");
-  }
   paintFirstRun();
   // A repaint keeps the scroll; this is another step.
   const panel = document.querySelector(".first-run-panel");
