@@ -137,7 +137,9 @@ pub fn is_new_tab_title(title: &str) -> bool {
 pub fn classify_address(text: &str) -> Address {
     let text = text.trim();
     // Only the host tells search words from an address: Firefox shows a %20 after it as a space.
-    let host = text.split_once("://").map_or(text, |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
+    // A scheme is only what the text begins with: a query can hold a whole address of its own.
+    let after_scheme = text.split_once("://").filter(|(scheme, _)| !scheme.contains([':', '/', '?', '#'])).map(|(_, rest)| rest);
+    let host = after_scheme.unwrap_or(text).split(['/', '?', '#']).next().unwrap_or("");
     if text.is_empty() || host.chars().any(char::is_whitespace) {
         return Address::NotAddress;
     }
@@ -146,7 +148,7 @@ pub fn classify_address(text: &str) -> Address {
     let parsed = Url::parse(text).ok();
     // A browser page with a scheme not listed ("favorites://", a new browser's own) is still
     // the browser's own page, not a site.
-    if let Some(url) = parsed.as_ref().filter(|url| !is_known_scheme(url.scheme()) && text.contains("://")) {
+    if let Some(url) = parsed.as_ref().filter(|url| !is_known_scheme(url.scheme()) && after_scheme.is_some()) {
         if !matches!(url.scheme(), "http" | "https") {
             return Address::BrowserPage;
         }
@@ -385,6 +387,15 @@ mod tests {
         assert_eq!(classify_address("http://intranet/wiki"), site(LOCAL_NETWORK));
         assert_eq!(classify_address("http://[::1]:8080"), site(LOCAL_NETWORK));
         assert_eq!(classify_address("http://8.8.8.8"), site("8.8.8.8"));
+    }
+
+    #[test]
+    fn an_address_inside_the_query_does_not_change_the_site() {
+        assert_eq!(classify_address("localhost:3000/login?next=http://localhost:3000/a"), site(LOCAL_NETWORK));
+        assert_eq!(classify_address("example.com:8080/?u=https://a.b/c"), site("example.com"));
+        assert_eq!(classify_address("example.com/?u=https://foo bar/x"), site("example.com"));
+        assert_eq!(classify_address("https://example.com/?u=https://foo bar/x"), site("example.com"));
+        assert_eq!(classify_address("orion://open?u=https://a.b/c"), Address::BrowserPage);
     }
 
     #[test]
