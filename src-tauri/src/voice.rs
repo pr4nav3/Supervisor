@@ -1407,10 +1407,11 @@ fn download_model_files(
     mut progress: impl FnMut(DownloadProgress),
 ) -> Result<bool, String> {
     let total: u64 = files.iter().map(|file| file.bytes).sum();
+    let mut report = |downloaded_bytes, step| progress(DownloadProgress { downloaded_bytes, total_bytes: total, step });
     // Every file the right size: each was hashed before it was moved into place, so the daily
     // check does not read 1.9 GB again.
     if files.iter().all(|file| model_file_valid(dir, file)) {
-        progress(DownloadProgress { downloaded_bytes: total, total_bytes: total, step: DownloadStep::Checking });
+        report(total, DownloadStep::Checking);
         return Ok(false);
     }
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
@@ -1427,19 +1428,11 @@ fn download_model_files(
         // One hash per file: a valid one is counted and skipped. The hash stops on cancel.
         let size_ok = fs::metadata(&target).map(|meta| meta.len() == file.bytes).unwrap_or(false);
         if size_ok {
-            progress(DownloadProgress {
-                downloaded_bytes: completed_bytes,
-                total_bytes: total,
-                step: DownloadStep::Checking,
-            });
+            report(completed_bytes, DownloadStep::Checking);
         }
         if size_ok && sha256_file(&target, &cancel)? == file.sha256 {
             completed_bytes += file.bytes;
-            progress(DownloadProgress {
-                downloaded_bytes: completed_bytes,
-                total_bytes: total,
-                step: DownloadStep::Checking,
-            });
+            report(completed_bytes, DownloadStep::Checking);
             continue;
         }
         fetched = true;
@@ -1449,17 +1442,9 @@ fn download_model_files(
 
         let tmp = part_path(&target);
         voice_runtime::fetch_file(&client, &model_file_url(release, file.path), &tmp, file.bytes, &cancel, |bytes| {
-            progress(DownloadProgress {
-                downloaded_bytes: completed_bytes + bytes,
-                total_bytes: total,
-                step: DownloadStep::Downloading,
-            });
+            report(completed_bytes + bytes, DownloadStep::Downloading);
         })?;
-        progress(DownloadProgress {
-            downloaded_bytes: completed_bytes + file.bytes,
-            total_bytes: total,
-            step: DownloadStep::Checking,
-        });
+        report(completed_bytes + file.bytes, DownloadStep::Checking);
         let hash = sha256_file(&tmp, &cancel);
         if cancel.load(Ordering::SeqCst) {
             let _ = fs::remove_file(&tmp);
@@ -1474,11 +1459,7 @@ fn download_model_files(
         }
         fs::rename(&tmp, &target).map_err(|error| error.to_string())?;
         completed_bytes += file.bytes;
-        progress(DownloadProgress {
-            downloaded_bytes: completed_bytes,
-            total_bytes: total,
-            step: DownloadStep::Checking,
-        });
+        report(completed_bytes, DownloadStep::Checking);
     }
 
     Ok(fetched)
