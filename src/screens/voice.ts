@@ -836,9 +836,9 @@ function applyDownloadSnapshot(download: VoiceDownloadSnapshot): void {
 }
 
 /** `redrawAfter` false: the caller redraws once it has settled what comes after. */
-export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => Promise<void>, redrawAfter = true): Promise<boolean> {
+export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => Promise<void>, redrawAfter = true): Promise<void> {
   if (voiceBusy !== null) {
-    return false;
+    return;
   }
 
   voiceBusy = kind;
@@ -847,10 +847,8 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
   try {
     await task();
     voiceError = "";
-    return true;
   } catch (error) {
     voiceError = errorText(error);
-    return false;
   } finally {
     voiceBusy = null;
     if (redrawAfter) {
