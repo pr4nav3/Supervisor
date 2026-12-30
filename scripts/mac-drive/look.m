@@ -129,7 +129,7 @@ static void mouse(CGEventType type, CGPoint at) {
     usleep(80000);
 }
 
-static void stage(NSString *title, double seconds, BOOL full) {
+static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
     [NSApplication sharedApplication];
     NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 120, 760, 480)
@@ -138,13 +138,29 @@ static void stage(NSString *title, double seconds, BOOL full) {
     window.title = title;
     window.backgroundColor = [NSColor colorWithRed:0.16 green:0.42 blue:0.55 alpha:1];
     window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
-    NSTextField *label = [NSTextField labelWithString:title];
-    label.font = [NSFont systemFontOfSize:40];
-    label.textColor = NSColor.whiteColor;
-    label.frame = NSMakeRect(40, 200, 680, 60);
-    [window.contentView addSubview:label];
+    // Somewhere to type, and what is typed goes to a file for the driver to read.
+    NSTextView *text = [[NSTextView alloc] initWithFrame:window.contentView.bounds];
+    text.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    text.backgroundColor = window.backgroundColor;
+    text.font = [NSFont systemFontOfSize:40];
+    text.textColor = NSColor.whiteColor;
+    text.string = title;
+    window.contentView = text;
+    window.releasedWhenClosed = NO;
+    if (typed) {
+        [NSNotificationCenter.defaultCenter addObserverForName:NSTextDidChangeNotification object:text queue:nil usingBlock:^(NSNotification *note) {
+            [((NSTextView *)note.object).string writeToFile:typed atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        }];
+    }
+    // Cmd-W closes the window and leaves the app running, as in most Mac apps.
+    NSMenu *bar = [NSMenu new], *file = [[NSMenu alloc] initWithTitle:@"File"];
+    [bar addItemWithTitle:@"Neutral" action:nil keyEquivalent:@""].submenu = [NSMenu new];
+    [bar addItemWithTitle:@"File" action:nil keyEquivalent:@""].submenu = file;
+    [file addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    NSApp.mainMenu = bar;
     dispatch_async(dispatch_get_main_queue(), ^{
         [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:text];
         [NSApp activateIgnoringOtherApps:YES];
         if (full) [window toggleFullScreen:nil];
     });
@@ -200,7 +216,7 @@ int main(int argc, const char **argv) {
                 mouse(kCGEventLeftMouseDown, at);
                 mouse(kCGEventLeftMouseUp, at);
             }
-        } else if ([job isEqual:@"stage"] && argc > 3) stage(args[2], args[3].doubleValue, [args containsObject:@"full"]);
+        } else if ([job isEqual:@"stage"] && argc > 3) stage(args[2], args[3].doubleValue, [args containsObject:@"full"], [args.lastObject hasPrefix:@"/"] ? args.lastObject : nil);
         else {
             fprintf(stderr, "look: unknown job\n");
             return 2;

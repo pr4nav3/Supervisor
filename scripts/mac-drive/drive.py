@@ -36,7 +36,6 @@ CARD_WAIT = 45
 # web server. The browser really opens http://example.com/, and the app reads that from it.
 DISTRACTION = "example.com"
 WORK = "example.org"
-TEXT_EDIT = {"target": "app", "value": "TextEdit"}
 STAGE = {"target": "app", "value": "Neutral"}
 SITE = {"target": "website", "value": DISTRACTION}
 
@@ -219,6 +218,7 @@ class Mac(App):
              "-o", str(self.look_tool), str(HERE / "look.m")], check=True)
         # A neutral app of our own, so a full-screen window is one we control.
         self.stage_app = self.out / "Neutral.app"
+        self.typed = self.out / "typed.txt"
         inside = self.stage_app / "Contents/MacOS"
         inside.mkdir(parents=True, exist_ok=True)
         (inside / "Neutral").write_bytes(self.look_tool.read_bytes())
@@ -334,25 +334,22 @@ class Mac(App):
 
 # The checks. Each takes the Mac and raises Failed when the behaviour is not there.
 
-def open_document(mac):
-    note = mac.out / "note.txt"
-    note.write_text("A neutral document.\n")
-    subprocess.run(["open", "-a", "TextEdit", str(note)], check=True, timeout=30)
-    until = time.time() + 120
-    while not (mac.front() == "TextEdit" and any(w["app"] == "TextEdit" for w in mac.windows())):
-        if time.time() > until:
-            raise RuntimeError("not tested: TextEdit opened no window in 120 s")
-        time.sleep(1)
-
-
 def open_stage(mac, *words):
-    subprocess.run(["open", "-n", str(mac.stage_app), "--args", "stage", "Neutral window", "120", *words], check=True, timeout=30)
-    mac.wait("the neutral window in front", lambda: mac.front() == "Neutral", 20)
+    """Our own small app, the distraction of most scenarios: the same on every Mac, where TextEdit
+    opens no window at all on some. Already running, it only comes to the front."""
+    subprocess.run(["open", str(mac.stage_app), "--args", "stage", "Neutral window", "900", *words, str(mac.typed)], check=True, timeout=30)
+    until = time.time() + 60
+    while not (mac.front() == "Neutral" and any(w["app"] == "Neutral" for w in mac.windows())):
+        if time.time() > until:
+            raise RuntimeError("not tested: the neutral app opened no window in 60 s")
+        time.sleep(1)
 
 
 def close(*names):
     for name in names:
         subprocess.run(["pkill", "-x", name])
+    # `open` right after would find the one still going away.
+    time.sleep(1)
 
 
 def page_fits(mac):
@@ -510,28 +507,28 @@ def permission_changes(mac):
 def card_over_an_app(mac):
     def over(*rules):
         mac.start_session(*rules)
-        open_document(mac)
-        card = card_up(mac, "TextEdit")
-        equal(mac.front(), "TextEdit", "the app in front")
+        open_stage(mac)
+        card = card_up(mac, "Neutral")
+        equal(mac.front(), "Neutral", "the app in front")
         return card
 
     def keyboard_kept():
         for key in (7, 16, 6):  # x, y, z
             mac.look("key", key)
-        return mac.wait("the typing in TextEdit", lambda: "xyz" in mac.script('tell application "TextEdit" to get text of document 1'), 8)
+        return mac.wait("the typing", lambda: "xyz" in (mac.typed.read_text() if mac.typed.exists() else ""), 8)
 
-    if mac.check("a reminder card over an app", lambda: over(TEXT_EDIT)):
+    if mac.check("a reminder card over an app", lambda: over(STAGE)):
         mac.check("typing still reaches the app under the card", keyboard_kept)
     mac.end_session()
-    close("TextEdit")
+    close("Neutral")
 
     def never_in_the_corner():
-        mac.start_session(TEXT_EDIT)
+        mac.start_session(STAGE)
         # Whether the page holds the card, and how wide the window is, every few milliseconds:
         # animation frames hardly run in this window.
         mac.js("window.driveFrames = []; setInterval(() => window.driveFrames.push([!!document.querySelector("
                "'.overlay-interrupt'), innerWidth]), 8);", "overlay")
-        open_document(mac)
+        open_stage(mac)
         mac.wait("the card on screen", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
         time.sleep(2)
         widths = [width for card, width in mac.js("return window.driveFrames.splice(0)", "overlay") if card]
@@ -543,21 +540,21 @@ def card_over_an_app(mac):
         return f"{len(widths)} looks, all {CARD_WIDTH} wide"
     mac.check("the card is never drawn in the corner window first", never_in_the_corner)
     mac.end_session()
-    close("TextEdit")
+    close("Neutral")
     mac.control("no card for an app that is not on the list", over, "for the card on screen")
     mac.end_session()
-    close("TextEdit")
+    close("Neutral")
 
 
 def closed_window(mac):
     """Audit B16. The app stays in front with no window: its last one no longer counts."""
     def closed():
-        mac.start_session(TEXT_EDIT)
-        open_document(mac)
-        mac.wait("TextEdit counted as a distraction", lambda: mac.focus().get("distracting"), 10)
+        mac.start_session(STAGE)
+        open_stage(mac)
+        mac.wait("Neutral counted as a distraction", lambda: mac.focus().get("distracting"), 10)
         mac.look("key", 13, "cmd")
-        mac.wait("TextEdit's window closed", lambda: all(w["app"] != "TextEdit" for w in mac.windows()), 8)
-        equal(mac.front(), "TextEdit", "the app in front with no window")
+        mac.wait("its window closed", lambda: all(w["app"] != "Neutral" for w in mac.windows()), 8)
+        equal(mac.front(), "Neutral", "the app in front with no window")
         mac.step("the distraction's window closed")
         until = time.time() + CARD_WAIT
         while time.time() < until:
@@ -568,7 +565,7 @@ def closed_window(mac):
         return equal(bool(mac.focus().get("distracting")), False, "a closed window still counting as a distraction")
     mac.check("a distraction whose window was closed stops counting", closed)
     mac.end_session()
-    close("TextEdit")
+    close("Neutral")
 
 
 def history_off(app):
@@ -613,23 +610,23 @@ def quits_asked(app, ask):
 
 def card_buttons(mac):
     def back_to_my_task():
-        mac.start_session(TEXT_EDIT)
-        open_document(mac)
+        mac.start_session(STAGE)
+        open_stage(mac)
         mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
         mac.click_in_timer("dismiss-distraction")
         mac.wait("the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None, 5)
 
     def still_in_front():
-        return equal(mac.front(), "TextEdit", "the app in front after the click")
+        return equal(mac.front(), "Neutral", "the app in front after the click")
 
     def allow_once():
-        mac.start_session(TEXT_EDIT)
-        open_document(mac)
+        mac.start_session(STAGE)
+        open_stage(mac)
         mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
         mac.click_in_timer("allow-session")
-        current = mac.wait("TextEdit allowed", lambda: (lambda s: s if s["exceptions"] else None)(mac.session()), 5)
-        open_document(mac)
-        mac.wait("TextEdit no longer a distraction", lambda: mac.focus().get("distracting") is False, 10)
+        current = mac.wait("Neutral allowed", lambda: (lambda s: s if s["exceptions"] else None)(mac.session()), 5)
+        open_stage(mac)
+        mac.wait("Neutral no longer a distraction", lambda: mac.focus().get("distracting") is False, 10)
         return {"allowed": current["exceptions"], "front": mac.front()}
 
     for name, test in (("a real click on Back to my task closes the card", back_to_my_task),
@@ -637,7 +634,7 @@ def card_buttons(mac):
         if mac.check(name, test) and test is back_to_my_task:
             mac.check("the app underneath is still in front after that click", still_in_front)
         mac.end_session()
-        close("TextEdit")
+        close("Neutral")
 
 
 def full_screen(mac, app):
@@ -668,17 +665,17 @@ def card_over_full_screen(mac):
 
 def card_when_hidden(mac):
     def over():
-        mac.start_session(TEXT_EDIT)
+        mac.start_session(STAGE)
         mac.script('tell application "System Events" to set visible of (first process whose bundle identifier is '
                    f'"{IDENTIFIER}") to false')
         mac.wait("Supervisor hidden", lambda: mac.main_window() is None, 10)
-        open_document(mac)
-        card = card_up(mac, "TextEdit")
-        equal(mac.front(), "TextEdit", "the app in front")
+        open_stage(mac)
+        card = card_up(mac, "Neutral")
+        equal(mac.front(), "Neutral", "the app in front")
         return {**card, "the main window came back too": bool(mac.main_window())}
     mac.check("a reminder card with Supervisor hidden", over)
     mac.end_session()
-    close("TextEdit")
+    close("Neutral")
 
 
 def chrome_opened(mac):
@@ -869,7 +866,7 @@ def one_copy(mac):
 def runs_out(mac):
     def to_the_report():
         mac.start_session(minutes=5, goal="Runs out by itself")
-        open_document(mac)
+        open_stage(mac)
         mac.wait("the session over", lambda: mac.session() is None, 5 * 60 + 30)
         title = mac.wait("the end card", lambda: mac.text("#session-over-title"), 15)
         history = mac.call("get_history")
@@ -877,21 +874,21 @@ def runs_out(mac):
         return {"on the page": title, "saved": history[0]}
     def raised_quietly():
         time.sleep(1)
-        equal(mac.front(), "TextEdit", "the app in front when the session ran out")
+        equal(mac.front(), "Neutral", "the app in front when the session ran out")
         order = [("Supervisor" if w["pid"] == mac.pid() else w["app"]) for w in mac.windows()
-                 if w["app"] == "TextEdit" or (w["pid"] == mac.pid() and w["w"] >= MAIN_WIDTH)]
+                 if w["app"] == "Neutral" or (w["pid"] == mac.pid() and w["w"] >= MAIN_WIDTH)]
         if order[:1] != ["Supervisor"]:
-            raise Failed(f"Supervisor's window did not come up over TextEdit, front to back: {order}")
+            raise Failed(f"Supervisor's window did not come up over the neutral app, front to back: {order}")
         return order
     if mac.check("a session runs out and says so", to_the_report):
         mac.check("its window comes up without taking the keyboard", raised_quietly)
-    close("TextEdit")
+    close("Neutral")
 
 
 def screen_off(mac):
     def nothing_counted(turn_off, ready):
         mac.start_session()
-        open_document(mac)
+        open_stage(mac)
         time.sleep(6)
         # A touch of the mouse would wake the display.
         mac.present = False
@@ -977,7 +974,7 @@ def run(mac, names):
             if mac.pid():
                 os.kill(mac.pid(), signal.SIGKILL)
                 mac.gone()
-            close("TextEdit", "Neutral", "Safari", "Google Chrome")
+            close("Neutral", "Safari", "Google Chrome")
     counts = {verdict: sum(r["verdict"] == verdict for r in mac.results) for verdict in ("passed", "failed", "broken", "noted")}
     mac.log("=====", counts)
     return 0 if counts["passed"] and not counts["failed"] and not counts["broken"] else 1
