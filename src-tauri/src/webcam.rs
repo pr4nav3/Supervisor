@@ -87,6 +87,12 @@ pub struct WebcamPreview {
     gpu_failed: Arc<AtomicBool>,
 }
 
+fn mark_failed(failed_at: &Mutex<Option<Instant>>) {
+    if let Ok(mut at) = failed_at.lock() {
+        *at = Some(Instant::now());
+    }
+}
+
 impl WebcamPreview {
     pub fn is_preview(&self) -> bool {
         self.preview.load(Ordering::SeqCst)
@@ -129,11 +135,6 @@ impl WebcamPreview {
             .is_some_and(|at| at.elapsed() < RETRY_AFTER)
     }
 
-    fn mark_failed(&self) {
-        if let Ok(mut at) = self.failed_at.lock() {
-            *at = Some(Instant::now());
-        }
-    }
     fn take_child(&self) -> Option<Child> {
         self.child.lock().ok().and_then(|mut slot| slot.take())
     }
@@ -176,7 +177,7 @@ pub fn start_worker(
     stop_preview(state);
     let started = spawn_worker(app, state, gpu, camera, preview);
     if started.is_err() {
-        state.mark_failed();
+        mark_failed(&state.failed_at);
     }
     started
 }
@@ -401,9 +402,7 @@ fn read_worker<R: std::io::Read>(
     }
     if !stop.load(Ordering::SeqCst) {
         if !gpu_broke {
-            if let Ok(mut at) = failed_at.lock() {
-                *at = Some(Instant::now());
-            }
+            mark_failed(&failed_at);
         }
         if !reported_error {
             let _ = app.emit(WORKER_EVENT, WebcamFrame::error_frame("The camera stopped."));
