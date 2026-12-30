@@ -185,6 +185,7 @@ export function bindPreflight(root: ParentNode): void {
 
   root.querySelector<HTMLSelectElement>("#preflight-voice")?.addEventListener("change", (event) => {
     draft.voiceId = (event.target as HTMLSelectElement).value;
+    paintPreflightLayer(); // the notice above Start is about the voice picked
     void updateSelectedVoice(draft.voiceId);
   });
 }

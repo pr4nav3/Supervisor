@@ -999,6 +999,28 @@ test("an app moved to another distraction is named, not shown by its key", async
   rules.setRuleNames({});
 });
 
+test("the start screen's voice notice follows the voice picked there", async () => {
+  await voicePage();
+  const heard = {};
+  const select = { addEventListener: (type, listener) => (heard[type] = listener) };
+  const { getElementById } = document;
+  const drawn = [];
+  const picked = state.draft.voiceId;
+  await preflight.preflightAction("open-preflight");
+  preflight.bindPreflight({ querySelector: (selector) => (selector === "#preflight-voice" ? select : null), querySelectorAll: () => [] });
+  backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+  document.getElementById = (id) => (id === "preflight-layer" ? { set innerHTML(html) { drawn.push(html); } } : null);
+  try {
+    heard.change({ target: { value: "none" } });
+    assert.equal(drawn.length, 1);
+    assert.match(drawn[0], /value="none" selected/);
+  } finally {
+    document.getElementById = getElementById;
+    preflight.setPreflightOpen(false);
+    state.draft.voiceId = picked;
+  }
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
