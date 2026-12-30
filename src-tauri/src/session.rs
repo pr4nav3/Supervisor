@@ -812,6 +812,14 @@ struct Camera {
     last_phone_nudge_at: Option<Duration>,
 }
 
+impl Camera {
+    /// A pause or time nobody saw: what was in view is no longer known. The last reminder still
+    /// is, or the phone would get another first reminder right after.
+    fn forget_view(&mut self) {
+        *self = Self { last_phone_nudge_at: self.last_phone_nudge_at, ..Self::default() };
+    }
+}
+
 #[derive(Clone, Debug)]
 struct OpenSpan {
     activity: Activity,
@@ -1092,7 +1100,7 @@ impl Session {
         self.start_timer_hold(now);
         // A pause is cut out of the session: offsets stop with the timer, nothing is recorded.
         self.close_open_span(now, storage);
-        self.camera = Camera::default();
+        self.camera.forget_view();
         // A mute keeps its wall-clock end through the pause; resume picks it back up if any is left.
         self.engine.set_muted(false);
         // The place in front keeps its clock through the pause: coming back is not a new
@@ -1266,7 +1274,7 @@ impl Session {
             self.close_open_span(from, storage);
             self.open_marker_span(Activity::unknown(), "unknown");
             self.last_accounted_at = self.last_accounted_at.max(from);
-            self.camera = Camera::default();
+            self.camera.forget_view();
         }
         self.account_open_gap(now);
             // Time nobody saw doesn't count toward the reminder of the site left in front.
@@ -3819,6 +3827,31 @@ mod tests {
         assert_eq!(reminders.first(), Some(&5));
         for pair in reminders.windows(2) {
             assert!(pair[1] - pair[0] >= 90, "reminders at {reminders:?}");
+        }
+    }
+
+    #[test]
+    fn a_pause_or_a_sleep_does_not_forget_the_last_phone_reminder() {
+        for sleep in [false, true] {
+            let mut manager = webcam_manager();
+            manager.start(input_minutes("A", Strictness::Strict, 60), seconds(0));
+            let mut reminders = Vec::new();
+            // The phone is in hand throughout, but for a second's pause or 20 s asleep at 10 s.
+            for t in (0..=10).chain(if sleep { 30..=120 } else { 11..=120 }) {
+                if t == 30 && sleep {
+                    manager.record_lost_time(seconds(10), seconds(30));
+                }
+                manager.record_webcam(true, true, seconds(t));
+                if record(&mut manager, sample("Code", "x", 0.0), seconds(t)).current.unwrap().metrics.nudges > reminders.len() as u64 {
+                    reminders.push(t);
+                }
+                if t == 10 && !sleep {
+                    manager.pause(seconds(10));
+                    manager.resume(seconds(11));
+                }
+            }
+            // Strict: first after the 5 s grace, the next when the 90 s cooldown is over.
+            assert_eq!(reminders, [5, 95], "sleep {sleep}");
         }
     }
 
