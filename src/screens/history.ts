@@ -5,7 +5,7 @@ import type {
 } from "../core/types";
 import {
   addDaysKey, addMonthsKey, counted, dayKey, formatBytes, formatHours, formatSpan,
-  formatWeekRange, formatWeekStart, mondayKey, monthKey, parseDayKey,
+  formatWeekRange, formatWeekStart, mondayKey, monthKey, monthLabel, parseDayKey,
   smartBarHeight, thisMondayKey,
 } from "../core/format";
 import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
@@ -135,7 +135,7 @@ function deleteAllCopy(bytes: number | null | undefined): string[] {
         ? "so it's about one burst"
         : `so it's about ${Math.round(1 / ratio)} bursts`;
   return [
-    `All of it takes up ${formatBytes(bytes)}. A quick burst of phone photos is around 30 MB, ${comparison}.`,
+    `All of it takes up ${formatBytes(bytes)}. A quick burst of phone photos is around ${formatBytes(PHOTO_BURST_BYTES)}, ${comparison}.`,
     cost,
   ];
 }
@@ -338,7 +338,7 @@ function renderHistoryToolbar(weekStart: string): string {
   `;
 }
 
-const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 const PICKER_GRID_DAYS = 42;
 
@@ -352,7 +352,7 @@ function renderWeekPicker(weekStart: string, oldestMonday: string): string {
   const gridStart = mondayKey(month);
   const prevDisabled = month <= monthKey(oldestMonday);
   const nextDisabled = month >= currentMonth;
-  const title = parseDayKey(month).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const title = monthLabel(parseDayKey(month));
   const cells = Array.from({ length: PICKER_GRID_DAYS }, (_, index) => {
     const day = addDaysKey(gridStart, index);
     const inMonth = day.slice(0, 7) === month.slice(0, 7);

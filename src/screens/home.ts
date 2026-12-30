@@ -15,7 +15,7 @@ import { timelineSeconds } from "./report";
 import { trends, trendsLoaded } from "./trends";
 import { setWebcamEnabled } from "./webcam";
 import { STARTER_PROFILE_IDS, voiceBackend } from "./voice";
-import { fitShareStats, takeAnimation } from "./history";
+import { fitShareStats, takeAnimation, WEEKDAY_LABELS } from "./history";
 
 /** Later, one at a time on Home: the next thing worth knowing, once it's worth knowing. */
 interface HomeTip {
@@ -252,7 +252,6 @@ export function renderCalendar(): string {
   const start = mondayOf(first);
   const last = new Date(today.getFullYear(), today.getMonth() + 1, 0);
   const cells = Math.ceil((daysBetween(start, last) + 1) / 7) * 7;
-  const letters = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const days: string[] = [];
   for (let index = 0; index < cells; index += 1) {
     const date = new Date(start);
@@ -276,7 +275,7 @@ export function renderCalendar(): string {
   }
   return `
     <div class="cal-grid ${!trendsLoaded ? "is-waiting" : takeAnimation("calendar") ? "is-animated" : ""}" role="group" aria-label="${attr(monthLabel(today))}, days with focus shaded">
-      ${letters.map((letter) => `<span class="cal-dow">${letter}</span>`).join("")}
+      ${WEEKDAY_LABELS.map((letter) => `<span class="cal-dow">${letter}</span>`).join("")}
       ${days.join("")}
     </div>
   `;

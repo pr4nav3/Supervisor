@@ -3,7 +3,7 @@ import type {
   AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp, RulesSaved,
   SessionReport, SessionSummary,
 } from "../core/types";
-import { formatDuration, formatHours, formatSpan, monthLabel, roundOverMuted } from "../core/format";
+import { formatDuration, formatHours, formatSpan, monthLabel, roundOverMuted, STREAK_DAY_SECONDS } from "../core/format";
 import { attr, composing, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import {
   clearLastError, draft, history, knownHistoryIds, lastSessionId, setAppNames, setSiteNames,
@@ -68,7 +68,7 @@ export function renderSession(current: CurrentSession | null): string {
               <strong>${streak}</strong>
               <span>day streak</span>
             </div>
-            <p class="streak-rule">25 focused minutes a day keeps it going.</p>
+            <p class="streak-rule">${STREAK_DAY_SECONDS / 60} focused minutes a day keeps it going.</p>
             ${renderCalendar()}
           </article>
           <div class="home-side">

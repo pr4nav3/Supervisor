@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { TrendPeriod, TrendsData, TrendUnit } from "../core/types";
 import {
   addDaysKey, averageOf, counted, dayKey, formatHours, formatMinutes, formatSpan, formatWeekStart,
-  medianOf, parseDayKey, smartBarHeight,
+  medianOf, monthLabel, parseDayKey, smartBarHeight,
 } from "../core/format";
 import { appView, attr, errorText, escapeHtml } from "../core/dom";
 import { activeTab, setReadError } from "../core/state";
@@ -98,7 +98,7 @@ function formatTrendRange(startKey: string, endKey: string): string {
 function trendPeriodName(start: string): string {
   return trendUnit === "week"
     ? `Week of ${formatWeekStart(start)}`
-    : parseDayKey(start).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    : monthLabel(parseDayKey(start));
 }
 
 /** Axis labels: a week's month once ("Aug 10", "17", "24"), a month's year when it turns. With
