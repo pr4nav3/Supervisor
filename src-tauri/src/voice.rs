@@ -634,7 +634,6 @@ struct GenerationRamBudget {
 #[derive(Clone, Debug, Deserialize)]
 pub struct GenerateVoiceClipsInput {
     pub profile_id: String,
-    pub reference_audio_path: String,
     pub phrases: Vec<VoicePhraseInput>,
 }
 
@@ -1211,7 +1210,11 @@ pub fn generate_clips(
     fs::create_dir_all(&root).map_err(|error| error.to_string())?;
     prepare_voice_folder(&root, Some(&app));
     let profile_id = clean_id(&input.profile_id)?;
-    let reference = supervisor_storage_file(&root, &input.reference_audio_path, "recording")?;
+    let dir = profile_dir(&root, &profile_id);
+    let reference = dir.join("reference.wav");
+    if !reference.is_file() {
+        return Err("The recording was not found.".to_string());
+    }
     if !engine_installed_at(&root) {
         return Err("Download the voice engine before generating lines.".to_string());
     }
@@ -1220,18 +1223,11 @@ pub fn generate_clips(
     let phrases = input.phrases;
     validate_phrases(&phrases)?;
 
-    let dir = profile_dir(&root, &profile_id);
-    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    let reference_copy = dir.join("reference.wav");
-    if !same_path(&reference, &reference_copy) {
-        copy_whole(&reference, &reference_copy).map_err(|error| error.to_string())?;
-    }
-
     let staging = generation_staging_dir(&dir);
     fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
 
     let merged = worker
-        .run_job(&root, &reference_copy, &staging, &phrases)
+        .run_job(&root, &reference, &staging, &phrases)
         .and_then(|()| merge_generated_clips(&dir, &staging));
     let _ = fs::remove_dir_all(&staging);
     merged?;
@@ -1594,16 +1590,6 @@ fn clip_path_matches(path: &Path, clip_id: &str) -> bool {
     // Exact id, not a suffix: `custom_gentle_come_on_back` is a different line from
     // `gentle_come_on_back`.
     stem == clip_id || clip_phrase_id(stem) == clip_id
-}
-
-fn same_path(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
-    }
-    match (left.canonicalize(), right.canonicalize()) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
-    }
 }
 
 fn recording_snapshot(state: &VoiceRecordingState) -> VoiceRecordingSnapshot {
