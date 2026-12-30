@@ -1125,6 +1125,62 @@ test("the card comes back with the next reminder when Back to my task didn't tak
   state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
 });
 
+test("the card comes back when Allow once is refused, and allows what it was for", async () => {
+  const overlay = await import("../src/screens/overlay.ts");
+  const show = (key, label, interrupt) => {
+    const current = {
+      id: 1, goal: "Read", status: "active", strictness: "normal", elapsed_seconds: 5, duration_seconds: 900, remaining_seconds: 895, snoozed_until_seconds: null,
+      exceptions: [], pomodoro: null, metrics: { focused_seconds: 5, phone_seconds: 0, nudges: 9 }, camera: { live: true, phone: false, phone_distracted: false },
+      focus: { activity: { kind: "website", key, label }, interrupt, distracting: interrupt, markable: true, state: interrupt ? "distracted" : "suspicious", should_nudge: false, matched_rule: { target: "website", value: key } },
+    };
+    state.setSnapshot({ current, settings: state.settings, storage_notice: null });
+    return overlay.renderOverlay(current);
+  };
+  const asked = [];
+  let refused = true;
+  backend.allow_current_for_session = ({ rule }) => {
+    asked.push(rule.value);
+    if (refused) throw "No session is running.";
+    return state.snapshot;
+  };
+  show("reddit.com", "Reddit", true);
+  // Another window is in front by now: the card is still about Reddit.
+  show("example.com", "Example", false);
+  await overlay.overlayAction("allow-session");
+  assert.equal(state.lastError, "Couldn't allow Reddit. Reminders will continue.");
+  assert.equal(overlay.distractionIsActive(), true);
+  assert.match(show("example.com", "Example", false), /You opened Reddit\./);
+  refused = false;
+  await overlay.overlayAction("allow-session");
+  assert.deepEqual([asked, overlay.distractionIsActive(), toast().text], [["reddit.com", "reddit.com"], false, "Reddit is allowed for this session"]);
+  delete backend.allow_current_for_session;
+  state.setLastError("");
+  state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+});
+
+test("a session's headline and its colour say the same thing", () => {
+  const base = {
+    id: 1, goal: "Read", status: "active", strictness: "normal", elapsed_seconds: 5, duration_seconds: 900, remaining_seconds: 895, snoozed_until_seconds: null,
+    exceptions: [], focus: null, pomodoro: null, supervisor_in_front: false, unreadable_browser: null, metrics: { focused_seconds: 5, phone_seconds: 0, nudges: 0 }, camera: { live: false, phone: false, phone_distracted: false },
+  };
+  const at = (state) => ({ focus: { state, activity: { kind: "app", key: "code", label: "Code" } } });
+  const plan = (phase) => ({ pomodoro: { round: 1, rounds: 4, phase, work_seconds: 1500, break_seconds: 300, phase_remaining_seconds: 9, rounds_focused_seconds: [], moments: 1 } });
+  const looks = (more) => {
+    const [, colour, title] = session.renderSession({ ...base, ...more }).match(/active-state-card (state-\w+)[^]*?<h2 aria-live="polite">([^<]*)</);
+    return [title, colour];
+  };
+  const seen = [
+    {}, at("focused"), at("suspicious"), at("distracted"), at("idle"), { ...at("distracted"), supervisor_in_front: true }, { ...at("idle"), supervisor_in_front: true },
+    { ...at("focused"), camera: { live: true, phone: true, phone_distracted: false } }, { ...at("focused"), camera: { live: true, phone: true, phone_distracted: true } },
+    { ...at("focused"), status: "paused" }, { ...plan("break"), status: "paused" }, { ...plan("break_over"), status: "paused" }, { ...plan("work"), ...at("focused") }, { ...at("focused"), status: "snoozed" },
+  ].map(looks);
+  assert.deepEqual(seen, [
+    ["Watching", "state-waiting"], ["On task", "state-focused"], ["Distraction open", "state-suspicious"], ["Distracted", "state-distracted"], ["Away", "state-idle"], ["On task", "state-focused"], ["Away", "state-idle"],
+    ["Phone or watch in view", "state-suspicious"], ["Phone or watch out", "state-distracted"],
+    ["Paused", "state-paused"], ["Break", "state-break"], ["Break over", "state-break"], ["On task", "state-focused"], ["On task", "state-focused"],
+  ]);
+});
+
 test("a save that is refused says so where the user is, and keeps what was typed", async () => {
   await voicePage();
   const refuse = () => {

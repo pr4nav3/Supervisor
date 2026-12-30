@@ -109,6 +109,29 @@ test("the first session after the practice opens its report, though it has the p
   assert.equal(history.sessionReport?.id, 2);
 });
 
+test("a practice that caught something ends on the last step, and leaves no session or report", async () => {
+  history.setSessionReport(null);
+  const saved = [];
+  const { setItem } = globalThis.localStorage;
+  globalThis.localStorage.setItem = (key, value) => saved.push(`${key}=${value}`);
+  for (const [id, caught] of [[60, false], [61, true]]) {
+    held.current = id;
+    await main.refreshSnapshotNow();
+    firstRun.setFirstRunStep("catch");
+    firstRun.setFirstRunOpen(true);
+    firstRun.setPractice({ id, caught });
+    await firstRun.firstRunAction("first-run-end-practice");
+    await settle();
+    assert.deepEqual([firstRun.practice, held.current, held.history.some((item) => item.id === id), history.sessionReport], [null, null, false, null]);
+    assert.ok(firstRun.practiceQuietUntil > Date.now() + 4000, "its closing line stays quiet");
+    assert.equal(firstRun.currentFirstRunStep(), caught ? "done" : "catch");
+    assert.equal(saved.includes("firstRun.done=1"), caught);
+  }
+  globalThis.localStorage.setItem = setItem;
+  firstRun.setFirstRunOpen(false);
+  firstRun.setFirstRunStep(null);
+});
+
 test("a session that ends while a dialog is open opens its report once the dialog closes", async () => {
   // On History too, where the pending report used to be dropped.
   mock.timers.enable({ apis: ["setInterval"] });
