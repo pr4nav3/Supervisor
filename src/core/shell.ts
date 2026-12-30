@@ -40,10 +40,13 @@ export function captureUiState(): {
   winY: number;
   scrolls: Array<[number, number]>;
   focusId: string;
+  dialog: { key: string; button: string } | null;
   start: number | null;
   end: number | null;
 } {
   const active = document.activeElement as HTMLInputElement | null;
+  // Only a button: a field that lost its place must not hand its typing to one.
+  const panel = active?.tagName === "BUTTON" && !active.id ? active.closest<HTMLElement>(".modal-panel") : null;
   return {
     winX: window.scrollX,
     winY: window.scrollY,
@@ -52,6 +55,7 @@ export function captureUiState(): {
       return el ? [el.scrollLeft, el.scrollTop] : [0, 0];
     }),
     focusId: active?.id ?? "",
+    dialog: active && panel ? { key: dialogKey(panel), button: JSON.stringify(active.dataset) } : null,
     start: active?.selectionStart ?? null,
     end: active?.selectionEnd ?? null,
   };
@@ -66,6 +70,9 @@ export function restoreUiState(state: ReturnType<typeof captureUiState>): void {
     }
   });
   window.scrollTo(state.winX, state.winY);
+  if (state.dialog && document.activeElement === document.body) {
+    focusRedrawnButton(state.dialog);
+  }
   if (!state.focusId) {
     return;
   }
@@ -82,6 +89,15 @@ export function restoreUiState(state: ReturnType<typeof captureUiState>): void {
   } catch {
     // not a text field
   }
+}
+
+/** The pressed button of a dialog that was redrawn has no id to find it by: focus goes to the one
+ *  that does the same, else to the dialog's main button, so the next key isn't lost. */
+function focusRedrawnButton({ key, button }: { key: string; button: string }): void {
+  const panel = [...document.querySelectorAll<HTMLElement>(".modal-panel")].find((item) => dialogKey(item) === key);
+  const buttons = [...(panel?.querySelectorAll<HTMLButtonElement>("button") ?? [])].filter((item) => !item.disabled);
+  const same = buttons.find((item) => JSON.stringify(item.dataset) === button);
+  (same ?? buttons.find((item) => item.classList.contains("primary")) ?? buttons[0])?.focus();
 }
 
 /**
@@ -108,7 +124,7 @@ let openDialogs = new Set<string>();
 const dialogKey = (panel: HTMLElement) => panel.getAttribute("aria-labelledby") ?? panel.className;
 
 /** A dialog that just opened takes focus, so keys go to it: its `autofocus` field, else its first
- *  field or button. A dialog already up (a repaint after a click) keeps the focus where it was. */
+ *  field or button. A dialog already up (a repaint after a click) keeps the focus where it was (restoreUiState). */
 export function focusNewDialog(): void {
   const panels = [...document.querySelectorAll<HTMLElement>(".modal-panel")];
   const fresh = panels.filter((panel) => !openDialogs.has(dialogKey(panel)));

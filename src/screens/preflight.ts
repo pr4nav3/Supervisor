@@ -285,6 +285,7 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
 
   if (action === "open-voice-from-start") {
     preflightOpen = false;
+    setRuleEditor(null);
     setClipsVoiceId(draft.voiceId);
     setActiveTab("settings");
     setSettingsView("voice");

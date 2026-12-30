@@ -10,8 +10,8 @@ import {
 } from "../core/format";
 import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import {
-  activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
-  setLastError, setSettingsView, setSiteNames, settingsView,
+  activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, lastError, setActiveTab,
+  setAppNames, setLastError, setReadError, setSettingsView, setSiteNames, settingsView,
 } from "../core/state";
 import { paintSlot, reconcilePolling, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
 import { copyCanvas, drawMonthCard, drawWeekCard } from "../core/cards";
@@ -19,7 +19,7 @@ import { flippedStats, flipStat, renderSessionReport } from "./report";
 import { refreshTrendPeriods, refreshTrends, renderTrends, setTrendPage, trends } from "./trends";
 import { stopWebcamPreview } from "./webcam";
 import { practiceIds } from "./firstRun";
-import { permanentRules, setPermanentRules } from "./rules";
+import { permanentRules, setPermanentRules, setRuleEditor } from "./rules";
 import { leaveVoiceScreen } from "./lines";
 import { renderQuitConfirm, renderReviewLayer, renderSessionOver, setSessionReview } from "./session";
 import { setDayCardKey } from "./home";
@@ -55,6 +55,8 @@ let historyChartsFor = "";
  *  then. Counted, so only the latest arrival draws its data. */
 let weekArriving = false;
 let weekArrival = 0;
+/** No week to draw: on its way, or its read failed. The empty frame, not "no sessions". */
+const weekUnread = () => weekArriving || !historyWeek;
 /** The week picker under the toolbar: open, the month it shows (its first day), and that
  * month's days with sessions. */
 export let weekPickerOpen = false;
@@ -194,6 +196,7 @@ function renderHistoryBody(): string {
     return renderSearchResults();
   }
   const weekStart = historyWeekShown();
+  const unread = weekUnread();
   const sessions = weekArriving ? [] : historyWeek?.sessions ?? [];
   const recap = !weekArriving && weekRecap && weekRecap.start === weekStart ? weekRecap : null;
   // Both charts rise together on arriving at the tab and on the first draw of another week's
@@ -216,11 +219,11 @@ function renderHistoryBody(): string {
     </div>
     <div class="history-seg-row">
       <div class="history-seg" role="group" aria-label="Show">
-        <button type="button" class="${historyPane === "sessions" ? "is-on" : ""}" aria-pressed="${historyPane === "sessions"}" data-action="history-pane" data-pane="sessions">Sessions${weekArriving ? "" : ` · ${sessions.length}`}</button>
-        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${weekArriving ? "" : ` · ${recap?.apps.filter((app) => app.group !== "Away").length ?? 0}`}</button>
+        <button type="button" class="${historyPane === "sessions" ? "is-on" : ""}" aria-pressed="${historyPane === "sessions"}" data-action="history-pane" data-pane="sessions">Sessions${unread ? "" : ` · ${sessions.length}`}</button>
+        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${unread ? "" : ` · ${recap?.apps.filter((app) => app.group !== "Away").length ?? 0}`}</button>
       </div>
     </div>
-    ${weekArriving ? `<section class="panel history-list-panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
+    ${unread ? `<section class="panel history-list-panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
   `;
 }
 
@@ -232,7 +235,7 @@ function renderShareDoor(weekStart: string, recap: WeekRecap | null): string {
     <button type="button" class="panel share-door" data-action="open-share" ${ready ? "" : 'aria-disabled="true"'}>
       <span class="share-door-text">
         <span class="eyebrow">Share</span>
-        <strong>${ready ? "Week and month cards" : weekArriving ? "&nbsp;" : "Nothing to share yet"}</strong>
+        <strong>${ready ? "Week and month cards" : weekUnread() ? "&nbsp;" : "Nothing to share yet"}</strong>
       </span>
       ${ready ? '<span class="trend-door-go" aria-hidden="true">Open ›</span>' : ""}
     </button>
@@ -484,18 +487,20 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
 function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: boolean): string {
   const weeks = trends.weeks;
   const previousStart = addDaysKey(weekStart, -7);
-  const previous = weeks.find((week) => week.start === previousStart);
+  // The weeks read start at the first with a session: one before that, but among the last eight, was empty.
+  const wasEmpty = trends.has_earlier && previousStart >= addDaysKey(thisMondayKey(), -7 * 7);
+  const previous = weeks.find((week) => week.start === previousStart) ?? (wasEmpty ? { session_count: 0, focus_seconds: 0 } : undefined);
   const current = weekStart === thisMondayKey();
   const todayIndex = (new Date().getDay() + 6) % 7;
   let value = "—";
   let caption = "Nothing to compare";
   if (!recap) {
     caption = "";
-  } else if (weeks.length === 0) {
+  } else if (weeks.length === 0 && !trends.has_earlier) {
     value = "No weeks yet";
     caption = "Finish a session and this week starts the chart.";
   } else if (!previous) {
-    const first = weeks[0].start === weekStart && !trends.has_earlier;
+    const first = weeks[0]?.start === weekStart && !trends.has_earlier;
     value = first ? "First week" : "Off the chart";
     caption = first ? "nothing before it" : "older weeks are in Trends";
   } else if (previous.session_count === 0 && recap.session_count === 0) {
@@ -830,7 +835,26 @@ export async function saveAppEdit(): Promise<void> {
       }
     }
   }
+  // The list changes only when Counts as was changed, or an address was: a row in Work can be on
+  // the list (allowed once that session), and a rename must not drop it.
+  const countsChanged = edit.distraction !== edit.wasDistraction;
+  const addressChanged = ruleValue.toLowerCase() !== edit.key.toLowerCase();
+  const target: AppRule["target"] = site ? "website" : "app";
+  const named = (rule: AppRule, value: string) => rule.target === target && rule.value.toLowerCase() === value.toLowerCase();
+  let keep = edit.distraction;
   try {
+    if (edit.listable !== false && (countsChanged || addressChanged)) {
+      // Fresh from the backend: the timer window may have added rules since this window loaded.
+      setPermanentRules(await invoke<AppRule[]>("get_rules"));
+      // A new address keeps the item on the list it was on; Counts as decides otherwise.
+      keep ||= !countsChanged && permanentRules.some((rule) => named(rule, edit.key));
+      // The address is its rule's: off the list, there is nothing to save a new one to.
+      if (addressChanged && !keep) {
+        edit.error = `Only a distraction's address can be changed. Choose Distraction, or put ${edit.key} back.`;
+        paintModalLayer();
+        return;
+      }
+    }
     const name = edit.name.trim() === edit.label && !displayName(edit.kind, edit.key, "") ? "" : edit.name.trim();
     if (name !== displayName(edit.kind, edit.key, "")) {
       if (site) {
@@ -839,22 +863,11 @@ export async function saveAppEdit(): Promise<void> {
         setAppNames(await invoke<Record<string, string>>("set_app_name", { key: edit.key, name }));
       }
     }
-    // The list changes only when Counts as was changed, or a listed site's address was: a row
-    // in Work can be on the list (allowed once that session), and a rename must not drop it.
-    const countsChanged = edit.distraction !== edit.wasDistraction;
-    const addressChanged = ruleValue.toLowerCase() !== edit.key.toLowerCase();
     if (edit.listable !== false && (countsChanged || addressChanged)) {
-      // Fresh from the backend: the timer window may have added rules since this window loaded.
-      setPermanentRules(await invoke<AppRule[]>("get_rules"));
-      const target: AppRule["target"] = site ? "website" : "app";
-      const named = (rule: AppRule, value: string) => rule.target === target && rule.value.toLowerCase() === value.toLowerCase();
       // A rule typed by name ("WhatsApp") catches the app whose key is whatsapp.root. Lowercase
       // with no space it is a key, perhaps of another app that shares the name.
       const typedName = (rule: AppRule) => !site && named(rule, edit.label) && /[\p{Lu}\s]/u.test(rule.value);
       const others = permanentRules.filter((rule) => !named(rule, edit.key) && !named(rule, ruleValue) && !typedName(rule));
-      const listed = permanentRules.some((rule) => named(rule, edit.key));
-      // A new address keeps the item on the list it was on; Counts as decides otherwise.
-      const keep = countsChanged ? edit.distraction : listed;
       const rules = keep ? [{ target, value: ruleValue }, ...others] : others;
       if (JSON.stringify(rules) !== JSON.stringify(permanentRules)) {
         setPermanentRules((await invoke<RulesSaved>("update_rules", { rules })).rules);
@@ -884,7 +897,11 @@ export async function saveAppEdit(): Promise<void> {
   }
   appEdit = null;
   paintModalLayer();
-  paintHistoryBody();
+  if (lastError) {
+    render(); // the banner over the page: one of the reads just above failed
+  } else {
+    paintHistoryBody();
+  }
   showFeedback(`${appEditTitle(edit)} saved`);
 }
 
@@ -905,9 +922,9 @@ function renderMiniTimeline(item: SessionSummary): string {
   `;
 }
 
-/** The confirm boxes and the session-over card, over whatever page is showing. */
+/** The confirm boxes and the session-over card, over whatever page is showing. The last is on top. */
 export function renderModalLayer(): string {
-  return renderHistoryConfirm() + renderQuitConfirm() + renderSessionOver() + renderShareModal() + renderAppEdit();
+  return renderHistoryConfirm() + renderSessionOver() + renderShareModal() + renderAppEdit() + renderQuitConfirm();
 }
 
 export function paintModalLayer(): void {
@@ -945,6 +962,7 @@ export async function refreshHistoryWeek(shouldRender = true): Promise<void> {
   }
   currentWeekStart = monday;
   const request = ++historyWeekRequest;
+  setReadError("week", "");
   try {
     const [week, recap, names] = await Promise.all([
       invoke<HistoryWeek>("get_history_week", { weekStart: historyWeekStart }),
@@ -965,7 +983,7 @@ export async function refreshHistoryWeek(shouldRender = true): Promise<void> {
     if (request !== historyWeekRequest) {
       return;
     }
-    setLastError(errorText(error));
+    setReadError("week", errorText(error));
   }
   if (shouldRender) {
     render();
@@ -1040,13 +1058,18 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
   try {
     sessionReport = await invoke<SessionReport>("get_session_report", { id });
     if (review) {
-      const items = await invoke<RecapApp[]>("review_candidates", { id }).catch(() => []);
+      const items = await invoke<RecapApp[]>("review_candidates", { id }).catch((error): RecapApp[] => {
+        console.error(error);
+        showProblem("Couldn't check this session for missed distractions.");
+        return [];
+      });
       setSessionReview(items.length
         ? { id, saving: false, items: items.map((app) => ({ ...app, distraction: false, renaming: false, name: app.label })) }
         : null);
     }
     historyView = "report";
     setActiveTab("history");
+    setRuleEditor(null);
     setLastError("");
     if (review) {
       localStorage.setItem("review.lastOffered", String(id));
@@ -1135,6 +1158,7 @@ export function animateOnArrival(tab: Tab): void {
  *  drawn again only if it changed: a second draw would snap the rising bars. With nothing read
  *  yet, an empty frame first. */
 export async function arriveAtWeek(): Promise<void> {
+  clearLastError();
   animateOnArrival("history");
   const arrival = ++weekArrival;
   const week = historyWeekShown();
@@ -1153,10 +1177,10 @@ export async function arriveAtWeek(): Promise<void> {
   }
 }
 
-/** What the week is drawn from, to tell whether a fresh read changed it. The names come in no
- *  set order. */
+/** What the week is drawn from, and the error over it, to tell whether a fresh read changed
+ *  either. The names come in no set order. */
 function drawnFrom(): string {
-  return JSON.stringify([historyWeek, weekRecap, trends, Object.entries(appNames).sort()]);
+  return JSON.stringify([lastError, historyWeek, weekRecap, trends, Object.entries(appNames).sort()]);
 }
 
 export function takeAnimation(name: "calendar" | "history" | "trends"): boolean {
@@ -1231,6 +1255,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     sessionReport = null;
     setTrendPage(0);
     pendingAnimations.add("trends");
+    clearLastError();
     await refreshTrends(false);
     await refreshTrendPeriods();
     render();

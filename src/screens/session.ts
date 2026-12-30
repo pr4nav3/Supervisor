@@ -335,6 +335,15 @@ function renderSessionReview(review: { items: ReviewItem[]; saving: boolean }): 
       `);
 }
 
+/** Pressing anything but Escape or Skip keeps a name being typed, as its Save would. */
+function keepTypedName(review: { items: ReviewItem[] }, root: ParentNode): void {
+  root.querySelectorAll<HTMLInputElement>("[data-review-name]").forEach((input) => {
+    const open = review.items[Number(input.dataset.reviewName)];
+    open.name = input.value.trim() || open.label;
+    open.renaming = false;
+  });
+}
+
 /** Renames first, then the answers: the distractions go on the list and count in this session. */
 async function saveSessionReview(): Promise<void> {
   const review = sessionReview;
@@ -342,6 +351,7 @@ async function saveSessionReview(): Promise<void> {
     return;
   }
   review.saving = true;
+  keepTypedName(review, document);
   try {
     for (const item of review.items.filter((item) => item.name.trim() && item.name !== item.label)) {
       if (item.kind === "website") {
@@ -376,12 +386,7 @@ export function bindSessionReview(root: ParentNode): void {
   }
   root.querySelectorAll<HTMLButtonElement>("[data-review-toggle]").forEach((button) => {
     button.addEventListener("click", () => {
-      // Tapping away keeps a name being typed, as its tick would.
-      root.querySelectorAll<HTMLInputElement>("[data-review-name]").forEach((input) => {
-        const open = review.items[Number(input.dataset.reviewName)];
-        open.name = input.value.trim() || open.label;
-        open.renaming = false;
-      });
+      keepTypedName(review, root);
       const item = review.items[Number(button.dataset.reviewToggle)];
       item.distraction = !item.distraction;
       paintReviewLayer();
@@ -402,7 +407,7 @@ export function bindSessionReview(root: ParentNode): void {
         finishRename(item, root.querySelector<HTMLInputElement>(`[data-review-name="${index}"]`), true);
         return;
       }
-      review.items.forEach((other) => (other.renaming = false));
+      keepTypedName(review, root);
       item.renaming = true;
       paintReviewLayer();
       root.querySelector<HTMLInputElement>(`[data-review-name="${index}"]`)?.select();

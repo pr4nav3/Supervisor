@@ -4,6 +4,7 @@ import { errorText, escapeHtml, showProblem, toggle } from "../core/dom";
 import { activeTab, setSettings, setSettingsView, settings, settingsView, snapshot } from "../core/state";
 import { render } from "../core/shell";
 import { captureAccess } from "./firstRun";
+import { setRuleEditor } from "./rules";
 
 let webcamFrame: WebcamFrame | null = null;
 export let webcamError = "";
@@ -193,16 +194,18 @@ export async function setWebcamCamera(camera: number): Promise<void> {
   });
 }
 
-/** A setting the worker reads at launch: a running preview restarts. On failure the control is put back. */
+/** A setting the worker reads at launch: the page's preview restarts. On failure the control is put back. */
 async function updateWebcamWorkerSetting(update: Partial<SessionSettings>, revert: () => void): Promise<void> {
   try {
     setSettings(await invoke<SessionSettings>("update_settings", { update }));
+    webcamError = "";
     if (webcamPreviewStarted) {
       await stopWebcamPreview();
-      webcamFrame = null;
+    }
+    // Also after a start that failed: the new setting may be the one that works.
+    if (settings.webcam_enabled && settingsView === "webcam" && activeTab === "settings") {
       await startWebcamPreview();
     }
-    webcamError = "";
   } catch (error) {
     webcamError = errorText(error);
     revert();
@@ -238,6 +241,7 @@ export async function stopWebcamPreview(): Promise<void> {
   } catch {
     // Worker may already be gone.
   }
+  webcamFrame = null; // the next preview must not open on this one's last picture
 }
 
 export function applyWebcamFrame(frame: WebcamFrame): void {
@@ -418,6 +422,7 @@ function playWebcamAlarm(): void {
 export async function webcamAction(action: string): Promise<void> {
   if (action === "open-webcam-settings") {
     setSettingsView("webcam");
+    setRuleEditor(null);
     webcamError = "";
     render();
     void refreshCameras();

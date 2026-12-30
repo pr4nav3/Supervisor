@@ -4,6 +4,11 @@ import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { backend, element, toast } from "./load-screens.mjs";
 
+/** The window's own mouse listeners, so a test can press and release. */
+const mouse = Object.assign(new EventTarget(), { closest: () => null });
+globalThis.addEventListener = (type, ...rest) => type.startsWith("pointer") && mouse.addEventListener(type, ...rest);
+globalThis.removeEventListener = (type, ...rest) => mouse.removeEventListener(type, ...rest);
+
 const rules = await import("../src/screens/rules.ts");
 const shell = await import("../src/core/shell.ts");
 const dom = await import("../src/core/dom.ts");
@@ -20,11 +25,70 @@ const preflight = await import("../src/screens/preflight.ts");
 const session = await import("../src/screens/session.ts");
 const firstRun = await import("../src/screens/firstRun.ts");
 const settingsPage = await import("../src/screens/settings.ts");
-const { addDaysKey, dayKey } = await import("../src/core/format.ts");
+const { addDaysKey, dayKey, thisMondayKey } = await import("../src/core/format.ts");
 
 const nothing = () => {};
 shell.wire({ applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, render: nothing, runAction: nothing });
 state.setActiveTab("settings");
+
+test("a failed read of the week says so, though Trends beside it is read", async () => {
+  const day = { weeks: [], has_earlier: false, daily_focus: [] };
+  const later = (answer) => () => new Promise((done) => setImmediate(() => done(answer)));
+  backend.get_week_recap = ({ start }) => ({ ...week, start });
+  backend.get_app_names = () => ({});
+  backend.get_trends = later(day);
+  backend.get_history_week = () => {
+    throw "The week could not be read.";
+  };
+  await history.arriveAtWeek();
+  assert.equal(state.lastError, "The week could not be read.");
+  // Nothing was read, so nothing says there are no sessions.
+  assert.doesNotMatch(history.renderHistory(), /Finish a session|Sessions · 0|Nothing to share yet/);
+  // Read at last, its error goes, and the page fills.
+  backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: null, sessions: [] });
+  await history.arriveAtWeek();
+  assert.equal(state.lastError, "");
+  assert.match(history.renderHistory(), /Finish a session/);
+  // Trends takes back only what it said itself.
+  backend.get_trends = () => {
+    throw "Trends could not be read.";
+  };
+  await trends.refreshTrends(false);
+  assert.equal(state.lastError, "Trends could not be read.");
+  backend.get_trends = () => day;
+  await trends.refreshTrends(false);
+  assert.equal(state.lastError, "");
+  state.setLastError("The timer could not be paused.");
+  await trends.refreshTrends(false);
+  assert.equal(state.lastError, "The timer could not be paused.");
+  state.clearLastError();
+});
+
+test("after a long break, the Trends card compares with the empty week before", async () => {
+  const thisWeek = thisMondayKey();
+  const card = async (weekStart, sessions, weeks, has_earlier) => {
+    backend.get_trends = () => ({ weeks, has_earlier, daily_focus: [] });
+    backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: "2024-01-01", sessions: [] });
+    backend.get_week_recap = ({ start }) => ({ ...week, start, session_count: sessions, focus_seconds: sessions * 7200 });
+    await history.historyAction("pick-week", { dataset: { day: weekStart } });
+    await trends.refreshTrends(false);
+    const html = history.renderHistory();
+    return ["value", "caption"].map((part) => html.match(new RegExp(`trend-door-${part}">([^<]*)<`))[1].replace(/, so far$/, ""));
+  };
+  const back = (weeks) => addDaysKey(thisWeek, -7 * weeks);
+  const only = [{ start: thisWeek, session_count: 1, focus_seconds: 7200, median_stretch_seconds: null, recovery_median_seconds: null }];
+  try {
+    assert.deepEqual(await card(thisWeek, 1, only, true), ["↑ 2h 00m", "vs last week"]);
+    assert.deepEqual(await card(thisWeek, 0, [], true), ["Quiet", "no sessions this week or last"]);
+    assert.deepEqual(await card(back(11), 1, [], true), ["Off the chart", "older weeks are in Trends"]);
+    // The oldest week read: what came before it isn't known.
+    assert.deepEqual(await card(back(7), 1, only, true), ["Off the chart", "older weeks are in Trends"]);
+    assert.deepEqual(await card(thisWeek, 1, only, false), ["First week", "nothing before it"]);
+    assert.equal((await card(thisWeek, 0, [], false))[0], "No weeks yet");
+  } finally {
+    await history.historyAction("pick-week", { dataset: { day: thisWeek } });
+  }
+});
 
 /** A new rule's editor, with `values` typed into the Name box one after another. */
 async function typeName(...values) {
@@ -238,6 +302,7 @@ function slowAudio(ms) {
     paused = true;
     constructor(url) {
       super();
+      this.url = url;
       opened.push(url);
     }
     removeAttribute() {}
@@ -258,7 +323,7 @@ function slowAudio(ms) {
       this.paused = true;
       playing.delete(this);
       this.stop?.();
-      this.dispatchEvent(new Event("pause"));
+      setTimeout(() => this.dispatchEvent(new Event("pause"))); // queued, as a browser does
     }
   };
   return playing;
@@ -279,6 +344,105 @@ test("a second press while a line is starting plays one voice and shows no error
   assert.equal(playing.size, 1);
 });
 
+test("a voice sample and a reminder cut each other off without mixing up", async () => {
+  const playing = slowAudio(1);
+  const heard = () => [...playing].map((audio) => audio.url);
+  const cards = [];
+  backend["plugin:event|emit"] = ({ payload }) => void cards.push(payload);
+  const line = { clip_id: "1", phrase_id: "x", path: "line.wav" };
+  const button = { dataset: { clipPath: "sample.wav" }, classList: { toggle: (_, on) => (button.on = on) }, setAttribute: nothing, closest: () => null };
+  const speaking = () => (voice.paintPlayingClip({ querySelectorAll: () => [button] }), button.on);
+  try {
+    // A reminder cuts in on a sample: the sample's button lets go, and leaving the page leaves the reminder.
+    await press("sample.wav");
+    assert.equal(speaking(), true);
+    await voice.playLine(line, "nudge");
+    await wait(5);
+    assert.deepEqual([speaking(), heard()], [false, ["line.wav"]]);
+    voice.stopClip();
+    assert.deepEqual(heard(), ["line.wav"]);
+    // A sample cuts in on a reminder: its card stops saying it speaks, and still has its own line to replay.
+    await press("sample.wav");
+    await wait(5);
+    assert.deepEqual([heard(), cards.at(-1).speaking, voice.nudgeAudio.url], [["sample.wav"], false, "line.wav"]);
+    // Both starting together: only one is heard.
+    voice.stopClip();
+    await Promise.race([Promise.all([voice.playLine(line, "nudge"), press("sample.wav")]), wait(50)]);
+    await wait(5);
+    assert.deepEqual([heard().length, speaking()], [1, heard()[0] === "sample.wav"]);
+    voice.nudgeAudio.pause();
+    voice.stopClip();
+    await wait(5);
+    assert.deepEqual([heard(), speaking()], [[], false]);
+  } finally {
+    delete backend["plugin:event|emit"];
+  }
+});
+
+test("nothing plays into a new recording", async () => {
+  const playing = slowAudio(0);
+  backend["plugin:event|emit"] = nothing;
+  const atStart = [];
+  backend.start_voice_recording = () => (atStart.push(playing.size), { phase: "recording", elapsed_seconds: 0 });
+  backend.stop_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  for (const play of [() => press("sample.wav"), () => voice.playLine({ clip_id: "1", phrase_id: "x", path: "line.wav" }, "nudge")]) {
+    await voice.voiceAction("record-voice");
+    await play();
+    assert.equal(playing.size, 1);
+    await voice.voiceAction("start-recording");
+    await voice.voiceAction("discard-recording");
+  }
+  assert.deepEqual(atStart, [0, 0]);
+  await wait(5); // for the last pause to be reported
+  delete backend["plugin:event|emit"];
+});
+
+test("a voice's card follows its lines as they are added and deleted", async () => {
+  const parts = { applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, runAction: nothing };
+  await voicePage();
+  const all = lines.effectivePhrases().filter((phrase) => phrase.tone === "stern");
+  const clips = all.map(({ id }) => ({ clip_id: id, phrase_id: id, path: `${id}.wav` }));
+  const status = backend.get_voice_backend_status();
+  backend.get_voice_backend_status = () => ({ ...status, profiles: [...status.profiles, { ...status.profiles[0], profile_id: "nan", display_name: "Nan", clips }] });
+  await voice.refreshVoiceStatus(false);
+  let card = "";
+  const draw = () => (card = voice.renderVoiceCard(voice.availableVoices().find((item) => item.profile?.profile_id === "nan")));
+  shell.wire({ ...parts, render: draw });
+  try {
+    draw();
+    assert.match(card, /data-action="select-voice"/);
+    assert.doesNotMatch(card, /lines ready/);
+    const { id } = await addLine("Eyes on the page.");
+    assert.match(card, new RegExp(`${all.length} of ${all.length + 1} lines ready`));
+    lines.setPhraseEditor({ phraseId: id, tone: "stern", moment: "nudge", text: "Eyes on the page.", confirmDelete: true });
+    await lines.linesAction("delete-phrase", { dataset: { phraseId: id } });
+    assert.doesNotMatch(card, /lines ready/);
+  } finally {
+    shell.wire({ ...parts, render: nothing });
+  }
+});
+
+test("the lines panel stays on a voice just recorded", async () => {
+  const saved = { profile_id: "nan", display_name: "Nan", profile_dir: "", reference_path: "nan/reference.wav", tone: null, clips: [] };
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "recordings/1.wav", bytes: 9, duration_seconds: 20, elapsed_seconds: 20, message: "" });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  backend.save_voice_reference_from_path = () => saved;
+  await voicePage();
+  const before = backend.get_voice_backend_status();
+  const picked = state.draft.voiceId;
+  state.draft.voiceId = "starter-female";
+  backend.get_voice_backend_status = () => ({ ...before, profiles: [...before.profiles, saved] });
+  await voice.voiceAction("record-voice");
+  await voice.voiceAction("start-recording");
+  await voice.voiceAction("save-recorded-voice");
+  assert.equal(voice.clipsVoice().name, "Nan");
+  await voice.refreshVoiceStatus(false); // as after Generate, or a second into a session
+  assert.equal(voice.clipsVoice().name, "Nan");
+  state.draft.voiceId = picked;
+});
+
 test("a voice recorded again under a deleted one's name plays the new recording", async () => {
   slowAudio(0);
   const saved = { profile_id: "voice_3", display_name: "Voice 3", profile_dir: "", reference_path: "voice_3/reference.wav", tone: null, clips: [] };
@@ -288,6 +452,7 @@ test("a voice recorded again under a deleted one's name plays the new recording"
   opened.length = 0;
   for (let take = 0; take < 2; take += 1) {
     await voicePage(); // the first take's voice was deleted
+    await voice.voiceAction("record-voice"); // the microphone button is in this dialog
     await voice.voiceAction("start-recording");
     await voice.voiceAction("save-recorded-voice");
     await press(saved.reference_path);
@@ -319,6 +484,36 @@ test("Counts as Work takes an app off the list when its rule was typed by name",
   assert.deepEqual(await work(["WhatsApp"], "whatsapp.root", "WhatsApp"), []);
   // "code" is another app's own key, which only shares the name.
   assert.deepEqual(await work(["code", "code_fork"], "code_fork", "Code"), ["code"]);
+});
+
+test("a new address is saved for a distraction, and refused for a site that isn't one", async () => {
+  const listed = [{ target: "website", value: "youtube.com" }, { target: "website", value: "reddit.com" }];
+  const change = async (key, address, counts) => {
+    let saved = null;
+    let renamed = false;
+    dom.showFeedback("");
+    state.setSiteNames({});
+    backend.resolve_rule_input = ({ text }) => ({ target: "website", value: text });
+    backend.get_rules = () => listed;
+    backend.update_rules = ({ rules: list }) => ({ rules: (saved = list) });
+    backend.set_site_name = () => ((renamed = true), {});
+    backend.reclassify_session_app = () => ({ id: 7 });
+    history.setAppEdit({ kind: "website", key, label: key, name: "My site", address, distraction: false, wasDistraction: false, sessionIds: [7], listable: true, allowed: false, error: "", ...counts });
+    await history.saveAppEdit();
+    const refused = history.appEdit?.error;
+    history.setAppEdit(null);
+    return refused ? [refused, saved, renamed, toast().text] : saved?.map((rule) => rule.value);
+  };
+  const refusal = (key) => [`Only a distraction's address can be changed. Choose Distraction, or put ${key} back.`, null, false, ""];
+  assert.deepEqual(await change("github.com", "gist.github.com"), refusal("github.com"));
+  // An address that is on the list stays on it.
+  assert.deepEqual(await change("github.com", "youtube.com"), refusal("github.com"));
+  assert.deepEqual(await change("reddit.com", "youtube.com", { wasDistraction: true }), refusal("reddit.com"));
+  assert.deepEqual(await change("github.com", "gist.github.com", { distraction: true }), ["gist.github.com", "youtube.com", "reddit.com"]);
+  // In Work, but on the list: allowed once that session.
+  assert.deepEqual(await change("reddit.com", "old.reddit.com", { allowed: true }), ["old.reddit.com", "youtube.com"]);
+  // A distraction in that week whose rule is gone since.
+  assert.deepEqual(await change("x.com", "x.com/home", { distraction: true, wasDistraction: true }), ["x.com/home", "youtube.com", "reddit.com"]);
 });
 
 test("a distraction whose app shares its name can still be renamed", async () => {
@@ -368,6 +563,105 @@ test("switching the webcam off while it starts stops it", async () => {
   started(); // the camera came on after the switch went off
   await new Promise((done) => setImmediate(done));
   assert.deepEqual(calls, ["stop"]);
+});
+
+test("the Webcam page opened again doesn't show the last visit's picture as live", async () => {
+  const seen = { error: null, jpeg: "AAAA", face_in_frame: true, phone_in_frame: true, detected: true };
+  backend.start_webcam_preview = nothing;
+  // A picture already on its way still lands while the camera is being stopped.
+  backend.stop_webcam_preview = () => webcam.applyWebcamFrame(seen);
+  state.settings.webcam_enabled = true;
+  await webcam.webcamAction("open-webcam-settings");
+  webcam.applyWebcamFrame(seen);
+  assert.match(webcam.renderWebcamSettings(), /is-live/);
+  await webcam.stopWebcamPreview();
+  assert.doesNotMatch(webcam.renderWebcamSettings(), /is-live|Your phone or watch is out/);
+});
+
+test("another camera picked after a failed start is tried, and a failure still says so", async () => {
+  let starts = 0;
+  let works = false;
+  backend.start_webcam_preview = () => {
+    starts += 1;
+    if (!works) throw "Camera access is off.";
+  };
+  backend.stop_webcam_preview = nothing;
+  backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+  state.settings.webcam_enabled = true;
+  await webcam.webcamAction("open-webcam-settings");
+  assert.deepEqual([starts, webcam.webcamError], [1, "Camera access is off."]);
+  await webcam.setWebcamCamera(1);
+  assert.deepEqual([starts, webcam.webcamError], [2, "Camera access is off."]);
+  works = true;
+  await webcam.setWebcamCamera(0);
+  assert.deepEqual([starts, webcam.webcamError], [3, ""]);
+  works = false; // a running preview whose restart fails
+  await webcam.setWebcamGpu(false);
+  assert.deepEqual([starts, webcam.webcamError], [4, "Camera access is off."]);
+  // Off, or left for another page, the camera stays off.
+  state.settings.webcam_enabled = false;
+  await webcam.setWebcamCamera(1);
+  assert.equal(starts, 4);
+});
+
+test("a click that closes the personality menu still lands on what was clicked", async () => {
+  const parts = { applySnapshot: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, render: nothing, runAction: nothing };
+  const redrawn = mock.fn();
+  await voicePage();
+  await lines.linesAction("toggle-tone-menu");
+  assert.equal(lines.toneMenuOpen, true);
+  shell.wire({ ...parts, bindEvents: redrawn });
+  mouse.dispatchEvent(new Event("pointerdown"));
+  assert.equal(redrawn.mock.callCount(), 0, "the pressed button was replaced before its click");
+  mouse.dispatchEvent(new Event("pointerup"));
+  assert.equal(redrawn.mock.callCount(), 0);
+  await new Promise((done) => setTimeout(done, 5).ref());
+  assert.deepEqual([lines.toneMenuOpen, redrawn.mock.callCount()], [false, 1]);
+  shell.wire({ ...parts, bindEvents: nothing });
+});
+
+test("keyboard focus stays in a dialog whose pressed button was redrawn", () => {
+  const { getElementById, querySelectorAll, activeElement } = document;
+  const nobody = { id: "", closest: () => null };
+  /** A dialog with these buttons, by action; `*` marks the primary one, `!` a disabled one. */
+  const dialog = (title, ...actions) => {
+    const panel = { className: "modal-panel", getAttribute: () => title, contains: (button) => button.panel === panel };
+    panel.buttons = actions.map((name) => {
+      const action = name.replace(/[*!]/, "");
+      const button = { id: "", tagName: "BUTTON", dataset: { action }, classList: { contains: () => name.endsWith("*") }, disabled: name.endsWith("!"), panel, closest: () => panel };
+      return Object.assign(button, { focus: () => button.disabled || (document.activeElement = button) });
+    });
+    panel.querySelectorAll = () => panel.buttons;
+    panel.querySelector = (selector) => (selector === "[autofocus]" ? null : panel.buttons[0]);
+    return panel;
+  };
+  let open = [];
+  const paint = (...next) =>
+    ((document.getElementById = (id) => (id === "layer" ? { set innerHTML(_) { open = next; if (document.activeElement.panel) document.activeElement = nobody; } } : null)), shell.paintSlot("layer", ""));
+  const focused = () => document.activeElement.dataset?.action;
+  document.querySelectorAll = (selector) => (selector === ".modal-panel" ? open : []);
+  document.body = nobody;
+  document.activeElement = nobody;
+  try {
+    paint(dialog("steps", "skip", "back", "next*"));
+    assert.equal(focused(), "skip"); // a dialog that opens takes focus, as before
+    document.activeElement = open[0].buttons[2];
+    paint(dialog("steps", "skip", "back", "next*"));
+    assert.equal(focused(), "next");
+    paint(dialog("steps", "skip", "back", "start*"));
+    assert.equal(focused(), "start", "with its button gone, the dialog's main one has focus, not Skip");
+    paint(dialog("steps", "start!", "end"));
+    assert.equal(focused(), "end");
+    Object.assign(document.activeElement, { tagName: "INPUT" });
+    paint(dialog("steps", "start*", "end"));
+    assert.equal(focused(), undefined, "typing never moves on to a button");
+    paint(dialog("steps", "end"), dialog("sure", "cancel", "go*"));
+    assert.equal(focused(), "cancel", "a second dialog on top still takes focus");
+    paint();
+    assert.equal(focused(), undefined);
+  } finally {
+    Object.assign(document, { getElementById, querySelectorAll, activeElement });
+  }
 });
 
 test("a week picked in a History left open since Sunday is the week shown", async () => {
@@ -577,6 +871,67 @@ test("going on saves the distraction still being typed, and a refused one stays 
   }
 });
 
+test("Generate comes back once memory is freed, while the Voice page is open", async () => {
+  const drawn = mock.fn();
+  const parts = { applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, runAction: nothing };
+  let reads = 0;
+  let enough = false;
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  await voicePage();
+  const status = backend.get_voice_backend_status();
+  backend.get_voice_backend_status = () => ((reads += 1), { ...status, system: { has_enough_ram: enough, available_ram_bytes: enough ? 6e9 : 1e9, min_free_ram_bytes: 3e9 } });
+  const canGenerate = () => !/data-action="generate-missing" disabled/.test(lines.renderVoiceLinesArea());
+  const wait = async () => {
+    mock.timers.tick(5000);
+    await new Promise((done) => setImmediate(done));
+  };
+  mock.timers.enable({ apis: ["setTimeout"] });
+  shell.wire({ ...parts, render: drawn });
+  try {
+    await voice.refreshVoiceStatus();
+    assert.equal(canGenerate(), false);
+    await wait();
+    drawn.mock.resetCalls();
+    enough = true; // another app was closed
+    await wait();
+    assert.deepEqual([canGenerate(), drawn.mock.callCount()], [true, 1]);
+    // With enough there is nothing to wait for, and nothing is read for a page that isn't open.
+    reads = 0;
+    await wait();
+    assert.equal(reads, 0);
+    enough = false;
+    await voice.refreshVoiceStatus();
+    state.setSettingsView("home");
+    reads = 0;
+    await wait();
+    await wait();
+    assert.equal(reads, 0);
+  } finally {
+    mock.timers.reset();
+    shell.wire({ ...parts, render: nothing });
+  }
+});
+
+test("a line that failed doesn't hide the popup of what comes after it", async () => {
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  await voicePage();
+  const line = lines.phraseBank.find((phrase) => phrase.tone === "stern");
+  backend.generate_voice_clips = () => {
+    throw "The voice engine stopped.";
+  };
+  await lines.linesAction("generate-clip", { dataset: { phraseId: line.id } });
+  assert.equal(lines.clipQueue?.phase, "error");
+  backend.start_voice_model_download = () => ({ phase: "checking", downloaded_bytes: 0, total_bytes: 9, model: { installed: true }, runtime: { installed: true } });
+  await voice.voiceAction("download-model-pack");
+  assert.equal(voice.voiceBusy, "download-model");
+  assert.match(voice.renderVoiceDialogs(), /Checking installed files/);
+  voice.dismissDownloadModal();
+  lines.clearFailedQueue();
+  state.setSettingsView("home");
+});
+
 test("a voice engine download that fails part-way says why", async () => {
   await voicePage();
   const download = { phase: "downloading", downloaded_bytes: 1, total_bytes: 9, eta_seconds: null, message: "", up_to_date: false, check_failed: false, model: { installed: false }, runtime: { installed: false } };
@@ -607,6 +962,67 @@ test("a report that can't be opened says so", async () => {
   dom.showFeedback("");
   await history.openHistoryReport(1);
   assert.deepEqual(toast(), { text: "This session could not be read.", problem: true });
+});
+
+test("the after-session question that can't be read is not taken for nothing to ask", async () => {
+  backend.get_session_report = ({ id }) => ({ ...row(id), strictness: "normal", focus_percent: 100, nudge_count: 0, phone_seconds: 0, longest_stretch_seconds: 342, spans: [], events: [], apps: [] });
+  const open = async (candidates) => {
+    dom.showFeedback("");
+    backend.review_candidates = candidates;
+    await history.openHistoryReport(1, true);
+    return [history.sessionReport?.id, session.sessionReview, toast()];
+  };
+  const quiet = { text: "", problem: false };
+  assert.deepEqual(await open(() => []), [1, null, quiet]);
+  const failed = await open(() => {
+    throw "database is locked";
+  });
+  assert.deepEqual(failed, [1, null, { text: "Couldn't check this session for missed distractions.", problem: true }]);
+  history.setSessionReport(null);
+});
+
+test("a name being typed after a session is kept by the main button and by another Rename", async () => {
+  const item = (key) => ({ key, kind: "website", label: key, name: key, seconds: 600, group: "Work", distraction: false, renaming: false });
+  const saved = {};
+  Object.assign(backend, {
+    review_session: () => ({ rules: [] }),
+    set_site_name: ({ key, name }) => ((saved[key] = name), {}),
+    get_history: () => [],
+    review_candidates: () => [],
+  });
+  const review = { id: 1, saving: false, items: [item("github.com"), item("figma.com"), item("notion.so")] };
+  session.setSessionReview(review);
+  // The popup as drawn: a Rename button per item, and a box for the one being renamed.
+  const click = {};
+  let typedName = "";
+  const page = {
+    querySelector: () => null,
+    querySelectorAll: (selector) => {
+      if (selector === "[data-review-name]") {
+        const index = review.items.findIndex(({ renaming }) => renaming);
+        return index < 0 ? [] : [{ dataset: { reviewName: String(index) }, value: typedName, addEventListener() {} }];
+      }
+      return selector === "[data-review-rename]"
+        ? review.items.map((_, index) => ({ dataset: { reviewRename: String(index) }, addEventListener: (type, listener) => (click[index] = listener) }))
+        : [];
+    },
+  };
+  const { querySelectorAll } = document;
+  document.querySelectorAll = page.querySelectorAll;
+  try {
+    session.bindSessionReview(page);
+    click[0]();
+    typedName = "Code";
+    click[1]();
+    assert.deepEqual(review.items.map(({ name, renaming }) => [name, renaming]), [["Code", false], ["figma.com", true], ["notion.so", false]]);
+    typedName = " Design ";
+    await session.sessionAction("review-save");
+    assert.deepEqual(saved, { "github.com": "Code", "figma.com": "Design" });
+  } finally {
+    document.querySelectorAll = querySelectorAll;
+  }
+  assert.equal(session.sessionReview, null);
+  history.setSessionReport(null);
 });
 
 test("a second click where Delete was lands on Keep it", async () => {

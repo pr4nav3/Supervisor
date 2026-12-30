@@ -2,7 +2,7 @@
 // midnight. The page and the backend are stand-ins (load-screens.mjs).
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { backend } from "./load-screens.mjs";
+import { backend, toast } from "./load-screens.mjs";
 
 const settings = { default_strictness: "normal", voice_profile: "none", status_window_enabled: true, status_window_on_top: true, webcam_gpu: false, webcam_enabled: false, webcam_camera: 0 };
 const running = (id) => ({
@@ -50,10 +50,32 @@ const history = await import("../src/screens/history.ts");
 const firstRun = await import("../src/screens/firstRun.ts");
 const shell = await import("../src/core/shell.ts");
 const state = await import("../src/core/state.ts");
+const dom = await import("../src/core/dom.ts");
+const rules = await import("../src/screens/rules.ts");
+const lines = await import("../src/screens/lines.ts");
 const settle = () => new Promise((done) => setImmediate(() => setImmediate(done)));
 await settle();
 await main.refreshSnapshotNow();
 await settle();
+
+/** Opens the window again on a page with nothing loaded, with some answers changed. */
+let launches = 0;
+async function launch(answers) {
+  const before = { ...backend };
+  Object.assign(backend, answers);
+  rules.setPermanentRules([]);
+  rules.setRuleNames(null);
+  state.setSiteNames({});
+  state.setLastError("");
+  state.setActiveTab("session");
+  try {
+    await import(`../src/main.ts?launch=${++launches}`);
+    await settle();
+  } finally {
+    Object.assign(backend, before);
+  }
+  return dom.app.innerHTML;
+}
 
 /** Runs session `id` for a poll, then ends it. */
 async function runSession(id) {
@@ -173,4 +195,220 @@ test("Escape asks before it throws away a finished recording", async () => {
   await escape();
   await voice.voiceAction("discard-recording");
   assert.deepEqual([voice.recordingOpen, voice.recordedVoice, cleared], [false, null, 1]);
+});
+
+test("a launch read that fails doesn't hide what the others brought", async () => {
+  const youtube = { target: "website", value: "youtube.com" };
+  let accessChecks = 0;
+  const fail = (why) => () => {
+    throw why;
+  };
+  const others = {
+    get_rules: () => [youtube],
+    get_site_names: () => ({ "youtube.com": "YouTube" }),
+    get_capture_access: () => ((accessChecks += 1), { platform: "macos", permissions: { accessibility: "granted" } }),
+  };
+  const page = await launch({ ...others, get_phrase_library: fail("EOF while parsing a value"), get_app_names: fail("disk I/O error") });
+  assert.deepEqual([rules.permanentRules, state.siteNames["youtube.com"], accessChecks], [[youtube], "YouTube", 1]);
+  assert.match(page, /id="last-error"[^>]*>Supervisor couldn&#039;t read your lines and your names for apps\. Restart it to try again\.</);
+
+  // With history off everything read from it fails, and the storage notice alone says so.
+  const off = fail("History is off: Supervisor could not open its storage.");
+  const noHistory = await launch({
+    ...others,
+    ...Object.fromEntries(["get_phrase_library", "get_rule_names", "get_app_names", "get_trends", "get_history_week", "get_week_recap"].map((name) => [name, off])),
+    get_history: () => [],
+    get_session_snapshot: () => ({ ...snapshotNow(), storage_notice: { kind: "off", reason: "the disk is full" } }),
+  });
+  assert.deepEqual([rules.permanentRules, state.siteNames["youtube.com"], accessChecks], [[youtube], "YouTube", 2]);
+  assert.match(noHistory, /History isn&#039;t being saved right now because the disk is full/);
+  assert.doesNotMatch(noHistory, /last-error|History is off/);
+  // No sessions there doesn't make it a first launch.
+  assert.equal(firstRun.firstRunOpen, false);
+});
+
+const locked = () => {
+  throw "database is locked";
+};
+
+test("a new line is never saved over lines that couldn't be read", async () => {
+  const saves = [];
+  backend.update_phrase_library = ({ library }) => (saves.push(library), library);
+  await launch({ get_phrase_library: locked });
+  lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back to it." });
+  await lines.linesAction("save-line");
+  assert.deepEqual(saves, [], "a library of one line went over the saved ones");
+  assert.equal(lines.phraseEditor?.text, "Back to it.");
+  assert.deepEqual(toast(), { text: "Your lines couldn't be read, so they can't be changed yet. Restart Supervisor to try again.", problem: true });
+  // Read at the next launch, they can be changed.
+  await launch({});
+  await lines.linesAction("save-line");
+  assert.deepEqual(saves.map((library) => library.custom_phrases.map(({ text }) => text)), [["Back to it."]]);
+});
+
+test("a new distraction's name is never saved over names that couldn't be read", async () => {
+  const netflix = { target: "website", value: "netflix.com" };
+  const saves = [];
+  await launch({ get_rules: () => [netflix], get_rule_names: locked });
+  Object.assign(backend, {
+    get_rule_names: locked,
+    set_rule_names: ({ names }) => (saves.push(names), names),
+    get_rules: () => [netflix],
+    update_rules: ({ rules: list }) => ({ rules: list }),
+    resolve_app_input: () => ({ target: "app", value: "steam" }),
+  });
+  await rules.handleRuleAction({ dataset: { ruleAction: "add" } });
+  rules.ruleEditorInput({ id: "rule-name", value: "Steam" });
+  await rules.saveRuleForm();
+  assert.deepEqual([saves, rules.ruleEditor?.error], [[], "database is locked"]);
+  // Read at last, the names it had are kept.
+  backend.get_rule_names = () => ({ "website:netflix.com": "Films" });
+  await rules.saveRuleForm();
+  assert.equal(rules.ruleEditor, null);
+  assert.deepEqual(saves, [{ "website:netflix.com": "Films", "app:steam": "Steam" }]);
+  assert.deepEqual(rules.distractions().map(({ name }) => name).sort(), ["Films", "Steam"]);
+});
+
+test("Escape on the Quit question answers it, not the popup underneath", async () => {
+  const voice = await import("../src/screens/voice.ts");
+  const session = await import("../src/screens/session.ts");
+  const escape = () => keydown[0]({ key: "Escape" });
+  const appEdit = { kind: "app", key: "code", label: "Code", name: "Code", address: "code", distraction: false, wasDistraction: false, sessionIds: [], listable: true, allowed: false, error: "" };
+  const popups = {
+    "a distraction": [() => rules.handleRuleAction({ dataset: { ruleAction: "add" } }), () => rules.ruleEditor, () => rules.setRuleEditor(null)],
+    "a line": [() => lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back" }), () => lines.phraseEditor, () => lines.setPhraseEditor(null)],
+    "a voice popup": [() => voice.setVoiceDialog("voice-help"), () => voice.voiceDialog, () => voice.setVoiceDialog(null)],
+    "an app": [() => history.setAppEdit(appEdit), () => history.appEdit, () => history.setAppEdit(null)],
+    "a download": [
+      () => {
+        backend.get_voice_model_download = () => ({ phase: "downloading", downloaded_bytes: 1, total_bytes: 9, model: {}, runtime: {} });
+        return voice.refreshVoiceDownload();
+      },
+      () => voice.voiceBusy,
+      voice.dismissDownloadModal,
+    ],
+  };
+  const left = {};
+  for (const [name, [open, isOpen, close]] of Object.entries(popups)) {
+    await open();
+    session.setQuitConfirmOpen(true);
+    escape();
+    left[name] = [session.quitConfirmOpen, Boolean(isOpen())];
+    session.setQuitConfirmOpen(false);
+    close();
+  }
+  assert.deepEqual(left, Object.fromEntries(Object.keys(popups).map((name) => [name, [false, true]])));
+  // And it is drawn over the others.
+  history.setAppEdit(appEdit);
+  session.setQuitConfirmOpen(true);
+  const layer = history.renderModalLayer();
+  assert.ok(layer.indexOf("quit-confirm-title") > layer.indexOf("app-edit-title"));
+  history.setAppEdit(null);
+  session.setQuitConfirmOpen(false);
+});
+
+test("a form left open on a Settings page doesn't outlive the page", async () => {
+  const settingsPage = await import("../src/screens/settings.ts");
+  const webcam = await import("../src/screens/webcam.ts");
+  lines.setCustomPhraseSets(["Boss"]);
+  backend.start_webcam_preview = () => null;
+  const rename = async () => {
+    state.setActiveTab("settings");
+    state.setSettingsView("voice");
+    await lines.linesAction("rename-tone", { dataset: { tone: "Boss" } });
+    assert.equal(lines.toneRename?.from, "Boss");
+  };
+  const distraction = async () => {
+    state.setActiveTab("settings");
+    state.setSettingsView("home");
+    await rules.handleRuleAction({ dataset: { ruleAction: "add" } });
+    assert.ok(rules.ruleEditor);
+  };
+  const open = () => [lines.toneRename, rules.ruleEditor].filter(Boolean).length;
+  const ways = {
+    "rename, Back": [rename, () => settingsPage.settingsAction("back-settings")],
+    "rename, another tab": [rename, () => lines.leaveVoiceScreen()], // what the tab click calls
+    "rename, a report": [rename, () => history.openHistoryReport(1)],
+    "distraction, Voice page": [distraction, () => settingsPage.settingsAction("open-voice-settings")],
+    "distraction, Webcam page": [distraction, () => webcam.webcamAction("open-webcam-settings")],
+    "distraction, Voice page from the start screen": [
+      async () => {
+        const preflight = await import("../src/screens/preflight.ts");
+        await preflight.preflightAction("open-preflight");
+        await rules.handleRuleAction({ dataset: { ruleAction: "add" } });
+      },
+      async () => (await import("../src/screens/preflight.ts")).preflightAction("open-voice-from-start"),
+    ],
+    "distraction, a report": [distraction, () => history.openHistoryReport(1)],
+  };
+  const left = {};
+  for (const [name, [begin, leave]] of Object.entries(ways)) {
+    await begin();
+    await leave();
+    left[name] = open();
+    lines.closeToneForms();
+    rules.setRuleEditor(null);
+  }
+  state.setSettingsView("home");
+  assert.deepEqual(left, Object.fromEntries(Object.keys(ways).map((name) => [name, 0])));
+});
+
+test("a microphone that opens after the recording dialog closed is stopped, and reminders still play", async () => {
+  const voice = await import("../src/screens/voice.ts");
+  // What the backend holds: a start waits for the microphone question, and clear stops it.
+  let microphone = false;
+  let answer;
+  const recording = { phase: "recording", path: null, bytes: 0, duration_seconds: 0, elapsed_seconds: 0, message: "" };
+  backend.start_voice_recording = () => new Promise((done) => (answer = () => ((microphone = true), done(recording))));
+  backend.stop_voice_recording = () => ((microphone = false), { ...recording, phase: "error" });
+  backend.clear_voice_recording = async () => {
+    microphone = false;
+    await new Promise((done) => setImmediate(done));
+    return { phase: "idle" };
+  };
+  backend["plugin:event|emit"] = () => null;
+  let played = 0;
+  globalThis.Audio = class extends EventTarget {
+    play() {
+      played += 1;
+      return Promise.resolve();
+    }
+    pause() {}
+    removeAttribute() {}
+  };
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  const spoken = { clip_id: "01_a", phrase_id: "a", path: "a.wav" };
+  const after = {};
+  for (const [name, whenAnswered] of Object.entries({
+    "after it closed": async (closing) => {
+      await closing;
+      answer();
+    },
+    "while it closes": async (closing) => {
+      answer();
+      await closing;
+    },
+  })) {
+    await voice.voiceAction("record-voice");
+    const starting = voice.voiceAction("start-recording");
+    await settle();
+    await whenAnswered(voice.voiceAction("discard-recording"));
+    await starting;
+    await settle();
+    played = 0;
+    await voice.playLine(spoken, "nudge");
+    after[name] = [voice.recordingOpen, microphone, played];
+  }
+  assert.deepEqual(after, { "after it closed": [false, false, 1], "while it closes": [false, false, 1] });
+  // Still open, it records.
+  await voice.voiceAction("record-voice");
+  const starting = voice.voiceAction("start-recording");
+  await settle();
+  answer();
+  await starting;
+  assert.equal(microphone, true);
+  assert.match(voice.renderVoiceDialogs(), /data-action="stop-recording"/);
+  await voice.voiceAction("discard-recording");
+  assert.deepEqual([voice.recordingOpen, microphone], [false, false]);
 });

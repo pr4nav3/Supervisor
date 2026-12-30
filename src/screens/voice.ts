@@ -14,7 +14,7 @@ import { activeTab, draft, setSettings, settingsView, theme } from "../core/stat
 import { paintSlot, render } from "../core/shell";
 import {
   clearFailedQueue, clipQueue, closeToneForms, effectivePhrases, FIRST_CLIP_SECONDS, MOMENTS,
-  NEXT_CLIP_SECONDS, phraseEditor, phraseToneOrder, renderLinePopup, renderNewPersonalityModal,
+  newToneDraft, NEXT_CLIP_SECONDS, phraseEditor, phraseToneOrder, renderLinePopup, renderNewPersonalityModal,
   renderVoiceLinesArea, toneLabel, toneOrder,
 } from "./lines";
 import { paintModalLayer } from "./history";
@@ -120,6 +120,28 @@ function voiceLayoutKey(status: VoiceBackendStatus | null): string {
   ].join("|");
 }
 
+let memoryTimer: number | undefined;
+
+/** Memory is freed outside the app: while the lack of it blocks Generate, the open Voice page reads
+ *  it again every few seconds. */
+function watchMemory(): void {
+  clearTimeout(memoryTimer);
+  if (!ramGenerationLocked()) {
+    return;
+  }
+  memoryTimer = window.setTimeout(() => {
+    if (activeTab !== "settings" || settingsView !== "voice") {
+      return; // opening the page reads it again
+    }
+    // These two popups hold typing or a choice only their fields know: a redraw would drop it.
+    if (voiceInfoId || newToneDraft !== null) {
+      watchMemory();
+    } else {
+      void refreshVoiceStatus();
+    }
+  }, 5000);
+}
+
 export async function refreshVoiceStatus(shouldRender = true): Promise<void> {
   const before = voiceLayoutKey(voiceBackend);
   try {
@@ -129,6 +151,7 @@ export async function refreshVoiceStatus(shouldRender = true): Promise<void> {
   } catch (error) {
     voiceError = errorText(error);
   }
+  watchMemory();
 
   if (!shouldRender) {
     return;
@@ -404,7 +427,7 @@ export function renderVoiceDialogs(): string {
     ${showVoiceDialog && voiceDialog === "voice-help" ? renderVoiceHelpModal() : ""}
     ${showVoiceDialog && phraseEditor && !voiceDeleteTargetId ? renderLinePopup() : ""}
     ${showVoiceDialog && !phraseEditor ? renderNewPersonalityModal() : ""}
-    ${voiceBusy && !clipQueue ? renderVoiceBusyModal() : ""}
+    ${voiceBusy && clipQueue?.phase !== "working" ? renderVoiceBusyModal() : ""}
   `;
 }
 
@@ -854,9 +877,11 @@ function openRecordingDialog(): void {
 }
 
 async function closeRecordingDialog(): Promise<void> {
+  // Closed first: a microphone still opening finds it so, and is stopped (startVoiceRecording).
+  recordingOpen = false;
+  paintVoiceLayer();
   await stopVoiceRecording(false);
   await clearVoiceRecording();
-  recordingOpen = false;
   recordingState = "idle";
   recordingError = "";
   resetRecordedVoice();
@@ -881,9 +906,17 @@ async function startVoiceRecording(): Promise<void> {
 
   resetRecordedVoice();
   recordingError = "";
+  // The microphone would take what is playing into the new voice.
+  stopClip();
+  nudgeAudio?.pause();
 
   try {
     const recording = await invoke<VoiceRecordingSnapshot>("start_voice_recording");
+    // macOS asks about the microphone first, and the dialog can close before the answer.
+    if (!recordingOpen) {
+      await clearVoiceRecording();
+      return;
+    }
     applyRecordingSnapshot(recording);
     if (recording.phase === "recording" && recordingTickId === undefined) {
       recordingTickId = window.setInterval(paintRecordingClock, 500);
@@ -941,6 +974,7 @@ async function saveRecordedVoice(): Promise<void> {
     upsertProfile(saved);
     await refreshVoiceStatus(false);
     clipsVoiceId = voiceOptionId(saved.profile_id);
+    clipsVoiceTouched = true;
     await clearVoiceRecording();
     resetRecordedVoice();
     recordingOpen = false;
@@ -1116,6 +1150,7 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     nudgeAudio?.pause();
     // One voice at a time: a recording being listened back to stops for the line.
     voicePreviewAudio?.pause();
+    stopClip();
     lastNudgeVoice = chosen;
   }
   void emit("nudge-voice", { speaking: false, pending: true, ...chosen } satisfies NudgeVoice);
@@ -1139,6 +1174,7 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     };
     audio.addEventListener("ended", ended);
     audio.addEventListener("pause", ended);
+    stopClip(); // one pressed while this line loaded
     await audio.play();
     announceNudge(true);
     voiceError = "";
@@ -1216,12 +1252,15 @@ export function clipBelongsToPhrase(clip: VoiceClipSummary, phraseId: string): b
   return clip.phrase_id === phraseId;
 }
 
-/** The clip a play button started, so that button shows the speaking orb; a second click stops it. */
+/** The clip a play button started, so that button shows the speaking orb; a second click stops it.
+ *  Its audio is apart from a reminder's, which goes on being the one its card stops or replays. */
 let playingClipPath: string | null = null;
+let clipAudio: HTMLAudioElement | null = null;
 
 async function playClip(path: string): Promise<void> {
-  if (path === playingClipPath && nudgeAudio && !nudgeAudio.paused) {
-    nudgeAudio.pause();
+  const wasPlaying = path === playingClipPath;
+  stopClip();
+  if (wasPlaying) {
     return;
   }
   try {
@@ -1230,16 +1269,15 @@ async function playClip(path: string): Promise<void> {
     nudgeAudio?.pause();
     const url = clipAssetUrl(path);
     const audio = new Audio(url);
-    nudgeAudio = audio;
+    clipAudio = audio;
     audio.preload = "auto";
     audio.volume = await playVolume(url);
-    if (nudgeAudio !== audio) {
+    if (clipAudio !== audio) {
       return; // another line was started meanwhile
     }
     const done = () => {
-      if (playingClipPath === path && nudgeAudio === audio) {
-        playingClipPath = null;
-        paintPlayingClip();
+      if (clipAudio === audio) {
+        stopClip();
       }
     };
     audio.addEventListener("ended", done);
@@ -1263,8 +1301,11 @@ async function playClip(path: string): Promise<void> {
  *  does not play on past the step, tab or page it was on. A reminder is not a play button's
  *  line, so it plays on. */
 export function stopClip(): void {
+  clipAudio?.pause();
+  clipAudio = null;
   if (playingClipPath) {
-    nudgeAudio?.pause();
+    playingClipPath = null;
+    paintPlayingClip();
   }
 }
 
@@ -1272,6 +1313,9 @@ export function stopClip(): void {
  *  replace a .wav while this window still has it open. */
 export function releaseAudio(): void {
   stopVoicePreview();
+  const clip = clipAudio;
+  stopClip();
+  clip?.removeAttribute("src");
   nudgeAudio?.pause();
   nudgeAudio?.removeAttribute("src");
 }
@@ -1570,6 +1614,7 @@ async function toggleVoicePreview(): Promise<void> {
     return;
   }
   nudgeAudio?.pause();
+  stopClip();
   const audio = ensureVoicePreviewAudio(path);
   try {
     if (audio.paused) {
