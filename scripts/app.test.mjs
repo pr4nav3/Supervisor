@@ -447,6 +447,32 @@ test("the Webcam page opened again doesn't show the last visit's picture as live
   assert.doesNotMatch(webcam.renderWebcamSettings(), /is-live|Your phone or watch is out/);
 });
 
+test("another camera picked after a failed start is tried, and a failure still says so", async () => {
+  let starts = 0;
+  let works = false;
+  backend.start_webcam_preview = () => {
+    starts += 1;
+    if (!works) throw "Camera access is off.";
+  };
+  backend.stop_webcam_preview = nothing;
+  backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+  state.settings.webcam_enabled = true;
+  await webcam.webcamAction("open-webcam-settings");
+  assert.deepEqual([starts, webcam.webcamError], [1, "Camera access is off."]);
+  await webcam.setWebcamCamera(1);
+  assert.deepEqual([starts, webcam.webcamError], [2, "Camera access is off."]);
+  works = true;
+  await webcam.setWebcamCamera(0);
+  assert.deepEqual([starts, webcam.webcamError], [3, ""]);
+  works = false; // a running preview whose restart fails
+  await webcam.setWebcamGpu(false);
+  assert.deepEqual([starts, webcam.webcamError], [4, "Camera access is off."]);
+  // Off, or left for another page, the camera stays off.
+  state.settings.webcam_enabled = false;
+  await webcam.setWebcamCamera(1);
+  assert.equal(starts, 4);
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });

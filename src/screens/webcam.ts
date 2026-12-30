@@ -194,15 +194,18 @@ export async function setWebcamCamera(camera: number): Promise<void> {
   });
 }
 
-/** A setting the worker reads at launch: a running preview restarts. On failure the control is put back. */
+/** A setting the worker reads at launch: the page's preview restarts. On failure the control is put back. */
 async function updateWebcamWorkerSetting(update: Partial<SessionSettings>, revert: () => void): Promise<void> {
   try {
     setSettings(await invoke<SessionSettings>("update_settings", { update }));
+    webcamError = "";
     if (webcamPreviewStarted) {
       await stopWebcamPreview();
+    }
+    // Also after a start that failed: the new setting may be the one that works.
+    if (settings.webcam_enabled && settingsView === "webcam" && activeTab === "settings") {
       await startWebcamPreview();
     }
-    webcamError = "";
   } catch (error) {
     webcamError = errorText(error);
     revert();
