@@ -520,6 +520,50 @@ test("a click that closes the personality menu still lands on what was clicked",
   shell.wire({ ...parts, bindEvents: nothing });
 });
 
+test("keyboard focus stays in a dialog whose pressed button was redrawn", () => {
+  const { getElementById, querySelectorAll, activeElement } = document;
+  const nobody = { id: "", closest: () => null };
+  /** A dialog with these buttons, by action; `*` marks the primary one, `!` a disabled one. */
+  const dialog = (title, ...actions) => {
+    const panel = { className: "modal-panel", getAttribute: () => title, contains: (button) => button.panel === panel };
+    panel.buttons = actions.map((name) => {
+      const action = name.replace(/[*!]/, "");
+      const button = { id: "", tagName: "BUTTON", dataset: { action }, classList: { contains: () => name.endsWith("*") }, disabled: name.endsWith("!"), panel, closest: () => panel };
+      return Object.assign(button, { focus: () => button.disabled || (document.activeElement = button) });
+    });
+    panel.querySelectorAll = () => panel.buttons;
+    panel.querySelector = (selector) => (selector === "[autofocus]" ? null : panel.buttons[0]);
+    return panel;
+  };
+  let open = [];
+  const paint = (...next) =>
+    ((document.getElementById = (id) => (id === "layer" ? { set innerHTML(_) { open = next; if (document.activeElement.panel) document.activeElement = nobody; } } : null)), shell.paintSlot("layer", ""));
+  const focused = () => document.activeElement.dataset?.action;
+  document.querySelectorAll = (selector) => (selector === ".modal-panel" ? open : []);
+  document.body = nobody;
+  document.activeElement = nobody;
+  try {
+    paint(dialog("steps", "skip", "back", "next*"));
+    assert.equal(focused(), "skip"); // a dialog that opens takes focus, as before
+    document.activeElement = open[0].buttons[2];
+    paint(dialog("steps", "skip", "back", "next*"));
+    assert.equal(focused(), "next");
+    paint(dialog("steps", "skip", "back", "start*"));
+    assert.equal(focused(), "start", "with its button gone, the dialog's main one has focus, not Skip");
+    paint(dialog("steps", "start!", "end"));
+    assert.equal(focused(), "end");
+    Object.assign(document.activeElement, { tagName: "INPUT" });
+    paint(dialog("steps", "start*", "end"));
+    assert.equal(focused(), undefined, "typing never moves on to a button");
+    paint(dialog("steps", "end"), dialog("sure", "cancel", "go*"));
+    assert.equal(focused(), "cancel", "a second dialog on top still takes focus");
+    paint();
+    assert.equal(focused(), undefined);
+  } finally {
+    Object.assign(document, { getElementById, querySelectorAll, activeElement });
+  }
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
