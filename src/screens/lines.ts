@@ -47,6 +47,12 @@ let hiddenPhrases = new Set<string>();
 export function setHiddenPhrases(value: Set<string>): void {
   hiddenPhrases = value;
 }
+/** The saved lines couldn't be read at launch. A save writes the whole set, so one now would
+ *  erase them. */
+let linesUnread = false;
+export function setLinesUnread(value: boolean): void {
+  linesUnread = value;
+}
 /** The personality forms under the cards: a rename, a delete awaiting its confirm, a new name. */
 export let toneRename: { from: VoiceTone; value: string } | null = null;
 export let toneDeleteArmed: VoiceTone | null = null;
@@ -492,6 +498,10 @@ export function leaveVoiceScreen(): void {
 /** Edits the line library and saves it. A failed save puts the library back and
  *  says why; an open popup keeps what was typed. */
 async function editLibrary(mutate: () => void): Promise<boolean> {
+  if (linesUnread) {
+    showProblem("Your lines couldn't be read, so they can't be changed yet. Restart Supervisor to try again.");
+    return false;
+  }
   const backup = {
     customPhrases: customPhrases.map((phrase) => ({ ...phrase })),
     customPhraseSets: [...customPhraseSets],

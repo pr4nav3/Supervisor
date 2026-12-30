@@ -2,7 +2,7 @@
 // midnight. The page and the backend are stand-ins (load-screens.mjs).
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { backend } from "./load-screens.mjs";
+import { backend, toast } from "./load-screens.mjs";
 
 const settings = { default_strictness: "normal", voice_profile: "none", status_window_enabled: true, status_window_on_top: true, webcam_gpu: false, webcam_enabled: false, webcam_camera: 0 };
 const running = (id) => ({
@@ -52,6 +52,7 @@ const shell = await import("../src/core/shell.ts");
 const state = await import("../src/core/state.ts");
 const dom = await import("../src/core/dom.ts");
 const rules = await import("../src/screens/rules.ts");
+const lines = await import("../src/screens/lines.ts");
 const settle = () => new Promise((done) => setImmediate(() => setImmediate(done)));
 await settle();
 await main.refreshSnapshotNow();
@@ -223,4 +224,23 @@ test("a launch read that fails doesn't hide what the others brought", async () =
   assert.doesNotMatch(noHistory, /last-error|History is off/);
   // No sessions there doesn't make it a first launch.
   assert.equal(firstRun.firstRunOpen, false);
+});
+
+const locked = () => {
+  throw "database is locked";
+};
+
+test("a new line is never saved over lines that couldn't be read", async () => {
+  const saves = [];
+  backend.update_phrase_library = ({ library }) => (saves.push(library), library);
+  await launch({ get_phrase_library: locked });
+  lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back to it." });
+  await lines.linesAction("save-line");
+  assert.deepEqual(saves, [], "a library of one line went over the saved ones");
+  assert.equal(lines.phraseEditor?.text, "Back to it.");
+  assert.deepEqual(toast(), { text: "Your lines couldn't be read, so they can't be changed yet. Restart Supervisor to try again.", problem: true });
+  // Read at the next launch, they can be changed.
+  await launch({});
+  await lines.linesAction("save-line");
+  assert.deepEqual(saves.map((library) => library.custom_phrases.map(({ text }) => text)), [["Back to it."]]);
 });

@@ -44,7 +44,7 @@ import {
 import {
   bindClipsControls, bindPhraseEditor, clipQueue, closeToneForms, leaveVoiceScreen, linesAction,
   newToneDraft, paintClipsPanel, phraseBank, phraseEditor, setCustomPhrases, setCustomPhraseSets,
-  setHiddenPhrases, setNewToneDraft, setPhraseEditor, setPhraseOverrides, toneDeleteArmed,
+  setHiddenPhrases, setLinesUnread, setNewToneDraft, setPhraseEditor, setPhraseOverrides, toneDeleteArmed,
   toneMenuOpen, toneRename,
 } from "./screens/lines";
 import {
@@ -137,6 +137,7 @@ async function loadMainState(): Promise<void> {
   // Only the chips read these; without them each rule shows under its own name.
   take(loadedRuleNames, "your names for distractions", setRuleNames);
   take(loadedLibrary, "your lines", setPhraseLibrary);
+  setLinesUnread(loadedLibrary.status === "rejected");
   // Every past session is known, except the newest one no report was ever offered for: a
   // session ended by quitting, or finished while the window was away, is offered on launch.
   const offered = Number(localStorage.getItem("review.lastOffered") ?? "0");
