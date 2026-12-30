@@ -1443,9 +1443,6 @@ fn download_model_files(
             let _ = fs::remove_file(&tmp);
             return Err(crate::plain("Part of the download was damaged. Try again.", file.path));
         }
-        if target.exists() {
-            fs::remove_file(&target).map_err(|error| error.to_string())?;
-        }
         fs::rename(&tmp, &target).map_err(|error| error.to_string())?;
         completed_bytes += file.bytes;
     }
