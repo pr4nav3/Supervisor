@@ -690,7 +690,10 @@ export function renderAppColumns(apps: RecapApp[], sessionId: number | null, per
   const awayLine = away.length ? `Away: ${away.map((row) => `${row.label} ${formatHours(row.seconds)}`).join(" · ")}` : "";
   const editable = [...work, ...distractions].some((item) => editableApp(item));
   // With nothing in either column the time was all away (a locked screen, a sleeping Mac).
-  const noWork = distractions.length ? "Every minute was on something from the distractions list." : "Nothing was recorded; this time counted as away.";
+  const allListed = !away.length && !distractions.some((app) => app.key === "phone");
+  const noWork = !distractions.length
+    ? "Nothing was recorded; this time counted as away."
+    : allListed ? "Every minute was on something from the distractions list." : "No work was recorded.";
   return `
     <div class="week-app-cols">
       ${column("Work", work, noWork)}

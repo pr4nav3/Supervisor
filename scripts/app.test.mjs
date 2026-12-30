@@ -857,6 +857,14 @@ test("Share names a past week and month as past", async () => {
   }
 });
 
+test("a report says every minute was on the distractions list only when it was", () => {
+  const app = (group, key) => ({ group, kind: "app", key, label: key, seconds: 300 });
+  const says = (...apps) => /Every minute was on something/.test(history.renderAppColumns(apps, 1, "session"));
+  assert.equal(says(app("Distractions", "steam")), true);
+  assert.equal(says(app("Distractions", "steam"), app("Away", "code")), false);
+  assert.equal(says(app("Distractions", "phone")), false);
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
