@@ -157,8 +157,9 @@ pub fn install_runtime(
     // Named after the hash, so a partial of an asset since replaced at the same URL is never
     // resumed into the new one (old bytes + new bytes fail the hash). Older partials go.
     remove_other_partials(&runtime_root(root), &archive_path);
-    // The zip, then its unpacked copy (about twice the zip) beside it until the zip is removed.
-    // A part kept from an earlier attempt already has its share.
+    // The zip, then its unpacked copy (about three times the zip) beside it until the zip is
+    // removed; the margin `ensure_free_space` adds covers the zip. A part kept from an earlier
+    // attempt already has its share.
     let kept = file_bytes(&archive_path).min(asset.bytes);
     crate::voice::ensure_free_space(root, install_space(asset.bytes, rest_bytes) - kept)?;
     let client = download_client()?;

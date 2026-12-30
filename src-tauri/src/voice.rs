@@ -2831,11 +2831,15 @@ mod tests {
     #[test]
     fn the_space_asked_for_covers_the_engine_and_the_model() {
         let dir = test_dir("space");
-        let engine = 310_795_234;
-        let space = |rest| voice_runtime::install_space(engine, rest);
-        assert_eq!(missing_bytes(&dir, MODEL_FILES), required_model_bytes(), "nothing is installed");
-        assert!(space(missing_bytes(&dir, MODEL_FILES)) >= 3 * engine + required_model_bytes());
-        assert_eq!(space(0), 3 * engine, "an engine update with the model in place asks for its own room only");
+        // The Windows engine of 2026-11-05: its zip, and what it takes up unpacked, as measured on
+        // a disk with 4 KB clusters.
+        let (zip, unpacked) = (310_795_234, 968_359_936);
+        let asked = |rest| voice_runtime::install_space(zip, rest) + EXTRA_DOWNLOAD_HEADROOM_BYTES;
+        let model = missing_bytes(&dir, MODEL_FILES);
+        assert_eq!(model, required_model_bytes(), "nothing is installed");
+        assert!(asked(0) >= zip + unpacked, "the disk fills up while the engine is unpacked");
+        assert!(asked(model) >= unpacked + model, "the disk fills up during the model's download");
+        assert!(asked(0) < model, "an engine update with the model in place asks for the model's room too");
     }
 
     #[test]
