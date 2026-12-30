@@ -809,6 +809,8 @@ button.orb:active .orb-core {
     .on-phone { display: block; grid-column: 1 / -1; margin: 0; padding: 14px 16px; border: var(--border); border-radius: 7px; background: var(--sv-yellow); color: #141410; box-shadow: 2px 2px 0 var(--sv-shadow-color); font-size: 0.98rem; }
   }
   @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
     .is-speaking .wave i { animation: none; }
+    .is-speaking .orb-bars i { height: calc(var(--peak, 20px) * 0.65); animation: none; }
     .eye .shutter { animation: none; }
   }
