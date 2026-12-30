@@ -1,6 +1,7 @@
 // The main window's own life, on main.ts itself: a session ending, the first run's practice,
 // midnight. The page and the backend are stand-ins (load-screens.mjs).
 import { mock, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { backend } from "./load-screens.mjs";
 
@@ -61,7 +62,7 @@ await main.refreshSnapshotNow();
 await settle();
 
 test("without element timing or animation frames, the main window still asks to be shown soon", async () => {
-  await new Promise((done) => setTimeout(done, 300));
+  await wait(300); // the page's own timers are stand-ins that don't keep the test alive
   globalThis.requestAnimationFrame = requestAnimationFrame;
   assert.ok(asksToShow > 0);
 });
