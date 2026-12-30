@@ -680,12 +680,7 @@ async function startModelDownload(): Promise<void> {
     const download = await invoke<VoiceDownloadSnapshot>("start_voice_model_download");
     applyDownloadSnapshot(download);
     voiceError = "";
-    if (download.phase === "complete") {
-      await refreshVoiceStatus(false);
-      showFeedback(download.up_to_date ? "Up to date" : "Voice engine ready");
-    } else {
-      startDownloadPolling();
-    }
+    startDownloadPolling();
   } catch (error) {
     voiceBusy = null;
     showProblem(errorText(error));
