@@ -456,7 +456,7 @@ async function saveEditor(): Promise<boolean> {
   // A website or app another chip had moves to this one, and that chip may vanish: say so.
   const moved = permanentRules
     .filter((rule) => addedKeys.has(ruleKey(rule)) && !replaced.has(ruleKey(rule)) && ruleName(rule).toLowerCase() !== name.toLowerCase())
-    .map((rule) => `${rule.value} moved from ${ruleName(rule)} to ${name}`);
+    .map((rule) => `${rule.target === "app" ? displayName("app", rule.value, rule.value) : rule.value} moved from ${ruleName(rule)} to ${name}`);
   const refused = await saveRules(rules);
   if (refused) {
     showEditorError(editor, refused);

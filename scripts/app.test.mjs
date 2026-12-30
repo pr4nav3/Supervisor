@@ -982,6 +982,23 @@ test("the distraction form's error goes as soon as the box it is about is typed 
   }
 });
 
+test("an app moved to another distraction is named, not shown by its key", async () => {
+  rules.setPermanentRules([{ target: "app", value: "ms-teams" }]);
+  rules.setRuleNames({});
+  state.setAppNames({ "ms-teams": "Microsoft Teams" });
+  backend.get_rules = () => rules.permanentRules;
+  backend.resolve_app_input = () => ({ target: "app", value: "ms-teams" });
+  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.set_rule_names = ({ names }) => names;
+  await typeName("Work chat");
+  rules.ruleEditorInput({ id: "rule-app", value: "Microsoft Teams" });
+  await rules.saveRuleForm();
+  assert.equal(toast().text, "Microsoft Teams moved from Microsoft Teams to Work chat");
+  state.setAppNames({});
+  rules.setPermanentRules([]);
+  rules.setRuleNames({});
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
