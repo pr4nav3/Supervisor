@@ -17,26 +17,37 @@ on:
 permissions:
   contents: read
 
+# A push leaves the run before it alone: Macs are scarce and a half-finished run is still worth reading.
 concurrency:
-  group: mac-app-${{ github.ref }}
-  cancel-in-progress: true
+  group: mac-app-${{ github.sha }}
 
+# The app is built from two commits and driven by this branch's one driver, so a fix is seen
+# against the code it fixes. Neither processor waits for the other: GitHub is short of Apple
+# silicon and drops a job it finds no Mac for. At most four Macs at once: the account gets five,
+# and main's own checks need one.
 jobs:
-  # Neither processor waits for the other: GitHub is short of Apple silicon and drops a job it
-  # finds no Mac for. At most four Macs at once: the account gets five, main's own checks need one.
   build-apple:
+    strategy: &apps
+      fail-fast: false
+      matrix:
+        include:
+          # main
+          - { app: before, commit: 27cd2d877334d2f6afb5c413e94974426b856e81 }
+          # audit-bugs-rust: the timer window takes the size of its card
+          - { app: after, commit: be5b6a74b896a175871d18f6c63085d5a5b6f623 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ matrix.commit }}
           persist-credentials: false
       # The finished app, reused until something it is built from changes.
       - id: app
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: Supervisor.zip
-          key: mac-app-${{ runner.arch }}-${{ hashFiles('src/**', 'src-tauri/**', 'index.html', 'package-lock.json', 'vite.config.ts', '.github/workflows/mac-app.yml') }}
+          key: mac-app-${{ runner.arch }}-${{ matrix.commit }}
       - if: steps.app.outputs.cache-hit != 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -55,7 +66,7 @@ jobs:
           ditto -c -k --keepParent src-tauri/target/debug/bundle/macos/Supervisor.app Supervisor.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: app-${{ runner.arch }}
+          name: app-${{ runner.arch }}-${{ matrix.app }}
           path: Supervisor.zip
           retention-days: 7
 
@@ -65,8 +76,11 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        os: [macos-26, macos-15]
-        accessibility: [granted, missing]
+        include:
+          - { os: macos-26, app: after, accessibility: granted }
+          - { os: macos-26, app: before, accessibility: missing, scenarios: launch card_over_an_app corner_timer }
+          - { os: macos-26, app: after, accessibility: missing }
+          - { os: macos-15, app: after, accessibility: granted }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: &drive
@@ -75,7 +89,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: app-${{ runner.arch }}
+          name: app-${{ runner.arch }}-${{ matrix.app }}
           path: ${{ runner.temp }}/app
       - name: Sign the app for this job
         run: |
@@ -83,11 +97,11 @@ jobs:
           sh scripts/mac-drive/sign.sh "$RUNNER_TEMP/app/Supervisor.app" src-tauri/Entitlements.plist
       - run: python3 scripts/mac-drive/drive.py "$RUNNER_TEMP/app/Supervisor.app" "$RUNNER_TEMP/out" ${{ matrix.accessibility }} $SCENARIOS
         env:
-          SCENARIOS: ${{ inputs.scenarios }}
+          SCENARIOS: ${{ inputs.scenarios || matrix.scenarios }}
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: drive-${{ matrix.os }}-${{ matrix.accessibility }}
+          name: drive-${{ matrix.os }}-${{ matrix.app }}-${{ matrix.accessibility }}
           path: |
             ${{ runner.temp }}/out
             !${{ runner.temp }}/out/look
@@ -95,6 +109,7 @@ jobs:
           retention-days: 14
 
   build-intel:
+    strategy: *apps
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *build
@@ -105,8 +120,11 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        os: [macos-26-intel, macos-15-intel]
-        accessibility: [granted, missing]
+        include:
+          - { os: macos-26-intel, app: after, accessibility: granted }
+          - { os: macos-26-intel, app: before, accessibility: missing, scenarios: launch card_over_an_app corner_timer }
+          - { os: macos-15-intel, app: after, accessibility: granted }
+          - { os: macos-15-intel, app: after, accessibility: missing }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: *drive

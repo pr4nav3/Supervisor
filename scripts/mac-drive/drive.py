@@ -121,6 +121,8 @@ class App:
         self.call("update_rules", rules=list(rules))
         self.call("start_session", input={
             "goal": goal, "duration_minutes": minutes, "strictness": "strict", "exceptions": [], "source": "mac check"})
+        # Started behind the page's back; coming into view is when it looks again by itself.
+        self.js("document.dispatchEvent(new Event('visibilitychange'))")
         current = self.session()
         if not current:
             raise Failed("no session after starting one")
@@ -336,7 +338,11 @@ def open_document(mac):
     note = mac.out / "note.txt"
     note.write_text("A neutral document.\n")
     subprocess.run(["open", "-a", "TextEdit", str(note)], check=True, timeout=30)
-    mac.wait("TextEdit in front", lambda: mac.front() == "TextEdit", 20)
+    until = time.time() + 120
+    while not (mac.front() == "TextEdit" and any(w["app"] == "TextEdit" for w in mac.windows())):
+        if time.time() > until:
+            raise RuntimeError("not tested: TextEdit opened no window in 120 s")
+        time.sleep(1)
 
 
 def open_stage(mac, *words):
@@ -469,7 +475,15 @@ def permission_changes(mac):
 
     def given():
         grant.grant(str(mac.app), "Accessibility")
-        says("granted")
+        try:
+            says("granted")
+        except Failed:
+            # System Settings tells a running app; a row written by hand may not. A new launch
+            # reading granted shows the row itself was good.
+            mac.stop()
+            mac.start()
+            says("granted")
+            raise RuntimeError("not tested: the running app did not see the new row, a new launch did")
         mac.wait("the notice gone", lambda: mac.text(".notice-access") is None, 10)
         return "without a restart"
 
@@ -664,7 +678,7 @@ def chrome_opened(mac):
     return False
 
 
-def sites(mac):
+def sites(mac, browser="Safari"):
     serve_stand_ins(mac)
 
     def visit(browser, site):
@@ -701,25 +715,27 @@ def sites(mac):
             lambda f: f if (f.get("activity") or {}).get("key") == WORK else None)(mac.focus()), 20)
         return equal(seen["distracting"], False, "a work site counted as a distraction")
 
-    for browser in ("Safari", "Google Chrome"):
-        if browser == "Google Chrome" and not chrome_opened(mac):
-            mac.note("Google Chrome not tested, it never opened a window", [w for w in mac.look("windows") if w["app"] in DIALOGS])
-            clear(mac)
-            break
-        if mac.granted:
-            if mac.check(f"a site told by its address in {browser}", lambda: told(browser)):
-                mac.check(f"a reminder card over {browser}", lambda: card_up(mac, DISTRACTION))
-                mac.check(f"a reminder card over a full-screen {browser}", lambda: over_full_screen(browser))
-                mac.check(f"a site not on the list is left alone in {browser}", lambda: work_left_alone(browser))
-        else:
-            mac.control(f"no permission, no site in {browser}", lambda: told(browser), f"for {DISTRACTION} told in")
-            # In front, as someone would look: macOS doesn't draw a page the browser covers.
-            subprocess.run(["open", "-a", str(mac.app)], check=True, timeout=60)
-            mac.check(f"the session says why, after {browser}", lambda: mac.wait(
-                "the Accessibility notice", lambda: "Accessibility" in (mac.text(".notice-access") or ""), 10))
-        mac.end_session()
-        close(browser)
-        time.sleep(2)
+    if mac.granted:
+        if mac.check(f"a site told by its address in {browser}", lambda: told(browser)):
+            mac.check(f"a reminder card over {browser}", lambda: card_up(mac, DISTRACTION))
+            mac.check(f"a reminder card over a full-screen {browser}", lambda: over_full_screen(browser))
+            mac.check(f"a site not on the list is left alone in {browser}", lambda: work_left_alone(browser))
+    else:
+        mac.control(f"no permission, no site in {browser}", lambda: told(browser), f"for {DISTRACTION} told in")
+        mac.note(f"what the timer says over {browser} without the permission", mac.text(".overlay-shell", "overlay"))
+        # In front, as someone would look: macOS doesn't draw a page the browser covers.
+        subprocess.run(["open", "-a", str(mac.app)], check=True, timeout=60)
+        mac.check(f"the main window says why, after {browser}", lambda: mac.wait(
+            "the Accessibility notice", lambda: "Accessibility" in (mac.text(".notice-access") or ""), 10))
+    mac.end_session()
+    close(browser)
+    time.sleep(2)
+
+
+def chrome(mac):
+    if chrome_opened(mac):
+        return sites(mac, "Google Chrome")
+    mac.note("Google Chrome not tested, it never opened a window", [w for w in mac.look("windows") if w["app"] in DIALOGS])
 
 
 def asked_first(mac, what):
@@ -882,20 +898,22 @@ def screen_off(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "permission": permission, "corner_timer": corner_timer,
-    "card_over_an_app": card_over_an_app, "card_over_full_screen": card_over_full_screen,
-    "card_buttons": card_buttons, "card_when_hidden": card_when_hidden, "sites": sites,
-    "closed_window": closed_window, "quitting": quitting, "history_off": history_off,
-    "permission_changes": permission_changes, "recovery": recovery, "one_copy": one_copy,
-    "runs_out": runs_out, "screen_off": screen_off,
+    "launch": launch, "permission": permission, "sites": sites, "card_buttons": card_buttons,
+    "card_over_full_screen": card_over_full_screen, "card_over_an_app": card_over_an_app,
+    "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
+    "quitting": quitting, "history_off": history_off, "permission_changes": permission_changes,
+    "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out, "chrome": chrome,
+    "screen_off": screen_off,
 }
 # Without the permission only what it changes is worth the time.
-MISSING = ("launch", "permission", "corner_timer", "card_over_an_app", "sites", "history_off", "permission_changes")
+MISSING = ("launch", "permission", "sites", "card_over_an_app", "corner_timer", "history_off", "permission_changes", "chrome")
 
 
 def serve_stand_ins(mac):
     site = mac.out / "site"
-    site.mkdir(exist_ok=True)
+    if site.exists():
+        return
+    site.mkdir()
     (site / "index.html").write_text("<!doctype html><title>Stand-in page</title><h1>Stand-in page</h1><p>Served by this runner.")
     subprocess.run(["sudo", "sh", "-c", f"printf '127.0.0.1 {DISTRACTION} {WORK}\\n' >> /etc/hosts; dscacheutil -flushcache; killall -HUP mDNSResponder"], check=True)
     # -I keeps Python from importing out of the folder it serves. Bound without looking up its own
