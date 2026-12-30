@@ -72,6 +72,8 @@ jobs:
 
   drive-apple:
     needs: build-apple
+    # One build that fails must not keep the other from being driven.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -120,6 +122,7 @@ jobs:
 
   drive-intel:
     needs: build-intel
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       max-parallel: 2
