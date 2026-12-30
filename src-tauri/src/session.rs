@@ -50,6 +50,8 @@ pub struct SessionManager {
     /// was last tried.
     unfinished: Vec<EndedSession>,
     unfinished_tried_at: Duration,
+    /// The rules in use could not be saved; tried again along with `unfinished`.
+    rules_unsaved: bool,
 }
 
 impl SessionManager {
@@ -65,6 +67,7 @@ impl SessionManager {
                 startup_notice,
                 unfinished: Vec::new(),
                 unfinished_tried_at: Duration::ZERO,
+                rules_unsaved: false,
             },
             None => Self::without_storage(startup_notice),
         }
@@ -80,6 +83,7 @@ impl SessionManager {
             startup_notice,
             unfinished: Vec::new(),
             unfinished_tried_at: Duration::ZERO,
+            rules_unsaved: false,
         }
     }
 
@@ -175,27 +179,40 @@ impl SessionManager {
         });
     }
 
-    /// Writes the rules. History is never rescored: what a session recorded stands.
-    fn save_rules(&mut self, rules: Vec<AppRule>) {
-        if rules == self.persisted_rules {
-            return;
+    /// Puts the rules in use and writes them. History is never rescored: what a session recorded
+    /// stands. An error means they are in use but not saved yet.
+    fn save_rules(&mut self, rules: Vec<AppRule>) -> Result<(), String> {
+        if rules != self.persisted_rules {
+            self.persisted_rules = rules;
+            self.rules_unsaved = self.storage.is_some();
         }
-        save(self.storage.as_ref(), "save rules", |storage| storage.replace_rules(&rules));
-        self.persisted_rules = rules;
+        self.write_unsaved_rules();
+        match self.storage.as_ref().and_then(SessionStorage::failure) {
+            Some(reason) if self.rules_unsaved => Err(format!(
+                "The change is in use, but it couldn't be saved because {reason}. Supervisor will keep trying."
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    fn write_unsaved_rules(&mut self) {
+        if self.rules_unsaved {
+            self.rules_unsaved = !save(self.storage.as_ref(), "save rules", |storage| storage.replace_rules(&self.persisted_rules));
+        }
     }
 
     pub fn rules(&self) -> Vec<AppRule> {
         keep_current_rules(self.persisted_rules.clone())
     }
 
-    /// Saves the rules and applies them to the running session from its next sample.
+    /// Saves the rules and applies them to the running session from its next sample, saved or not.
     pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> Result<RulesSaved, String> {
         let rules = checked_rules(rules)?;
-        self.save_rules(rules.clone());
+        let saved = self.save_rules(rules.clone());
         if let Some(session) = self.current.as_mut() {
             session.set_rules(rules.clone(), now, self.storage.as_ref());
         }
-        Ok(RulesSaved { rules })
+        saved.map(|()| RulesSaved { rules })
     }
 
     pub fn site_names(&self) -> HashMap<String, String> {
@@ -250,9 +267,9 @@ impl SessionManager {
         // Refused before anything is written.
         let rules = checked_rules(rules)?;
         self.storage()?.review_session(id, &keys, &work)?;
-        let saved = self.update_rules(rules, now)?;
+        let saved = self.update_rules(rules, now);
         self.refresh_history();
-        Ok(saved)
+        saved
     }
 
     /// From a report: one app's or site's time in that session counts as a distraction, or as
@@ -440,11 +457,18 @@ impl SessionManager {
         self.snapshot(now)
     }
 
-    /// The window in front becomes a distraction, for good.
-    pub fn flag_current(&mut self, now: Duration) -> Result<SessionSnapshot, String> {
-        if let Some(session) = self.current.as_mut() {
-            if let Some(rules) = session.flag_current(now, self.storage.as_ref())? {
-                self.save_rules(rules);
+    /// The timer's "Add to distractions": the app or site its button named (`rule`) becomes a
+    /// distraction, for good, even when another window is in front by now.
+    pub fn flag_current(&mut self, rule: AppRule, now: Duration) -> Result<SessionSnapshot, String> {
+        let marked = match self.current.as_mut() {
+            Some(session) => session.flag_current(&rule, now, self.storage.as_ref())?,
+            None => None,
+        };
+        match marked {
+            Some(rules) => self.save_rules(rules)?,
+            None => {
+                self.set_session_exception(rule.clone(), false, now);
+                self.update_rules([vec![rule], self.rules()].concat(), now)?;
             }
         }
         Ok(self.snapshot(now))
@@ -599,11 +623,13 @@ impl SessionManager {
         self.refresh_history();
     }
 
-    /// Tries again to save the sessions that ended while nothing could be saved.
+    /// Tries again to save the sessions that ended, and the rules, while nothing could be saved.
     fn save_unfinished(&mut self, now: Duration) {
-        if !self.unfinished.is_empty() && now.saturating_sub(self.unfinished_tried_at) >= SAVE_EVERY {
+        let waiting = !self.unfinished.is_empty() || self.rules_unsaved;
+        if waiting && now.saturating_sub(self.unfinished_tried_at) >= SAVE_EVERY {
             self.unfinished_tried_at = now;
             self.retry_unfinished();
+            self.write_unsaved_rules();
         }
     }
 
@@ -1138,9 +1164,10 @@ impl Session {
         Some((focus, rule))
     }
 
-    /// The window in front joins the distractions. Returns the rules to persist.
-    fn flag_current(&mut self, now: Duration, storage: Option<&SessionStorage>) -> Result<Option<Vec<AppRule>>, String> {
-        let Some((focus, rule)) = self.current_rule() else {
+    /// The window in front joins the distractions, if it is the one `named`. Returns the rules
+    /// to persist.
+    fn flag_current(&mut self, named: &AppRule, now: Duration, storage: Option<&SessionStorage>) -> Result<Option<Vec<AppRule>>, String> {
+        let Some((focus, rule)) = self.current_rule().filter(|(_, rule)| same_rule(rule, named)) else {
             return Ok(None);
         };
         self.rules = checked_rules([vec![rule.clone()], self.rules.clone()].concat())?;
@@ -2104,7 +2131,7 @@ mod tests {
 
         manager.start(input("Now", Strictness::Normal), seconds(100));
         record(&mut manager, sample("Notion", "Plan", 0.0), seconds(100));
-        manager.flag_current(seconds(110)).unwrap();
+        manager.flag_current(AppRule::app("notion"), seconds(110)).unwrap();
         assert!(manager.rules().iter().any(|rule| rule.value == "notion"));
         // The past session keeps its 60s of work; only this session judges Notion from now.
         assert_eq!(manager.history()[0].focus_seconds, 60);
@@ -2194,7 +2221,7 @@ mod tests {
         manager.start(input("Mark", Strictness::Normal), seconds(0));
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Code", "Plan", 0.0), seconds(10));
-        manager.flag_current(seconds(12)).unwrap();
+        manager.flag_current(AppRule::app("code"), seconds(12)).unwrap();
         let id = manager.snapshot(seconds(12)).current.unwrap().id;
         manager.stop(seconds(20));
         let report = manager.session_report(id).unwrap();
@@ -2817,7 +2844,10 @@ mod tests {
                     }
                     11 => {
                         match next(2) {
-                            0 => manager.flag_current(t).unwrap(),
+                            0 => match manager.current.as_ref().and_then(Session::current_rule) {
+                                Some((_, rule)) => manager.flag_current(rule, t).unwrap(),
+                                None => manager.snapshot(t),
+                            },
                             _ => manager.allow_current_for_session(None, t),
                         };
                     }
@@ -3139,7 +3169,7 @@ mod tests {
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(10));
 
-        let snapshot = manager.flag_current(seconds(11)).unwrap();
+        let snapshot = manager.flag_current(AppRule::app("notes"), seconds(11)).unwrap();
         let focus = snapshot.current.unwrap().focus.unwrap();
 
         // Marked, but only just arrived as a distraction: the grace runs from here.
@@ -3160,6 +3190,38 @@ mod tests {
         assert!(!record(&mut manager, sample("Notes", "Plan", 0.0), seconds(41)).current.unwrap().focus.unwrap().should_nudge);
         let reminded = record(&mut manager, sample("Notes", "Plan", 0.0), seconds(42));
         assert!(reminded.current.unwrap().focus.unwrap().should_nudge);
+    }
+
+    #[test]
+    fn the_distraction_added_is_the_one_the_button_named() {
+        let mut manager = test_manager();
+        manager.update_rules(Vec::new(), seconds(0)).unwrap();
+        manager.start(input("Focus", Strictness::Normal), seconds(0));
+        // The button said Hacker News; by the click a New Tab, which no rule can name, is in front.
+        record(&mut manager, site("news.ycombinator.com", 0.0), seconds(1));
+        record(&mut manager, ActivitySample { browser: None, ..sample("chrome", "New Tab", 0.0) }, seconds(2));
+        manager.flag_current(AppRule::website("ycombinator.com"), seconds(2)).unwrap();
+        assert_eq!(manager.rules(), [AppRule::website("ycombinator.com")]);
+
+        // Or another site is, which is left alone.
+        record(&mut manager, sample("Slack", "General", 0.0), seconds(3));
+        record(&mut manager, site("github.com", 0.0), seconds(4));
+        manager.flag_current(AppRule::app("slack"), seconds(4)).unwrap();
+        let rules = [AppRule::app("slack"), AppRule::website("ycombinator.com")];
+        assert_eq!(manager.rules(), rules);
+        assert!(!record(&mut manager, site("github.com", 0.0), seconds(5)).current.unwrap().focus.unwrap().distracting);
+        assert!(record(&mut manager, sample("Slack", "General", 0.0), seconds(6)).current.unwrap().focus.unwrap().distracting);
+
+        // It was allowed for this session: it counts again.
+        manager.set_session_exception(AppRule::app("slack"), true, seconds(7));
+        record(&mut manager, site("github.com", 0.0), seconds(8));
+        let current = manager.flag_current(AppRule::app("slack"), seconds(8)).unwrap().current.unwrap();
+        assert_eq!(current.exceptions, []);
+
+        // Or the session has just ended.
+        manager.stop(seconds(9));
+        manager.flag_current(AppRule::app("steam"), seconds(9)).unwrap();
+        assert!(manager.rules().contains(&AppRule::app("steam")));
     }
 
     #[test]
@@ -3291,7 +3353,7 @@ mod tests {
         manager.update_rules(full.clone(), seconds(0)).expect("a hundred fit");
         manager.start(input("Focus", Strictness::Normal), seconds(0));
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(1));
-        assert_eq!(manager.flag_current(seconds(2)).map(|_| ()), refused);
+        assert_eq!(manager.flag_current(AppRule::app("notes"), seconds(2)).map(|_| ()), refused);
         let flagged = manager.rules();
         // The next Settings save sends the list back as it was shown.
         manager.update_rules(flagged.clone(), seconds(3)).expect("same list");
@@ -3962,6 +4024,35 @@ mod tests {
         for (from, to) in [(100, 400), (0, 60), (1400, 1510), (0, 1510)] {
             assert_eq!(saved(&session_with_a_full_disk(from, to)), whole, "full from {from} to {to}");
         }
+    }
+
+    #[test]
+    fn a_distraction_added_on_a_full_disk_is_saved_once_there_is_room() {
+        let mut manager = test_manager();
+        manager.start(input("Focus", Strictness::Normal), seconds(0));
+        record(&mut manager, sample("Notes", "Plan", 0.0), seconds(1));
+        let on_disk = |manager: &SessionManager| manager.storage().unwrap().read_rules().unwrap();
+        let full = |manager: &SessionManager, full: bool| manager.storage().unwrap().refuse_writes(full);
+        let with = |manager: &SessionManager, name: &str| [vec![AppRule::app(name)], manager.rules()].concat();
+
+        // Tried again by itself, and used in the meantime.
+        full(&manager, true);
+        let told = manager.update_rules(with(&manager, "steam"), seconds(2)).map(|_| ());
+        assert!(manager.rules().contains(&AppRule::app("steam")));
+        full(&manager, false);
+        manager.tick(seconds(20));
+        assert_eq!(on_disk(&manager), manager.rules());
+        assert_eq!(told, Err("The change is in use, but it couldn't be saved because a write failed. Supervisor will keep trying.".to_string()));
+
+        // Or by the user, saving the same list again.
+        full(&manager, true);
+        let rules = with(&manager, "slack");
+        assert!(manager.update_rules(rules.clone(), seconds(21)).is_err());
+        assert!(manager.update_rules(rules.clone(), seconds(22)).is_err(), "still full");
+        full(&manager, false);
+        assert_eq!(manager.update_rules(rules.clone(), seconds(23)).map(|_| ()), Ok(()));
+        assert_eq!(on_disk(&manager), rules);
+        assert_eq!(manager.update_rules(rules, seconds(24)).map(|_| ()), Ok(()), "nothing left to save");
     }
 
     /// Ran 100 s and was stopped on a disk full since `from`; there is room again now.

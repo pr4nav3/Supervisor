@@ -701,29 +701,35 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
     return;
   }
 
+  if (action === "mark-distracting") {
+    const focus = snapshot?.current?.focus;
+    if (!focus) {
+      return;
+    }
+    const { kind, key, label } = focus.activity;
+    if (!focus.markable || kind === "other_websites") {
+      showProblem(
+        kind === "app"
+          ? "A browser can't be a distraction on its own. Mark the website instead."
+          : `${label} can't be marked. Mark a website or an app.`,
+      );
+      return;
+    }
+    // What the button named, which may no longer be the one in front.
+    const rule: AppRule = { target: kind, value: key };
+    if (await invokeSnapshot("flag_current_distracting", { rule }, false)) {
+      showFeedback(`${label} added to distractions`);
+    }
+    return;
+  }
+
   const commands: Record<string, string> = {
     pause: "pause_session",
     resume: "resume_session",
     stop: "stop_session",
-    "mark-distracting": "flag_current_distracting",
   };
   const command = commands[action];
-  if (!command) {
-    return;
-  }
-
-  const focus = snapshot?.current?.focus;
-  if (action.startsWith("mark-") && focus && !focus.markable) {
-    showProblem(
-      focus.activity.kind === "app"
-        ? "A browser can't be a distraction on its own. Mark the website instead."
-        : `${focus.activity.label} can't be marked. Mark a website or an app.`,
-    );
-    return;
-  }
-  const ok = await invokeSnapshot(command, undefined, !action.startsWith("mark-"));
-  if (ok && action.startsWith("mark-")) {
-    const name = snapshot?.current?.focus?.activity.label;
-    showFeedback(name ? `${name} added to distractions` : "Added to distractions");
+  if (command) {
+    await invokeSnapshot(command);
   }
 }

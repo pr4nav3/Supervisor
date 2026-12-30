@@ -170,13 +170,13 @@ fn finish_practice(app: AppHandle, state: State<'_, AppState>) -> Result<Session
 }
 
 #[tauri::command]
-async fn flag_current_distracting(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+async fn flag_current_distracting(rule: focus::AppRule, app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
-    let snapshot = sessions.flag_current(now)?;
-    // The timer window changed the rules; the main window's Rules list reloads on this.
+    let snapshot = sessions.flag_current(rule, now);
+    // The timer window changed the rules, saved or not; the main window's Rules list reloads on this.
     let _ = app.emit(RULES_CHANGED_EVENT, ());
-    Ok(snapshot)
+    snapshot
 }
 
 #[tauri::command]
@@ -513,9 +513,10 @@ async fn update_rules(
 ) -> Result<session::RulesSaved, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
-    let saved = sessions.update_rules(rules, now)?;
+    let saved = sessions.update_rules(rules, now);
+    // Also when they could not be saved: they are in use all the same.
     let _ = app.emit(RULES_CHANGED_EVENT, ());
-    Ok(saved)
+    saved
 }
 
 #[tauri::command]
@@ -1796,6 +1797,11 @@ fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: boo
     // mix pixel sizes, landing the card on the wrong screen or off it.
     #[cfg(target_os = "macos")]
     if let Some(area) = mac_work_area_under_pointer(app) {
+        // The size first: the window keeps the one it was built with until told otherwise.
+        let height = height + titlebar_inset(&window);
+        window
+            .set_size(tauri::LogicalSize::new(width, height))
+            .map_err(|error| error.to_string())?;
         // Never above or left of the display: a card taller than a short screen keeps its top.
         let (x, y) = if center {
             (area.x + ((area.width - width) / 2.0).max(0.0), area.y + ((area.height - height) / 2.0).max(0.0))
