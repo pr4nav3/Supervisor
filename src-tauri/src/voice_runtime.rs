@@ -109,6 +109,15 @@ pub fn status(root: &Path) -> VoiceRuntimeStatus {
     }
 }
 
+/// The zips' `bytes` in the published engine list (DEFAULT_MANIFEST_URL), version 2026-11-05.2.
+/// Only for the size said before a download: the list is not fetched until then, and the download
+/// takes its size from there. scripts/build_voice_runtime_manifest.py says when these are old.
+const ENGINE_ZIP_BYTES: u64 = if cfg!(target_os = "macos") { 245_301_016 } else { 310_795_234 };
+
+pub(crate) fn missing_bytes(root: &Path) -> u64 {
+    if status(root).installed { 0 } else { ENGINE_ZIP_BYTES }
+}
+
 pub fn worker_command(root: &Path) -> Result<Command, String> {
     if let Some(command) = dev_worker_command() {
         return Ok(command);

@@ -627,6 +627,7 @@ pub struct VoiceBackendStatus {
 pub struct VoiceModelStatus {
     pub installed: bool,
     pub installed_bytes: u64,
+    /// What a download would fetch now, the engine's program included.
     pub required_bytes: u64,
 }
 
@@ -1304,7 +1305,7 @@ fn model_status(root: &Path) -> VoiceModelStatus {
     VoiceModelStatus {
         installed: MODEL_FILES.iter().all(|file| model_file_valid(&dir, file)),
         installed_bytes: dir_size(&dir).unwrap_or(0),
-        required_bytes: required_model_bytes(),
+        required_bytes: missing_bytes(&dir, MODEL_FILES) + voice_runtime::missing_bytes(root),
     }
 }
 
@@ -2930,6 +2931,18 @@ mod tests {
         assert_eq!(status.model.installed_bytes, required_model_bytes());
         fs::File::create(dir.join(MODEL_FILES[0].path)).unwrap().set_len(1).unwrap();
         assert!(!status_for_root(&root, false).model.installed, "a file of the wrong size is missing");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_size_offered_is_what_the_download_fetches() {
+        let root = test_dir("offered-size");
+        let engine = voice_runtime::missing_bytes(&root);
+        assert_eq!(model_status(&root).required_bytes, required_model_bytes() + engine);
+        fs::create_dir_all(model_dir(&root)).unwrap();
+        let there = &MODEL_FILES[0];
+        fs::File::create(model_dir(&root).join(there.path)).unwrap().set_len(there.bytes).unwrap();
+        assert_eq!(model_status(&root).required_bytes, required_model_bytes() + engine - there.bytes);
         let _ = fs::remove_dir_all(root);
     }
 
