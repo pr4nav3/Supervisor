@@ -412,6 +412,12 @@ export async function refreshSnapshotNow(): Promise<void> {
 
 function closeTopLayer(): void {
   clearLastError();
+  // Quit can be chosen from the tray over anything, so its question is on top (renderModalLayer).
+  if (quitConfirmOpen) {
+    setQuitConfirmOpen(false);
+    paintModalLayer();
+    return;
+  }
   if (voiceBusy === "download-model" && ["complete", "cancelling", "error"].includes(voiceDownload?.phase ?? "")) {
     dismissDownloadModal();
     return;
@@ -463,11 +469,6 @@ function closeTopLayer(): void {
   if (phraseEditor) {
     setPhraseEditor(null);
     paintVoiceLayer();
-    return;
-  }
-  if (quitConfirmOpen) {
-    setQuitConfirmOpen(false);
-    paintModalLayer();
     return;
   }
   if (historyConfirm) {

@@ -268,3 +268,41 @@ test("a new distraction's name is never saved over names that couldn't be read",
   assert.deepEqual(saves, [{ "website:netflix.com": "Films", "app:steam": "Steam" }]);
   assert.deepEqual(rules.distractions().map(({ name }) => name).sort(), ["Films", "Steam"]);
 });
+
+test("Escape on the Quit question answers it, not the popup underneath", async () => {
+  const voice = await import("../src/screens/voice.ts");
+  const session = await import("../src/screens/session.ts");
+  const escape = () => keydown[0]({ key: "Escape" });
+  const appEdit = { kind: "app", key: "code", label: "Code", name: "Code", address: "code", distraction: false, wasDistraction: false, sessionIds: [], listable: true, allowed: false, error: "" };
+  const popups = {
+    "a distraction": [() => rules.handleRuleAction({ dataset: { ruleAction: "add" } }), () => rules.ruleEditor, () => rules.setRuleEditor(null)],
+    "a line": [() => lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back" }), () => lines.phraseEditor, () => lines.setPhraseEditor(null)],
+    "a voice popup": [() => voice.setVoiceDialog("voice-help"), () => voice.voiceDialog, () => voice.setVoiceDialog(null)],
+    "an app": [() => history.setAppEdit(appEdit), () => history.appEdit, () => history.setAppEdit(null)],
+    "a download": [
+      () => {
+        backend.get_voice_model_download = () => ({ phase: "downloading", downloaded_bytes: 1, total_bytes: 9, model: {}, runtime: {} });
+        return voice.refreshVoiceDownload();
+      },
+      () => voice.voiceBusy,
+      voice.dismissDownloadModal,
+    ],
+  };
+  const left = {};
+  for (const [name, [open, isOpen, close]] of Object.entries(popups)) {
+    await open();
+    session.setQuitConfirmOpen(true);
+    escape();
+    left[name] = [session.quitConfirmOpen, Boolean(isOpen())];
+    session.setQuitConfirmOpen(false);
+    close();
+  }
+  assert.deepEqual(left, Object.fromEntries(Object.keys(popups).map((name) => [name, [false, true]])));
+  // And it is drawn over the others.
+  history.setAppEdit(appEdit);
+  session.setQuitConfirmOpen(true);
+  const layer = history.renderModalLayer();
+  assert.ok(layer.indexOf("quit-confirm-title") > layer.indexOf("app-edit-title"));
+  history.setAppEdit(null);
+  session.setQuitConfirmOpen(false);
+});

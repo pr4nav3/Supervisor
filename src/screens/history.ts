@@ -920,9 +920,9 @@ function renderMiniTimeline(item: SessionSummary): string {
   `;
 }
 
-/** The confirm boxes and the session-over card, over whatever page is showing. */
+/** The confirm boxes and the session-over card, over whatever page is showing. The last is on top. */
 export function renderModalLayer(): string {
-  return renderHistoryConfirm() + renderQuitConfirm() + renderSessionOver() + renderShareModal() + renderAppEdit();
+  return renderHistoryConfirm() + renderSessionOver() + renderShareModal() + renderAppEdit() + renderQuitConfirm();
 }
 
 export function paintModalLayer(): void {
