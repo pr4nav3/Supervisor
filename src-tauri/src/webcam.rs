@@ -138,26 +138,6 @@ impl WebcamPreview {
         self.child.lock().ok().and_then(|mut slot| slot.take())
     }
 
-    fn store_child(&self, child: Child) -> Result<(), String> {
-        let mut slot = self
-            .child
-            .lock()
-            .map_err(|_| "Supervisor needs a restart before it can use the webcam again.".to_string())?;
-        *slot = Some(child);
-        Ok(())
-    }
-
-    fn replace_stop_flag(&self) -> Result<Arc<AtomicBool>, String> {
-        let mut slot = self
-            .stop
-            .lock()
-            .map_err(|_| "Supervisor needs a restart before it can use the webcam again.".to_string())?;
-        slot.store(true, Ordering::SeqCst);
-        let next = Arc::new(AtomicBool::new(false));
-        *slot = Arc::clone(&next);
-        Ok(next)
-    }
-
     pub fn is_running(&self) -> bool {
         self.child
             .lock()
@@ -244,14 +224,19 @@ fn spawn_worker(
         .stdout
         .take()
         .ok_or_else(|| "Could not start the camera: it gave no output.".to_string())?;
-    let stop = state.replace_stop_flag()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut slot = state.stop.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        slot.store(true, Ordering::SeqCst);
+        *slot = Arc::clone(&stop);
+    }
     if let Ok(mut lifetime) = state.lifetime.lock() {
         *lifetime = Some(crate::voice::bind_worker_lifetime(&child));
     }
     if let Ok(mut at) = state.spawned_at.lock() {
         *at = Some(Instant::now());
     }
-    state.store_child(child)?;
+    *state.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
     state.preview.store(preview, Ordering::SeqCst);
     if let Ok(mut at) = state.failed_at.lock() {
         *at = None;
