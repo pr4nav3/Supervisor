@@ -241,12 +241,12 @@ impl VoiceWorker {
         // A running job holds `live`; then the flag is as good as it gets.
         if let Ok(mut live) = self.inner.live.try_lock() {
             if worker_is_dead(live.as_mut()) {
-                *live = None;
-                self.inner.loaded.store(false, Ordering::SeqCst);
-                // Dropping the worker closed its job handle; a later cancel must not reuse it.
+                // Dropping the worker closes its job handle; no cancel may reach it after that.
                 if let Ok(mut slot) = self.inner.killer.lock() {
                     *slot = None;
                 }
+                *live = None;
+                self.inner.loaded.store(false, Ordering::SeqCst);
                 return false;
             }
         }
@@ -352,12 +352,12 @@ impl VoiceWorker {
             .lock()
             .map_err(|_| "The voice engine is busy. Try again.".to_string())?;
         if worker_is_dead(live.as_mut()) {
-            *live = None;
-            self.inner.loaded.store(false, Ordering::SeqCst);
-            // Its pid may be reused by an unrelated process group; never kill by it again.
+            // Its pid and its job handle may be reused by something unrelated; never kill by them again.
             if let Ok(mut slot) = self.inner.killer.lock() {
                 *slot = None;
             }
+            *live = None;
+            self.inner.loaded.store(false, Ordering::SeqCst);
             let (worker, killer) = spawn_serve_worker(root)?;
             if let Ok(mut slot) = self.inner.killer.lock() {
                 *slot = Some(killer);
@@ -2124,7 +2124,9 @@ pub(crate) fn bind_worker_lifetime(child: &std::process::Child) -> WorkerLifetim
     #[cfg(windows)]
     {
         WorkerLifetime {
-            job: bind_windows_job(child),
+            job: bind_windows_job(child)
+                .map_err(|error| eprintln!("A worker is not tied to Supervisor and could outlive it: {error}"))
+                .ok(),
         }
     }
     #[cfg(not(windows))]
@@ -2135,38 +2137,33 @@ pub(crate) fn bind_worker_lifetime(child: &std::process::Child) -> WorkerLifetim
 }
 
 #[cfg(windows)]
-fn bind_windows_job(child: &std::process::Child) -> Option<isize> {
+fn bind_windows_job(child: &std::process::Child) -> windows::core::Result<isize> {
     use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-        JOBOBJECT_BASIC_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JobObjectBasicLimitInformation,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JobObjectExtendedLimitInformation,
     };
 
-    let job = unsafe { CreateJobObjectW(None, None).ok()? };
-    let limits = JOBOBJECT_BASIC_LIMIT_INFORMATION {
-        LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        ..Default::default()
-    };
-    let configured = unsafe {
+    let job = unsafe { CreateJobObjectW(None, None)? };
+    // Windows takes this flag in the extended structure only.
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let bound = unsafe {
         SetInformationJobObject(
             job,
-            JobObjectBasicLimitInformation,
-            &limits as *const JOBOBJECT_BASIC_LIMIT_INFORMATION as *const _,
-            std::mem::size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            std::mem::size_of_val(&limits) as u32,
         )
+        .and_then(|()| AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())))
     };
-    if configured.is_err() {
-        unsafe { let _ = windows::Win32::Foundation::CloseHandle(job); };
-        return None;
+    if let Err(error) = bound {
+        let _ = unsafe { CloseHandle(job) };
+        return Err(error);
     }
-    let process = HANDLE(child.as_raw_handle());
-    if unsafe { AssignProcessToJobObject(job, process) }.is_err() {
-        unsafe { let _ = windows::Win32::Foundation::CloseHandle(job); };
-        return None;
-    }
-    Some(job.0 as isize)
+    Ok(job.0 as isize)
 }
 
 /// Working set of the worker and everything it started, in bytes.
@@ -2605,6 +2602,28 @@ mod tests {
             let alive = std::process::Command::new("kill").args(["-0", &pid.to_string()]).status().unwrap().success();
             assert!(!alive, "child {pid} outlived its worker");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_busy_worker_ends_with_the_app() {
+        // It never reads its input, like an engine that is loading or in the middle of a line.
+        let mut worker = std::process::Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        // Windows closes this when the app ends, however it ends.
+        drop(bind_worker_lifetime(&worker));
+        let started = Instant::now();
+        let mut ended = false;
+        while !ended && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+            ended = worker.try_wait().unwrap().is_some();
+        }
+        let _ = worker.kill();
+        let _ = worker.wait();
+        assert!(ended, "the worker outlived the app");
     }
 
     #[test]
