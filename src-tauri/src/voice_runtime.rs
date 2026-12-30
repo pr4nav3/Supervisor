@@ -119,8 +119,11 @@ pub fn worker_command(root: &Path) -> Result<Command, String> {
     Ok(Command::new(executable))
 }
 
+/// `rest_bytes` is what the caller fetches after the engine, so a full disk is said before the
+/// first byte and not once the engine is in.
 pub fn install_runtime(
     root: &Path,
+    rest_bytes: u64,
     cancel: Arc<AtomicBool>,
     mut progress: impl FnMut(VoiceRuntimeDownloadProgress),
 ) -> Result<VoiceRuntimeStatus, String> {
@@ -153,7 +156,7 @@ pub fn install_runtime(
     // resumed into the new one (old bytes + new bytes fail the hash). Older partials go.
     remove_other_partials(&runtime_root(root), &archive_path);
     // The zip, then its unpacked copy (about twice the zip) beside it until the zip is removed.
-    crate::voice::ensure_free_space(root, asset.bytes.saturating_mul(3))?;
+    crate::voice::ensure_free_space(root, install_space(asset.bytes, rest_bytes))?;
     let client = download_client()?;
     // A failed attempt leaves the partial zip for the next one to resume; a cancel removes it.
     fetch_file(&client, &asset.url, &archive_path, asset.bytes, &cancel, |downloaded| {
@@ -179,6 +182,10 @@ pub fn install_runtime(
     )?;
 
     Ok(status(root))
+}
+
+pub(crate) fn install_space(archive_bytes: u64, rest_bytes: u64) -> u64 {
+    archive_bytes.saturating_mul(3).saturating_add(rest_bytes)
 }
 
 fn download_file(sha256: &str) -> String {

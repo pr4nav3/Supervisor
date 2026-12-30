@@ -1335,7 +1335,8 @@ fn download_pack_to_with_progress(
 ) -> Result<bool, String> {
     let was_installed = engine_installed_at(root);
     let mut fetched = false;
-    let runtime = voice_runtime::install_runtime(root, Arc::clone(&cancel), |runtime_progress| {
+    let model_bytes = missing_bytes(&model_dir(root), MODEL_FILES);
+    let runtime = voice_runtime::install_runtime(root, model_bytes, Arc::clone(&cancel), |runtime_progress| {
         fetched |= runtime_progress.step == DownloadStep::Downloading;
         progress(VoiceDownloadProgress {
             downloaded_bytes: runtime_progress.downloaded_bytes,
@@ -1372,6 +1373,10 @@ fn engine_step_error(error: String, checking: bool) -> String {
     }
 }
 
+fn missing_bytes(dir: &Path, files: &[ModelFile]) -> u64 {
+    files.iter().filter(|file| !model_file_valid(dir, file)).map(|file| file.bytes).sum()
+}
+
 /// Fetches only the files whose size or hash disagrees with the table; a file that matches is
 /// counted and never touched. Ok(true) when anything was fetched. `release` is where the files
 /// are published.
@@ -1384,11 +1389,7 @@ fn download_model_files(
 ) -> Result<bool, String> {
     let total: u64 = files.iter().map(|file| file.bytes).sum();
     // Only what is missing by size needs room; a resumed partial already has its share.
-    let missing: u64 = files
-        .iter()
-        .filter(|file| !model_file_valid(dir, file))
-        .map(|file| file.bytes)
-        .sum();
+    let missing = missing_bytes(dir, files);
     // Every file the right size: each was hashed before it was moved into place, so the daily
     // check does not read 1.9 GB again.
     if missing == 0 {
@@ -2817,6 +2818,16 @@ mod tests {
         assert_eq!(server.join().unwrap(), "GET /chatterbox-nano-short.bin HTTP/1.1");
         assert_eq!(fs::read(&path).unwrap(), b"short", "the installed file stays until a good one replaces it");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_space_asked_for_covers_the_engine_and_the_model() {
+        let dir = test_dir("space");
+        let engine = 310_795_234;
+        let space = |rest| voice_runtime::install_space(engine, rest);
+        assert_eq!(missing_bytes(&dir, MODEL_FILES), required_model_bytes(), "nothing is installed");
+        assert!(space(missing_bytes(&dir, MODEL_FILES)) >= 3 * engine + required_model_bytes());
+        assert_eq!(space(0), 3 * engine, "an engine update with the model in place asks for its own room only");
     }
 
     #[test]
