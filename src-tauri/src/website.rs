@@ -1,7 +1,7 @@
 //! Website identity: which site a browser address belongs to, and what to call it.
 //! Pure and platform-free; capture code only supplies the address text.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use url::{Host, Url};
 
 /// One row for localhost, private IPs, and intranet names.
@@ -167,13 +167,13 @@ pub fn classify_address(text: &str) -> Address {
         scheme if BROWSER_PAGE_SCHEMES.contains(&scheme) => return Address::BrowserPage,
         _ => return Address::Local,
     }
-    let Some(host) = url.host() else {
+    let Some(parsed_host) = url.host() else {
         return Address::NotAddress;
     };
-    if typed_without_scheme && !looks_like_host(&host) {
+    if typed_without_scheme && !looks_like_host(&parsed_host, host) {
         return Address::NotAddress;
     }
-    let key = site_key(host);
+    let key = site_key(parsed_host);
     // Amazon's shops stream Prime Video from their own addresses, sometimes after a language
     // ("/-/en/gp/video").
     let mut path = url.path().trim_start_matches('/').split('/');
@@ -250,11 +250,14 @@ fn is_known_scheme(scheme: &str) -> bool {
         || LOCAL_SCHEMES.contains(&scheme)
 }
 
-fn looks_like_host(host: &Host<&str>) -> bool {
+/// `typed` is the host as it was written, port included.
+fn looks_like_host(host: &Host<&str>, typed: &str) -> bool {
     match host {
         // "Discord.exe", copied from Task Manager, is a program.
         Host::Domain(domain) => (domain.contains('.') && !domain.ends_with(".exe")) || *domain == "localhost",
-        Host::Ipv4(_) | Host::Ipv6(_) => true,
+        // A lone number is an IP address to a URL ("2048" is 0.0.8.0), but nobody means it as one.
+        Host::Ipv4(_) => typed.split(':').next().is_some_and(|ip| ip.parse::<Ipv4Addr>().is_ok()),
+        Host::Ipv6(_) => true,
     }
 }
 
@@ -407,6 +410,21 @@ mod tests {
         assert_eq!(classify_address("how to center a div"), Address::NotAddress);
         assert_eq!(classify_address("github"), Address::NotAddress);
         assert_eq!(classify_address(""), Address::NotAddress);
+    }
+
+    #[test]
+    fn a_bare_number_is_not_an_address() {
+        for number in ["2048", "3.14", "2048/", "127.1"] {
+            assert_eq!(classify_address(number), Address::NotAddress, "{number}");
+        }
+        assert_eq!(classify_address("8.8.8.8"), site("8.8.8.8"));
+        assert_eq!(classify_address("8.8.8.8:8080/x"), site("8.8.8.8"));
+        assert_eq!(classify_address("192.168.1.10/admin"), site(LOCAL_NETWORK));
+        // Written out as an address, it is one.
+        assert_eq!(classify_address("http://2048/"), site("0.0.8.0"));
+        // So the game can be added by its name.
+        let game = crate::focus::AppRule::app_from_input_with_apps("2048", &Default::default()).unwrap();
+        assert_eq!((game.target, game.value.as_str()), (crate::focus::RuleTarget::App, "2048"));
     }
 
     #[test]
