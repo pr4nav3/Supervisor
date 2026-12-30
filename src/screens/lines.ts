@@ -9,7 +9,7 @@ import { afterPointer, appView, attr, composing, errorText, escapeHtml, modal, s
 import { activeTab, draft, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
-  bumpClipAsset, canEditPhrases, cleanSlug, clipBelongsToPhrase, clipForPhrase, clipForPhraseId,
+  bumpClipAsset, canEditPhrases, cleanSlug, clipForPhrase, clipForPhraseId,
   clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, freeId, isCustomTone, MINI_ORB, momentPhrases,
   paintVoiceLayer, pickVoice, pickWhenReady, ramLockMessage, refreshVoiceStatus,
   releaseAudio, releaseVoiceWorker, renameVoice, renderVoiceGapNotice, runVoiceBusy, sameTone, setPickWhenReady,
@@ -592,7 +592,7 @@ async function saveLine(regenerate: boolean): Promise<void> {
  *  a voice left without lines is warned about like any quiet voice. */
 async function dropLineAudio(phraseId: string): Promise<void> {
   for (const profile of [...(voiceBackend?.profiles ?? [])]) {
-    for (const clip of profile.clips.filter((item) => clipBelongsToPhrase(item, phraseId))) {
+    for (const clip of profile.clips.filter((item) => item.phrase_id === phraseId)) {
       try {
         upsertProfile(await invoke<VoiceProfileSummary>("delete_voice_clip", { input: { profile_id: profile.profile_id, clip_id: clip.clip_id } }));
       } catch (error) {

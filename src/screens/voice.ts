@@ -1129,7 +1129,7 @@ export const MINI_ORB = `<span class="mini-orb" aria-hidden="true"><i></i><i></i
 export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMoment): Promise<boolean> {
   // Never into a recording: the microphone would take the line into the new voice.
   const playing = recordingState === "recording" || (microphoneOpening && recordingOpen) ? null : clip;
-  const phrase = playing && effectivePhrases().find((item) => clipBelongsToPhrase(playing, item.id));
+  const phrase = playing && effectivePhrases().find((item) => playing.phrase_id === item.id);
   const chosen = { voice: selectedVoice().name, line: phrase?.text ?? "", moment, turn: ++lineTurn };
   if (playing) {
     // Stopped before this line is named: its pause still reports the line it was.
@@ -1227,15 +1227,8 @@ export function clipForPhrase(voice: VoiceOption, phrase: PhraseDefinition): Voi
 }
 
 export function clipForPhraseId(clips: VoiceClipSummary[], phraseId: string): VoiceClipSummary | null {
-  if (!phraseId) {
-    return null;
-  }
-  return clips.find((clip) => clipBelongsToPhrase(clip, phraseId)) ?? null;
-}
-
-// Exact id: `custom_gentle_come_on_back` is a different line from `gentle_come_on_back`.
-export function clipBelongsToPhrase(clip: VoiceClipSummary, phraseId: string): boolean {
-  return clip.phrase_id === phraseId;
+  // Exact id: `custom_gentle_come_on_back` is a different line from `gentle_come_on_back`.
+  return clips.find((clip) => clip.phrase_id === phraseId) ?? null;
 }
 
 /** The clip a play button started, so that button shows the speaking orb; a second click stops it.
