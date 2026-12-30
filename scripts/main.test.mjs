@@ -137,6 +137,20 @@ test("Home is drawn again when the day turns over", async () => {
   }
 });
 
+test("Escape on another tab leaves the report open in History", async () => {
+  await history.openHistoryReport(1, false);
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  keydown[0]({ key: "Escape" });
+  await settle();
+  assert.deepEqual([state.settingsView, history.historyView, history.sessionReport?.id], ["home", "report", 1]);
+  state.setActiveTab("history");
+  keydown[0]({ key: "Escape" });
+  await settle();
+  assert.deepEqual([history.historyView, history.sessionReport], ["list", null]);
+  state.setActiveTab("session");
+});
+
 test("an error stays up through the poll, which clears only its own", async () => {
   held.current = 4;
   await main.refreshSnapshotNow();

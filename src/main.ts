@@ -511,13 +511,14 @@ function closeTopLayer(): void {
     render();
     return;
   }
-  if (sessionReview) {
+  // Both are kept for when History is opened again: Escape on another tab isn't about them.
+  if (activeTab === "history" && sessionReview) {
     // Like Ask me later: nothing saved.
     setSessionReview(null);
     paintReviewLayer();
     return;
   }
-  if (historyView === "report" || historyView === "trends") {
+  if (activeTab === "history" && (historyView === "report" || historyView === "trends")) {
     setHistoryView("list");
     setSessionReport(null);
     setHistoryConfirm(null);
