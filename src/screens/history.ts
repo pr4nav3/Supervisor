@@ -633,9 +633,7 @@ function renderWeekAppsPane(recap: WeekRecap | null): string {
   if (!recap || recap.session_count === 0) {
     return `<section class="panel history-list-panel"><p class="empty">No sessions ${shownWeekWords()}, so there are no apps and sites to show yet.</p></section>`;
   }
-  const work = recap.apps.filter((app) => app.group === "Work");
-  const distractions = recap.apps.filter((app) => app.group === "Distractions");
-  if (work.length + distractions.length === 0) {
+  if (!recap.apps.some((app) => app.group !== "Away")) {
     return `<section class="panel history-list-panel"><p class="empty">Sessions ran, but Supervisor couldn't name any app or site. Time on the desktop or in a window it couldn't read isn't listed.</p></section>`;
   }
   return `<section class="panel week-apps">${renderAppColumns(recap.apps, null, "week")}</section>`;
@@ -698,11 +696,9 @@ export function renderAppColumns(apps: RecapApp[], sessionId: number | null, per
       ${column("Work", work, noWork)}
       ${column("Distractions", distractions, period === "week" ? `Nothing from the distractions list came up ${shownWeekWords()}.` : "Nothing from the distractions list came up.")}
     </div>
-    ${awayLine || editable ? `<div class="week-app-foot">${awayLine ? `<span>${escapeHtml(awayLine)}</span>` : ""}${editable ? `<span>${APP_EDIT_HINT}</span>` : ""}</div>` : ""}
+    ${awayLine || editable ? `<div class="week-app-foot">${awayLine ? `<span>${escapeHtml(awayLine)}</span>` : ""}${editable ? `<span>Click a row to rename it or change how it counts.</span>` : ""}</div>` : ""}
   `;
 }
-
-const APP_EDIT_HINT = "Click a row to rename it or change how it counts.";
 
 /** One line per app or site: its name and its time. A real app or site is a quiet button that
  *  opens its popup (see AppEdit); `sessionId` is the report's session, or null for the week. */
