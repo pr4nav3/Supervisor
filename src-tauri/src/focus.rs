@@ -428,9 +428,11 @@ impl AppRule {
 
 /// Whether an app rule may match by the app's name. Keys are lowercase without spaces, so a
 /// value like that names one app's key and never a second app that happens to share the name
-/// ("code" is not every app labeled "Code"). Nor does a rule on `app` reach `app#2`.
+/// ("code" is not every app labeled "Code"). A script without capitals ("微信") can't tell the
+/// two apart, so there the name counts. Nor does a rule on `app` reach `app#2`.
 fn names_by_label(value: &str, app_id: &str) -> bool {
-    let key_shaped = !value.chars().any(|ch| ch.is_uppercase() || ch.is_whitespace());
+    let key_shaped = value.chars().any(char::is_lowercase)
+        && !value.chars().any(|ch| ch.is_uppercase() || ch.is_whitespace());
     !key_shaped && !crate::app_identity::stem(app_id).eq_ignore_ascii_case(value)
 }
 
@@ -934,5 +936,11 @@ mod tests {
         let none = Default::default();
         assert!(AppRule::app_from_input_with_apps("whatsapp", &none).unwrap().matches(&whatsapp));
         assert!(AppRule::from_input_with_apps("whatsapp", &none).unwrap().matches(&whatsapp));
+        // Nor does a name in a script without capitals read as a key.
+        let mut wechat = Activity::app("微信");
+        wechat.app_id = "weixin".into();
+        wechat.key = "weixin".into();
+        assert!(AppRule::app_from_input_with_apps("微信", &none).unwrap().matches(&wechat));
+        assert!(AppRule::from_input_with_apps("微信", &none).unwrap().matches(&wechat));
     }
 }
