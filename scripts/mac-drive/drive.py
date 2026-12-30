@@ -631,13 +631,23 @@ def card_buttons(mac):
         close("TextEdit")
 
 
+def full_screen(mac, app):
+    """Waits until `app` alone fills the screen. The hosted macOS 26 on Intel lists the window at
+    full size and goes on showing the desktop, so the desktop's own window has to be gone too."""
+    until = time.time() + 20
+    while time.time() < until:
+        # A display with a notch keeps the strip beside it; hosted Macs have none.
+        if any(w["app"] == app and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows()) and not mac.main_window():
+            return
+        time.sleep(1)
+    raise RuntimeError(f"not tested: this Mac never showed {app} in full screen")
+
+
 def card_over_full_screen(mac):
     def over():
         mac.start_session(STAGE)
         open_stage(mac, "full")
-        # A display with a notch keeps the strip beside it; hosted Macs have none.
-        mac.wait("a full-screen window", lambda: any(
-            w["app"] == "Neutral" and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows()), 15)
+        full_screen(mac, "Neutral")
         mac.step("the full-screen window before the card")
         return card_up(mac, "Neutral")
     mac.check("a reminder card over a full-screen window", over)
@@ -700,9 +710,9 @@ def sites(mac, browser="Safari"):
         mac.start_session(SITE)
         visit(browser, DISTRACTION)
         mac.look("key", 3, "cmd", "ctrl")  # F, the browser's own full screen
-        mac.wait(f"{browser} in full screen", lambda: any(
-            w["app"] == browser and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows()), 15)
         try:
+            full_screen(mac, browser)
+            mac.step(f"the full-screen {browser} before its card")
             return card_up(mac, DISTRACTION)
         finally:
             mac.step(f"the full-screen {browser} with its card due")
