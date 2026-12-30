@@ -464,19 +464,14 @@ fn install_archive(
             fs::remove_dir_all(&staging).map_err(|error| error.to_string())?;
         }
         fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
-        if let Err(error) = extract_zip(archive_path, &staging, cancel) {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(error);
-        }
+        extract_zip(archive_path, &staging, cancel)?;
         if cancel.load(Ordering::SeqCst) {
-            let _ = fs::remove_dir_all(&staging);
             return Err(DOWNLOAD_CANCELLED.to_string());
         }
 
         let executable = asset.executable.clone().unwrap_or_else(default_executable);
         let executable_path = staging.join(&executable);
         if !executable_path.is_file() {
-            let _ = fs::remove_dir_all(&staging);
             return Err(crate::plain("The voice engine download is incomplete. Try again.", executable));
         }
         make_executable(&executable_path)?;
