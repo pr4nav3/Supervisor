@@ -104,13 +104,7 @@ export function overlayVoiceArrived(news: NudgeVoice): void {
     return;
   }
   cardVoice.voice = news;
-  const holder = document.createElement("div");
-  holder.innerHTML = renderVoiceRow(news, cardVoice.lines);
-  const next = holder.firstElementChild;
-  if (next) {
-    row.replaceWith(next);
-    bindEvents(next);
-  }
+  row.outerHTML = renderVoiceRow(news, cardVoice.lines).trim();
 }
 
 function renderCornerOverlay(current: CurrentSession | null): string {
