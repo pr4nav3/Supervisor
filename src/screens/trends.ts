@@ -273,7 +273,7 @@ function renderTrendBars(shown: TrendPeriod[], running: string, average: number 
   const columns = `grid-template-columns: repeat(${shown.length}, minmax(0, 1fr))`;
   // Bars widen when there are few and slim down as the window fills: 116px for one, the full
   // column at twelve (never wider than their column).
-  const barWidth = Math.round(Math.max(64, 120 - shown.length * 4.5));
+  const barWidth = Math.round(120 - shown.length * 4.5);
   const bars = shown
     .map((period, index) => {
       const on = period.focus_seconds > 0;
@@ -388,8 +388,7 @@ export async function trendsAction(action: string, source?: HTMLElement): Promis
       trendUnit = unit;
       trendPage = 0;
     } else {
-      const pages = trendPageCount(trendPeriods?.[trendUnit] ?? []);
-      trendPage = Math.max(0, Math.min(pages - 1, trendPage + (action === "trend-older" ? 1 : -1)));
+      trendPage += action === "trend-older" ? 1 : -1; // the arrows are off at either end
     }
     // New numbers rise in, as a new week does in History.
     pendingAnimations.add("trends");

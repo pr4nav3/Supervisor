@@ -170,7 +170,7 @@ export function bindPreflight(root: ParentNode): void {
 
   root.querySelector<HTMLInputElement>("#preflight-duration")?.addEventListener("input", (event) => {
     const slider = event.target as HTMLInputElement;
-    draft.duration_minutes = Number(slider.value || 25);
+    draft.duration_minutes = Number(slider.value);
     slider.style.setProperty("--range-p", String((draft.duration_minutes - 15) / 75));
     const output = root.querySelector("#preflight-duration-output");
     if (output) {
@@ -221,7 +221,7 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
     if (action === "session-mode") {
       draft.mode = source?.dataset.mode === "pomodoro" ? "pomodoro" : "timer";
     } else if (action === "pomodoro-rhythm") {
-      draft.rhythm = Math.min(POMODORO_RHYTHMS.length - 1, Math.max(0, Number(source?.dataset.index ?? 0)));
+      draft.rhythm = Number(source?.dataset.index);
     } else {
       draft.rounds = Math.min(8, Math.max(1, draft.rounds + Number(source?.dataset.step ?? 0)));
     }
@@ -244,7 +244,6 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
     preflightExceptions = [];
     // A strictness picked here is for that one session; each start screen begins at the default.
     draft.strictness = settings.default_strictness;
-    draft.duration_minutes = Math.min(90, Math.max(15, draft.duration_minutes));
     preflightBlocksOpen = false;
     preflightAdvancedOpen = false;
     preflightOpen = true;
