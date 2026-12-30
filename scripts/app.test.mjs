@@ -940,6 +940,28 @@ test("Share your week is offered to someone with many sessions a day too", async
   }
 });
 
+test("See how it went never opens another session's report", async () => {
+  const asked = [];
+  backend.get_session_report = ({ id }) => (asked.push(id), { ...row(id), spans: [], events: [], apps: [] });
+  backend.review_candidates = () => [];
+  state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+  state.setHistory([row(7)]);
+  const press = async () => {
+    session.setSessionOver({ voice: { speaking: false, voice: "Elise", line: "Done.", moment: "sessionover", turn: 1 }, session: null });
+    await session.sessionAction("close-session-over");
+    assert.equal(session.sessionOver, null);
+    return asked.length;
+  };
+  state.setLastSessionId(8); // it could not be saved, so 7 is still the newest
+  assert.equal(await press(), 0);
+  state.setHistory([row(8), row(7)]); // saved on a later try
+  await press();
+  assert.deepEqual(asked, [8]);
+  history.setHistoryView("list");
+  history.setSessionReport(null);
+  state.setHistory([]);
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });

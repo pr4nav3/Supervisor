@@ -682,7 +682,8 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
     clearLastError();
     sessionOver = null;
     const ended = history[0];
-    if (ended && !snapshot?.current && sessionReport?.id !== ended.id) {
+    // A session that couldn't be saved leaves the one before it on top.
+    if (ended?.id === lastSessionId && !snapshot?.current && sessionReport?.id !== ended.id) {
       await openHistoryReport(ended.id, !knownHistoryIds.has(ended.id));
       return;
     }
