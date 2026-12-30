@@ -131,8 +131,8 @@ pub fn install_runtime(
     if dev_worker_command().is_some() {
         return Ok(report_installed(current, &mut progress));
     }
-    // An installed runtime still checks the manifest, so a fixed zip for the same version
-    // (new sha) installs. Offline, keep what is installed.
+    // An installed runtime still checks the manifest, so a new zip installs. Offline, keep what
+    // is installed.
     if cancel.load(Ordering::SeqCst) {
         return Err(DOWNLOAD_CANCELLED.to_string());
     }
@@ -145,7 +145,7 @@ pub fn install_runtime(
     let asset = select_runtime_asset(&manifest, &target)?;
     // A corrupt install record is not an error here: the download below replaces it.
     if let Some((install, _)) = installed_runtime(root).ok().flatten() {
-        if install.version == manifest.version && install.archive_sha256 == asset.sha256 {
+        if same_engine(&install, &asset) {
             return Ok(report_installed(current, &mut progress));
         }
     }
@@ -184,6 +184,12 @@ pub fn install_runtime(
     )?;
 
     Ok(status(root))
+}
+
+/// The zip decides, not the version: that one number covers every kind of computer, so it also
+/// moves when only another kind got a new engine.
+fn same_engine(install: &RuntimeInstall, asset: &RuntimeAsset) -> bool {
+    install.archive_sha256 == asset.sha256
 }
 
 pub(crate) fn install_space(archive_bytes: u64, rest_bytes: u64) -> u64 {
@@ -963,6 +969,21 @@ new bytes!"
         assert!(executable.is_file());
         assert!(!archive.exists());
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_engine_list_with_a_new_number_and_the_same_zip_changes_nothing() {
+        let root = test_dir("same-zip");
+        fs::create_dir_all(&root).unwrap();
+        let archive = root.join("runtime.zip");
+        write_test_archive(&archive, &default_executable());
+        let mut asset = asset_for_archive(&archive);
+        install_archive(&root, &archive, "last-month", &runtime_target(), &asset, &AtomicBool::new(false)).unwrap();
+        let (install, _) = installed_runtime(&root).unwrap().unwrap();
+        assert!(same_engine(&install, &asset), "the same zip would be downloaded again");
+        asset.sha256 = "0".repeat(64);
+        assert!(!same_engine(&install, &asset), "a new zip would never arrive");
         let _ = fs::remove_dir_all(root);
     }
 
