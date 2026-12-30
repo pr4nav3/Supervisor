@@ -1871,10 +1871,8 @@ function defaultVoiceName(): string {
 }
 
 function recordingDurationSeconds(): number {
-  if (recordingState === "recording" && recordingStartedAtMs !== null) {
-    return (Date.now() - recordingStartedAtMs) / 1000;
-  }
-  return recordedVoice?.seconds ?? 0;
+  // Null while a dialog closed mid-recording is being cleared.
+  return recordingStartedAtMs === null ? 0 : (Date.now() - recordingStartedAtMs) / 1000;
 }
 
 export function bumpClipAsset(path: string): void {
