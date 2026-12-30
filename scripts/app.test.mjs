@@ -626,6 +626,25 @@ test("going on saves the distraction still being typed, and a refused one stays 
   }
 });
 
+test("a line that failed doesn't hide the popup of what comes after it", async () => {
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  await voicePage();
+  const line = lines.phraseBank.find((phrase) => phrase.tone === "stern");
+  backend.generate_voice_clips = () => {
+    throw "The voice engine stopped.";
+  };
+  await lines.linesAction("generate-clip", { dataset: { phraseId: line.id } });
+  assert.equal(lines.clipQueue?.phase, "error");
+  backend.start_voice_model_download = () => ({ phase: "checking", downloaded_bytes: 0, total_bytes: 9, model: { installed: true }, runtime: { installed: true } });
+  await voice.voiceAction("download-model-pack");
+  assert.equal(voice.voiceBusy, "download-model");
+  assert.match(voice.renderVoiceDialogs(), /Checking installed files/);
+  voice.dismissDownloadModal();
+  lines.clearFailedQueue();
+  state.setSettingsView("home");
+});
+
 test("a voice engine download that fails part-way says why", async () => {
   await voicePage();
   const download = { phase: "downloading", downloaded_bytes: 1, total_bytes: 9, eta_seconds: null, message: "", up_to_date: false, check_failed: false, model: { installed: false }, runtime: { installed: false } };

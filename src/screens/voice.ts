@@ -404,7 +404,7 @@ export function renderVoiceDialogs(): string {
     ${showVoiceDialog && voiceDialog === "voice-help" ? renderVoiceHelpModal() : ""}
     ${showVoiceDialog && phraseEditor && !voiceDeleteTargetId ? renderLinePopup() : ""}
     ${showVoiceDialog && !phraseEditor ? renderNewPersonalityModal() : ""}
-    ${voiceBusy && !clipQueue ? renderVoiceBusyModal() : ""}
+    ${voiceBusy && clipQueue?.phase !== "working" ? renderVoiceBusyModal() : ""}
   `;
 }
 
