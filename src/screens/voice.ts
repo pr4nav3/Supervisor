@@ -906,6 +906,9 @@ async function startVoiceRecording(): Promise<void> {
 
   resetRecordedVoice();
   recordingError = "";
+  // The microphone would take what is playing into the new voice.
+  stopClip();
+  nudgeAudio?.pause();
 
   try {
     const recording = await invoke<VoiceRecordingSnapshot>("start_voice_recording");

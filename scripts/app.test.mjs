@@ -379,6 +379,26 @@ test("a voice sample and a reminder cut each other off without mixing up", async
   }
 });
 
+test("nothing plays into a new recording", async () => {
+  const playing = slowAudio(0);
+  backend["plugin:event|emit"] = nothing;
+  const atStart = [];
+  backend.start_voice_recording = () => (atStart.push(playing.size), { phase: "recording", elapsed_seconds: 0 });
+  backend.stop_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  for (const play of [() => press("sample.wav"), () => voice.playLine({ clip_id: "1", phrase_id: "x", path: "line.wav" }, "nudge")]) {
+    await voice.voiceAction("record-voice");
+    await play();
+    assert.equal(playing.size, 1);
+    await voice.voiceAction("start-recording");
+    await voice.voiceAction("discard-recording");
+  }
+  assert.deepEqual(atStart, [0, 0]);
+  await wait(5); // for the last pause to be reported
+  delete backend["plugin:event|emit"];
+});
+
 test("a voice recorded again under a deleted one's name plays the new recording", async () => {
   slowAudio(0);
   const saved = { profile_id: "voice_3", display_name: "Voice 3", profile_dir: "", reference_path: "voice_3/reference.wav", tone: null, clips: [] };
