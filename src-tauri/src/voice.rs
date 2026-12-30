@@ -1961,9 +1961,7 @@ fn ensure_generation_ram(worker_loaded: bool) -> Result<(), String> {
         Some(false) => Err(format!(
             "Not enough free memory to generate lines. Supervisor needs about {} and this computer has {} available. Close other apps and try again.",
             format_bytes(need),
-            available
-                .map(format_bytes)
-                .unwrap_or_else(|| "unknown".to_string())
+            available.map(format_bytes).unwrap_or_default()
         )),
         None if cfg!(target_os = "windows") => Err(
             "Couldn't measure free memory, so no lines were generated. Try again.".to_string(),
