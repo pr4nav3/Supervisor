@@ -134,8 +134,8 @@ export function renderSession(current: CurrentSession | null): string {
 }
 
 /** A Pomodoro session between rounds: on its break, or waiting for the next round. */
-export function isOnBreak(current: CurrentSession | null): boolean {
-  return Boolean(current?.pomodoro && current.pomodoro.phase !== "work");
+export function isOnBreak(current: CurrentSession): boolean {
+  return Boolean(current.pomodoro && current.pomodoro.phase !== "work");
 }
 
 /** "Round 2", or after a round "After round 2". */
@@ -279,10 +279,10 @@ function renderSessionDistractions(exceptions: AppRule[]): string {
   // moves when a chip is allowed or counted again; an allowed chip past the six is named in the
   // line below, and its allowance ends with the session.
   const isAllowed = (group: Distraction) => groupAllowed(group, exceptions);
-  const shown = groups.map((group, index) => ({ group, index })).slice(0, 6);
+  const shown = groups.slice(0, 6);
   const hidden = groups.length - shown.length;
   const chips = shown
-    .map(({ group, index }) => allowChip(group, index, isAllowed(group), "toggle-session-exception", false))
+    .map((group, index) => allowChip(group, index, isAllowed(group), "toggle-session-exception", false))
     .concat(hidden > 0 ? [`<span class="session-rule-more" aria-label="${hidden} more">…</span>`] : [])
     .join("");
   const allowed = groups.filter(isAllowed).map((group) => group.name);

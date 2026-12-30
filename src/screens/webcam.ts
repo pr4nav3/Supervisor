@@ -272,7 +272,7 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
   }
   // During a session the session nudges, through the same voice and popup as everything else.
   if (webcamHitStreak >= 8 && !snapshot?.current) {
-    void fireWebcamAlert();
+    fireWebcamAlert();
   }
   if (settingsView === "webcam" && activeTab === "settings") {
     // Pictures come at the camera's rate; the words change only when a detection lands.
@@ -385,7 +385,7 @@ function webcamCopy(frame: WebcamFrame | null, alerting: boolean): string {
   return frame.face_in_frame ? "You're in view, no phone or watch seen." : "Sit in view of the webcam.";
 }
 
-async function fireWebcamAlert(): Promise<void> {
+function fireWebcamAlert(): void {
   const now = Date.now();
   if (now - webcamAlarmAtMs < 8000) {
     return;

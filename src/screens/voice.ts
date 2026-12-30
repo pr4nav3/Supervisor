@@ -1650,7 +1650,7 @@ export function voiceTone(voice: VoiceOption): VoiceTone {
 
 /** Every back to work line of the voice's personality has a clip, and it has some at all. The
  *  other moments can come later; a voice without them stays quiet there. */
-export function profileToneReady(profile: VoiceProfileSummary | null): boolean {
+function profileToneReady(profile: VoiceProfileSummary | null): boolean {
   const phrases = momentPhrases(profileTone(profile), "nudge");
   return phrases.length > 0 && phrases.every((phrase) => clipForPhraseId(profile?.clips ?? [], phrase.id));
 }

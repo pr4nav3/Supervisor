@@ -187,7 +187,7 @@ function paintOverlayMore(): void {
 }
 
 /** A round just ended or its break ran out, and the user hasn't closed that card. */
-export function momentCardActive(current: CurrentSession | null): boolean {
+function momentCardActive(current: CurrentSession | null): boolean {
   const pomodoro = current?.pomodoro;
   if (!current || !pomodoro || pomodoro.phase === "work" || pomodoro.moments === 0) {
     return false;

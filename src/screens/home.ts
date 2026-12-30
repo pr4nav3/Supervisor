@@ -394,9 +394,8 @@ function cardDayLabel(day: string): string {
 /** The day's strip as runs of on/off-task, cut into equal bins and each bin given the state
  *  that filled most of it. A few seconds in a tab can't paint a line, a real drift still shows,
  *  and the picture stays readable for any length of day. The stats stay exact. */
-const STRIP_BINS = 48;
-
-function stripRuns(segments: DaySummary["segments"], bins = STRIP_BINS): { on: boolean; left: number; width: number }[] {
+function stripRuns(segments: DaySummary["segments"]): { on: boolean; left: number; width: number }[] {
+  const bins = 48;
   const onSeconds = new Array<number>(bins).fill(0);
   const offSeconds = new Array<number>(bins).fill(0);
   for (const segment of segments) {

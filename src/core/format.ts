@@ -180,7 +180,7 @@ export function pollsSnapshot(snapshot: { current: unknown } | null): boolean {
 
 /** Whether a round-over line stays silent: reminders are muted. The round's end pauses the
  *  session first, so the status reads paused; the mute's end time outlives the pause. */
-export function roundOverMuted(current: { status: string; snoozed_until_seconds: number | null } | null | undefined): boolean {
+export function roundOverMuted(current: { snoozed_until_seconds: number | null } | null | undefined): boolean {
   return current?.snoozed_until_seconds != null;
 }
 
@@ -190,7 +190,6 @@ export function roundOverMuted(current: { status: string; snoozed_until_seconds:
  *  plays a line unless reminders are muted; a break running out plays nothing. */
 export function cardLineComing(
   current: {
-    status: string;
     snoozed_until_seconds: number | null;
     focus?: { should_nudge: boolean } | null;
     camera: { phone: boolean };
