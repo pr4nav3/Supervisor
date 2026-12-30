@@ -947,11 +947,7 @@ async function saveRecordedVoice(): Promise<void> {
   if (!recording?.path) {
     return;
   }
-  const name = recording.name.trim();
-  if (!name) {
-    showProblem("Name the voice");
-    return;
-  }
+  const name = recording.name.trim(); // Save is off while this is empty
   try {
     const saved = await invoke<VoiceProfileSummary>("save_voice_reference_from_path", {
       input: { profile_id: uniqueVoiceProfileId(name), display_name: name, reference_audio_path: recording.path },
