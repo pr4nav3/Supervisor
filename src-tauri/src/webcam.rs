@@ -69,6 +69,7 @@ impl WebcamFrame {
 }
 
 /// One worker serves both the Settings preview and live sessions.
+#[derive(Default)]
 pub struct WebcamPreview {
     starting: Mutex<()>,
     stop: Mutex<Arc<AtomicBool>>,
@@ -84,22 +85,6 @@ pub struct WebcamPreview {
     lifetime: Mutex<Option<crate::voice::WorkerLifetime>>,
     /// GPU mode failed this run: sessions fall back to CPU instead of retrying it every 30 s.
     gpu_failed: Arc<AtomicBool>,
-}
-
-impl Default for WebcamPreview {
-    fn default() -> Self {
-        Self {
-            starting: Mutex::new(()),
-            stop: Mutex::new(Arc::new(AtomicBool::new(false))),
-            child: Mutex::new(None),
-            preview: AtomicBool::new(false),
-            failed_at: Arc::new(Mutex::new(None)),
-            last_line_at: Arc::new(Mutex::new(None)),
-            spawned_at: Mutex::new(None),
-            lifetime: Mutex::new(None),
-            gpu_failed: Arc::new(AtomicBool::new(false)),
-        }
-    }
 }
 
 impl Drop for WebcamPreview {

@@ -110,9 +110,10 @@ impl Default for VoiceDownloadState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceRecordingPhase {
+    #[default]
     Idle,
     Recording,
     Recorded,
@@ -129,24 +130,13 @@ pub struct VoiceRecordingSnapshot {
     pub message: String,
 }
 
+#[derive(Default)]
 pub struct VoiceRecordingState {
     phase: VoiceRecordingPhase,
     started_at: Option<Instant>,
     command: Option<mpsc::Sender<RecordingCommand>>,
     last: Option<VoiceRecordingClip>,
     error: Option<String>,
-}
-
-impl Default for VoiceRecordingState {
-    fn default() -> Self {
-        Self {
-            phase: VoiceRecordingPhase::Idle,
-            started_at: None,
-            command: None,
-            last: None,
-            error: None,
-        }
-    }
 }
 
 enum RecordingCommand {
