@@ -232,8 +232,8 @@
       pending = setTimeout(function () { apply("caught", { tab: key, speak: true }); }, reduce ? 0 : 650);
     });
   });
-  $("back").addEventListener("click", function () { apply(scrollState()); });
-  $("allow").addEventListener("click", function () { apply(scrollState()); });
+  $("back").addEventListener("click", function () { apply("session"); });
+  $("allow").addEventListener("click", function () { apply("session"); });
   $("c-orb").addEventListener("click", function () {
     if (state === "phone") return play("phone", [$("c-voice")]);
     var key = tabs.filter(function (t) { return t.classList.contains("front"); })[0].dataset.tab;
