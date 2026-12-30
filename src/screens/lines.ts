@@ -6,7 +6,7 @@ import type {
 } from "../core/types";
 import { formatQueueTime } from "../core/format";
 import { afterPointer, appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
-import { activeTab, settingsView } from "../core/state";
+import { activeTab, draft, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
   bumpClipAsset, canEditPhrases, cleanSlug, clipBelongsToPhrase, clipForPhrase, clipForPhraseId,
@@ -746,7 +746,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
       pickVoice(now);
     } else {
       showFeedback(
-        now.source === "custom" && now.selectable
+        now.source === "custom" && now.selectable && now.id !== draft.voiceId
           ? `${now.name} is ready to select`
           : finished.phraseIds.length === 1
             ? "Line ready"

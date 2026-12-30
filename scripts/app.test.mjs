@@ -793,6 +793,27 @@ test("a personality can be renamed to change only its capitals", async () => {
   lines.closeToneForms();
 });
 
+test("a line made again for the selected voice says so, not that the voice can be selected", async () => {
+  await voicePage();
+  const ids = lines.effectivePhrases().filter((phrase) => phrase.tone === "stern").map(({ id }) => id);
+  const status = backend.get_voice_backend_status();
+  const nan = { ...status.profiles[0], profile_id: "nan", display_name: "Nan", clips: ids.map((id) => ({ clip_id: id, phrase_id: id, path: `${id}.wav` })) };
+  backend.get_voice_backend_status = () => ({ ...status, profiles: [...status.profiles, nan] });
+  backend.generate_voice_clips = () => nan;
+  await voice.refreshVoiceStatus(false);
+  await voice.voiceAction("set-up-clips", { dataset: { voiceId: "profile:nan" } });
+  voice.setPickWhenReady(null);
+  const picked = state.draft.voiceId;
+  const made = async (voiceId) => {
+    state.draft.voiceId = voiceId;
+    await lines.linesAction("generate-clip", { dataset: { phraseId: ids[0] } });
+    return toast().text;
+  };
+  assert.equal(await made(picked), "Nan is ready to select");
+  assert.equal(await made("profile:nan"), "Line ready");
+  state.draft.voiceId = picked;
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
