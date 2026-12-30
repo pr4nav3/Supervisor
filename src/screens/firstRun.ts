@@ -239,7 +239,7 @@ function renderFirstRunBody(step: FirstRunStep, back: string): string {
   }
   if (step === "list") {
     return `
-      <section class="panel settings-rules-panel first-run-block">
+      <section class="panel first-run-block">
         ${renderRuleManager("Distractions")}
       </section>
       <section class="panel first-run-block">

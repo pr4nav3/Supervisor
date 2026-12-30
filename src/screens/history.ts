@@ -222,7 +222,7 @@ function renderHistoryBody(): string {
         <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${unread ? "" : ` · ${recap?.apps.filter((app) => app.group !== "Away").length ?? 0}`}</button>
       </div>
     </div>
-    ${unread ? `<section class="panel history-list-panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
+    ${unread ? `<section class="panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
   `;
 }
 
@@ -586,7 +586,7 @@ function focusThrough(weekStart: string, weekdayIndex: number): number {
 
 function renderSessionsPane(sessions: SessionSummary[], emptyText: string): string {
   return `
-    <section class="panel history-list-panel">
+    <section class="panel">
       <div class="history-list">
         ${
           sessions.length === 0
@@ -614,7 +614,7 @@ function renderSearchResults(): string {
   const query = historySearch.trim();
   const results = historySearchResults;
   if (results === null) {
-    return `<section class="panel history-list-panel"><p class="empty">Searching…</p></section>`;
+    return `<section class="panel"><p class="empty">Searching…</p></section>`;
   }
   const count = counted(results.length, "session");
   return `
@@ -631,10 +631,10 @@ const SEARCH_LIMIT = 100;
 
 function renderWeekAppsPane(recap: WeekRecap | null): string {
   if (!recap || recap.session_count === 0) {
-    return `<section class="panel history-list-panel"><p class="empty">No sessions ${shownWeekWords()}, so there are no apps and sites to show yet.</p></section>`;
+    return `<section class="panel"><p class="empty">No sessions ${shownWeekWords()}, so there are no apps and sites to show yet.</p></section>`;
   }
   if (!recap.apps.some((app) => app.group !== "Away")) {
-    return `<section class="panel history-list-panel"><p class="empty">Sessions ran, but Supervisor couldn't name any app or site. Time on the desktop or in a window it couldn't read isn't listed.</p></section>`;
+    return `<section class="panel"><p class="empty">Sessions ran, but Supervisor couldn't name any app or site. Time on the desktop or in a window it couldn't read isn't listed.</p></section>`;
   }
   return `<section class="panel week-apps">${renderAppColumns(recap.apps, null, "week")}</section>`;
 }
@@ -716,7 +716,7 @@ function renderAppRows(items: RecapApp[], sessionId: number | null, allowed = ne
         return `<div class="recap-app-row ${tone}">${cells}</div>`;
       }
       return `
-        <button type="button" class="recap-app-row is-editable ${tone}" data-action="edit-app" data-kind="${app.kind}" data-key="${attr(app.key)}" data-label="${attr(app.label)}" data-distraction="${app.group === "Distractions"}" data-allowed="${wasAllowed}" data-session-id="${sessionId ?? ""}" aria-label="${attr(`Edit ${app.label}`)}">
+        <button type="button" class="recap-app-row ${tone}" data-action="edit-app" data-kind="${app.kind}" data-key="${attr(app.key)}" data-label="${attr(app.label)}" data-distraction="${app.group === "Distractions"}" data-allowed="${wasAllowed}" data-session-id="${sessionId ?? ""}" aria-label="${attr(`Edit ${app.label}`)}">
           ${cells}
         </button>
       `;

@@ -212,7 +212,7 @@ function renderMomentOverlay(current: CurrentSession): string {
           <p class="moment-goal">${breakOverLine(pomodoro)}</p>
           <div class="moment-gap"></div>
         </section>
-        <div class="interrupt-actions moment-actions">
+        <div class="interrupt-actions">
           <button class="primary" type="button" data-action="resume">Start round ${pomodoro.round + 1}</button>
         </div>
       </main>
@@ -231,7 +231,7 @@ function renderMomentOverlay(current: CurrentSession): string {
         ${renderCardVoice()}
         <div class="moment-gap"></div>
       </section>
-      <div class="interrupt-actions moment-actions">
+      <div class="interrupt-actions">
         <button class="primary" type="button" data-action="dismiss-moment">Got it</button>
       </div>
     </main>

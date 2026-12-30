@@ -34,7 +34,7 @@ export function renderTrends(): string {
   // Completed weeks with a session, across all of history; the last week is still running.
   const full = weeks.slice(0, -1).filter((week) => week.session_count > 0).length;
   return `
-    <section class="history-page recap-page">
+    <section class="history-page">
       <div class="subpage-head recap-head">
         <button type="button" data-action="close-report">Back</button>
         <div>
@@ -47,10 +47,9 @@ export function renderTrends(): string {
   `;
 }
 
-function renderTrendsLocked(full: number): string {
-  const have = Math.min(full, TRENDS_UNLOCK_WEEKS);
+function renderTrendsLocked(have: number): string {
   return `
-    <section class="panel span-card trends-slab trends-locked">
+    <section class="panel span-card trends-locked">
       <p class="eyebrow">Trends</p>
       <p class="span-value">Unlocks after two full weeks</p>
       <p class="span-caption">Lines for focused time, attention span, and recovery need a couple of complete weeks before they mean anything.</p>
@@ -332,7 +331,7 @@ function renderTrendLine(
       const now = point.start === running;
       const tip = `${point.label}${now ? " so far" : ""}`;
       return `
-        <span class="trend-point ${now ? "is-now" : ""}" tabindex="0" role="img" aria-label="${attr(`${trendPeriodName(point.start)}: ${tip}`)}" style="left: ${((x(point.index) / W) * 100).toFixed(2)}%; top: ${((y(point.value) / H) * 100).toFixed(2)}%">
+        <span class="trend-point" tabindex="0" role="img" aria-label="${attr(`${trendPeriodName(point.start)}: ${tip}`)}" style="left: ${((x(point.index) / W) * 100).toFixed(2)}%; top: ${((y(point.value) / H) * 100).toFixed(2)}%">
           <span class="week-tip">${escapeHtml(tip)}</span>
         </span>
       `;

@@ -112,7 +112,7 @@ export function renderSession(current: CurrentSession | null): string {
         </section>
 
         <div class="session-side">
-        <section class="panel session-sofar">
+        <section class="panel">
           <p class="eyebrow">So far</p>
           <div class="sofar-tiles">${renderSoFarTiles(current)}</div>
         </section>
@@ -318,7 +318,7 @@ function renderSessionReview(review: { items: ReviewItem[]; saving: boolean }): 
       const main = item.renaming
         ? `<input class="review-name" data-review-name="${index}" maxlength="60" value="${attr(item.name)}" aria-label="New name for ${attr(item.label)}" />`
         : `<button class="review-toggle" type="button" data-review-toggle="${index}" aria-pressed="${item.distraction}">
-            <span>${escapeHtml(item.name)}${item.name !== item.label ? `<small class="review-was">was ${escapeHtml(item.label)}</small>` : ""}</span>
+            <span>${escapeHtml(item.name)}${item.name !== item.label ? `<small>was ${escapeHtml(item.label)}</small>` : ""}</span>
             <small>${escapeHtml(formatHours(item.seconds))}</small>
           </button>`;
       return `<div class="review-chip ${item.distraction ? "is-distraction" : ""}">${main}<button class="review-rename" type="button" data-review-rename="${index}">${item.renaming ? "Save" : "Rename"}</button></div>`;

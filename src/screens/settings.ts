@@ -126,7 +126,7 @@ export function renderSettings(): string {
       </section>
 
       <div class="settings-feature-grid">
-        <section class="panel settings-feature-card voice-summary-panel">
+        <section class="panel settings-feature-card">
           <p class="eyebrow">Voice</p>
           <div class="voice-summary">
             <strong>${escapeHtml(selectedVoice().name)}</strong>

@@ -339,7 +339,7 @@ function renderLineRow(voice: VoiceOption, phrase: PhraseDefinition): string {
     trail = `<span class="line-state">Not generated</span>${edit}`;
   }
   return `
-    <div class="line-row ${clip ? "" : "is-missing"} ${busy ? "is-busy" : ""}">
+    <div class="line-row ${busy ? "is-busy" : ""}">
       <span class="line-dot ${clip ? "is-ready" : ""}" aria-hidden="true"></span>
       <span class="line-text">${escapeHtml(phrase.text)}</span>
       <span class="line-actions">${trail}</span>

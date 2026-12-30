@@ -106,7 +106,7 @@ function renderPomodoroField(): string {
   // Eight long rounds run past midnight: "6:19 AM" alone reads as this morning.
   const done = end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (end.getDate() === new Date().getDate() ? "" : " tomorrow");
   return `
-    <section class="duration-field pomodoro-field">
+    <section class="duration-field">
       <div class="duration-head"><span>Work / break</span><span>Rounds</span></div>
       <div class="pomodoro-row">
         <div class="pomodoro-rhythms" role="group" aria-label="Work and break minutes">

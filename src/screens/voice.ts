@@ -192,7 +192,7 @@ export function renderVoiceSettings(): string {
   const creating = voiceBusy !== null || ["checking", "downloading", "cancelling"].includes(voiceDownload?.phase ?? "");
   return `
     <section class="voice-page">
-      <div class="subpage-head voice-head">
+      <div class="subpage-head">
         <button type="button" data-action="back-settings">Back</button>
         <div>
           <p class="eyebrow">VOICE SETTINGS</p>
@@ -373,7 +373,7 @@ function renderMemoryInfoModal(): string {
         <div class="voice-kv">
           <div><span>Needs free</span><strong>${escapeHtml(need ? formatBytes(need) : "—")}</strong></div>
           <div><span>Free now</span><strong class="${locked ? "is-bad" : ""}" data-ram-free>${escapeHtml(free === null ? "—" : formatBytes(free))}</strong></div>
-          <div><span>In this machine</span><strong data-ram-machine>${escapeHtml(system?.total_ram_bytes ? formatBytes(system.total_ram_bytes) : "—")}</strong></div>
+          <div><span>In this machine</span><strong>${escapeHtml(system?.total_ram_bytes ? formatBytes(system.total_ram_bytes) : "—")}</strong></div>
         </div>
         <p data-ram-copy>${escapeHtml(ramLockCopy(locked, peak))}</p>
         <div class="modal-actions">
