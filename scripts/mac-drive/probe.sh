@@ -53,11 +53,11 @@ done
 
 # A tiny app of our own, started by `open` as a user would start it, so the answer is its own
 # and not the shell's.
-bundle() { # path, identifier, signing identity
+bundle() { # path, identifier
   rm -rf "$1" && mkdir -p "$1/Contents/MacOS" && cp "$LOOK" "$1/Contents/MacOS/look"
   /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $2" -c "Add :CFBundleExecutable string look" \
     -c "Add :CFBundlePackageType string APPL" -c "Add :CFBundleName string Probe" "$1/Contents/Info.plist" >/dev/null
-  codesign --force --sign "$3" "$1"
+  LIMIT=60 try sh "$HERE/sign.sh" "$1"
 }
 ask() { # label, app, extra word
   rm -f "answer-$1.json"
@@ -65,21 +65,20 @@ ask() { # label, app, extra word
   printf '%s: ' "$1"; cat "answer-$1.json" 2>/dev/null || echo "no answer"; echo
 }
 say an app of our own
-try sh "$HERE/../make_mac_dev_cert.sh" "Runner Only"
-bundle Probe.app test.macdrive.probe "Runner Only"
-try codesign -d -r- Probe.app
+bundle Probe.app test.macdrive.probe
 ask 1-no-row Probe.app
 "$LOOK" trusted > shell.json; printf 'the shell itself: '; cat shell.json
 printf 'started by the shell, not by open: '; Probe.app/Contents/MacOS/look trusted
 try python3 "$HERE/grant.py" Probe.app Accessibility
 ask 2-row Probe.app
 echo "same certificate, different program:"
-cp /usr/bin/true Probe.app/Contents/extra 2>/dev/null; codesign --force --sign "Runner Only" Probe.app
+clang -O0 -fobjc-arc -framework Cocoa -framework ApplicationServices -o Probe.app/Contents/MacOS/look "$HERE/look.m"
+try sh "$HERE/sign.sh" Probe.app
 ask 3-rebuilt-same-certificate Probe.app
 echo "same identifier, signed without the certificate:"
 codesign --force --sign - Probe.app
 ask 4-other-signature Probe.app
-bundle Other.app test.macdrive.other "Runner Only"
+bundle Other.app test.macdrive.other
 ask 5-other-app-no-row Other.app
 LIMIT=30 ask 6-prompt Other.app prompt &
 sleep 5; shot permission-prompt; try "$LOOK" windows; wait

@@ -1,130 +1,135 @@
 """Drives the real Supervisor.app on a disposable hosted Mac and checks what it does.
 
-    python3 drive.py Supervisor.app OUT_DIR missing     the app without Accessibility
-    python3 drive.py Supervisor.app OUT_DIR granted     the same build, with it
+    python3 drive.py Supervisor.app OUT_DIR missing|granted [scenario ...]
 
+`missing` runs the app without the Accessibility permission, `granted` the same build with it.
 The app is a debug build, started by `open` as a user would start it, and steered through its
-own automation hook (`start_automation` in src-tauri/src/lib.rs). What it did is read from three
-places that do not trust each other: the app's state, the system's window list, and a picture.
-Every check is written to OUT_DIR/results.json; any failure makes the exit code 1.
+own automation hook (`start_automation` in src-tauri/src/lib.rs). What it did is read from places
+that do not trust each other: the app's state, its page, its history file, the system's window
+list, and a picture. OUT_DIR gets log.txt (every step), steps/ (a picture and the state at each),
+and results.json. Any failed check makes the exit code 1, and so does a run that checked nothing.
 """
 
 import json
 import os
+import re
+import signal
+import sqlite3
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 import grant
 
 HERE = Path(__file__).resolve().parent
 DATA = Path.home() / "Library/Application Support/app.supervisor.desktop"
+IDENTIFIER = "app.supervisor.desktop"
+MAIN_WIDTH = 920
 CARD_WIDTH = 420
+# A window layer from here up is the menu bar and system dialogs, not an app's window.
+MENU_BAR_LAYER = 24
+# The strict setting shows the card after 30 s on a distraction.
+CARD_WAIT = 45
 # The stand-in sites: reserved names, sent to this machine by /etc/hosts and served by a small
 # web server. The browser really opens http://example.com/, and the app reads that from it.
 DISTRACTION = "example.com"
 WORK = "example.org"
+TEXT_EDIT = {"target": "app", "value": "TextEdit"}
+STAGE = {"target": "app", "value": "Neutral"}
+SITE = {"target": "website", "value": DISTRACTION}
 
 
 class Failed(Exception):
-    pass
+    """The behaviour is not there. Anything else that goes wrong is a fault of the driver."""
 
 
-class Mac:
-    def __init__(self, app, out):
-        self.app, self.out = Path(app).resolve(), Path(out).resolve()
+def equal(got, wanted, what):
+    if got != wanted:
+        raise Failed(f"{what}: wanted {wanted!r}, got {got!r}")
+    return got
+
+
+def screen_size(mac):
+    """The first display's, from its frame as AppKit prints it: {{0, 0}, {1024, 768}}."""
+    return tuple(float(number) for number in re.findall(r"-?[\d.]+", mac.look("screens")[0]["frame"])[2:])
+
+
+def overlaps(a, b):
+    return a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+
+
+class App:
+    """Supervisor through its automation hook, whatever system it runs on."""
+
+    def __init__(self, out):
+        self.out = Path(out).resolve()
         self.hook = self.out / "hook"
-        self.hook.mkdir(parents=True, exist_ok=True)
-        self.look_tool = self.out / "look"
+        self.steps = self.out / "steps"
+        for folder in (self.hook, self.steps):
+            folder.mkdir(parents=True, exist_ok=True)
         self.results = []
-        self.shots = 0
-        subprocess.run(
-            ["clang", "-O", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices",
-             "-o", str(self.look_tool), str(HERE / "look.m")], check=True)
+        self.count = 0
+        self.began = time.time()
 
-    # Reading and touching the machine
-    def look(self, *words):
-        done = subprocess.run([str(self.look_tool), *map(str, words)], capture_output=True, text=True, timeout=30, check=True)
-        return json.loads(done.stdout) if done.stdout.strip() else None
-
-    def shot(self, name):
-        self.shots += 1
-        path = self.out / f"{self.shots:02d}-{name}.png"
-        subprocess.run(["screencapture", "-x", str(path)], timeout=30, check=True)
-        return path.name
-
-    def pid(self):
-        found = subprocess.run(["pgrep", "-f", str(self.app / "Contents/MacOS")], capture_output=True, text=True).stdout.split()
-        return int(found[0]) if found else None
-
-    def windows(self):
-        """Supervisor's windows as the system lists them, on the Space in view."""
-        pid = self.pid()
-        return [window for window in self.look("windows") if window["pid"] == pid and window["layer"] < 25]
-
-    def card(self):
-        """The reminder card, if the system says it is on screen and nothing is over it."""
-        everything = [w for w in self.look("windows") if w["alpha"] > 0 and w["layer"] < 25]
-        pid = self.pid()
-        for index, window in enumerate(everything):
-            if window["pid"] == pid and window["w"] == CARD_WIDTH:
-                covered = [
-                    other["app"] for other in everything[:index]
-                    if other["x"] < window["x"] + window["w"] and window["x"] < other["x"] + other["w"]
-                    and other["y"] < window["y"] + window["h"] and window["y"] < other["y"] + other["h"]
-                ]
-                return {**window, "covered_by": covered}
-        return None
-
-    # The app
-    def start(self):
-        if self.pid():
-            raise Failed("Supervisor is already running")
-        for name in ("cmd.js", "result.json"):
-            (self.hook / name).unlink(missing_ok=True)
-        subprocess.run(
-            ["open", "-n", str(self.app), "--env", f"SUPERVISOR_AUTOMATION={self.hook}",
-             "--stderr", str(self.out / "app-stderr.txt")], check=True, timeout=60)
-        self.wait("the app to answer", lambda: self.js("return document.readyState") == "complete", 40)
-
-    def stop(self):
-        pid = self.pid()
-        if pid:
-            os.kill(pid, 15)
-            self.wait("the app to quit", lambda: self.pid() is None, 20)
+    def log(self, *words):
+        line = f"{time.time() - self.began:7.1f}s  " + " ".join(str(word) for word in words)
+        print(line, flush=True)
+        with open(self.out / "log.txt", "a", encoding="utf-8") as file:
+            file.write(line + "\n")
 
     def js(self, body, window="main", timeout=15):
         """Runs `body` in one of the app's pages and returns its value."""
         result = self.hook / "result.json"
         result.unlink(missing_ok=True)
         part = self.hook / "cmd.part"
-        part.write_text(f"//window={window}\nconst invoke = window.__TAURI_INTERNALS__.invoke;\n{body}\n")
-        part.rename(self.hook / "cmd.js")
+        part.write_text(f"//window={window}\nconst invoke = window.__TAURI_INTERNALS__.invoke;\n{body}\n", encoding="utf-8")
+        part.replace(self.hook / "cmd.js")
         until = time.time() + timeout
         while time.time() < until:
-            if result.exists():
-                answer = json.loads(result.read_text())
-                if "error" in answer:
-                    raise Failed(f"in the page: {answer['error']}")
-                return answer.get("ok")
-            time.sleep(0.05)
-        raise Failed(f"the page did not answer within {timeout} s")
+            try:
+                answer = json.loads(result.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                time.sleep(0.05)
+                continue
+            if "error" in answer:
+                raise Failed(f"in the page: {answer['error']}")
+            return answer.get("ok")
+        raise Failed(f"the {window} page did not answer within {timeout} s")
+
+    def call(self, command, **arguments):
+        return self.js(f"return await invoke({json.dumps(command)}, {json.dumps(arguments)})")
 
     def press(self, action, window="main"):
-        """Clicks the button a user would click, and fails if it is not there or disabled."""
+        """Clicks the button a user would click, and fails if it is not there or is disabled."""
         self.js(
             f"const b = document.querySelector('[data-action=\"{action}\"]');"
             f"if (!b) throw new Error('no {action} button');"
             f"if (b.disabled) throw new Error('{action} is disabled'); b.click();", window)
 
-    def state(self):
-        return self.js("return await invoke('get_session_snapshot')")
+    def text(self, selector, window="main"):
+        return self.js(f"return document.querySelector({json.dumps(selector)})?.textContent?.trim() ?? null", window)
 
-    def access(self):
-        return self.js("return await invoke('get_capture_access')")
+    def session(self):
+        return self.call("get_session_snapshot")["current"]
 
-    # Waiting and judging
+    def focus(self):
+        return (self.session() or {}).get("focus") or {}
+
+    def start_session(self, *rules, minutes=15, goal="Check the Mac build"):
+        self.call("update_rules", rules=list(rules))
+        self.call("start_session", input={
+            "goal": goal, "duration_minutes": minutes, "strictness": "strict", "exceptions": [], "source": "mac check"})
+        current = self.session()
+        if not current:
+            raise Failed("no session after starting one")
+        return equal(current["status"], "active", "the session")
+
+    def end_session(self):
+        if self.session():
+            self.call("stop_session")
+
     def wait(self, what, ready, seconds):
         until, last = time.time() + seconds, None
         while time.time() < until:
@@ -137,133 +142,566 @@ class Mac:
             time.sleep(0.5)
         raise Failed(f"waited {seconds} s for {what}" + (f" ({last})" if last else ""))
 
-    def check(self, name, test):
-        """Records one check. `test` returns details, or raises Failed / AssertionError."""
-        started = time.time()
+    # What each step leaves behind
+    def picture(self, path):
+        return None
+
+    def surroundings(self):
+        return {}
+
+    def step(self, name):
+        """A picture and everything known at this moment, numbered in order."""
+        self.count += 1
+        stem = f"{self.count:02d}-{name.replace(' ', '-').replace('/', '-')}"
+        facts = {"step": name, "at": round(time.time() - self.began, 1)}
+        for key, read in (("surroundings", self.surroundings), ("session", self.session),
+                          ("timer_page", lambda: self.js("return document.body.innerText", "overlay", 3))):
+            try:
+                facts[key] = read()
+            except Exception as error:  # a step's record must never be what fails the run
+                facts[key] = f"{type(error).__name__}: {error}"
         try:
-            detail, passed = test(), True
-        except (Failed, AssertionError, subprocess.SubprocessError) as error:
-            detail, passed = f"{type(error).__name__}: {error}", False
-        entry = {"check": name, "passed": passed, "seconds": round(time.time() - started, 1), "detail": detail}
-        entry["picture"] = self.shot(("ok-" if passed else "FAILED-") + name.replace(" ", "-"))
-        self.results.append(entry)
-        print(json.dumps(entry), flush=True)
-        (self.out / "results.json").write_text(json.dumps(self.results, indent=1))
-        return passed
+            facts["picture"] = self.picture(self.steps / f"{stem}.png")
+        except Exception as error:
+            facts["picture"] = f"{type(error).__name__}: {error}"
+        (self.steps / f"{stem}.json").write_text(json.dumps(facts, indent=1), encoding="utf-8")
+        self.log("step", stem)
+        return stem
+
+    def record(self, name, verdict, detail, step=None):
+        self.results.append({"check": name, "verdict": verdict, "detail": detail, "step": step})
+        self.log(verdict.upper(), name, "|", json.dumps(detail, default=str)[:600])
+        (self.out / "results.json").write_text(json.dumps(self.results, indent=1, default=str), encoding="utf-8")
+
+    def check(self, name, test):
+        """One check: `test` returns details, or raises Failed when the behaviour is not there."""
+        try:
+            detail, verdict = test(), "passed"
+        except Failed as error:
+            detail, verdict = str(error), "failed"
+        except Exception:
+            detail, verdict = traceback.format_exc(limit=4), "broken"
+        self.record(name, verdict, detail, self.step(f"{verdict} {name}"))
+        return verdict == "passed"
+
+    def control(self, name, test, because):
+        """The same check with the behaviour taken away has to come out red, and for the reason
+        given; a check that broke for some other reason proves nothing."""
+        def turned_red():
+            try:
+                detail = test()
+            except Failed as error:
+                if because in str(error):
+                    return f"red, as it should be: {error}"
+                raise Failed(f"red for the wrong reason: {error}") from None
+            raise Failed(f"still green with the behaviour taken away: {detail}")
+        return self.check(f"control - {name}", turned_red)
+
+    def note(self, name, detail):
+        """Something seen that is not judged."""
+        self.record(name, "noted", detail, self.step(f"noted {name}"))
 
 
-def equal(got, wanted, what):
-    if got != wanted:
-        raise Failed(f"{what}: wanted {wanted!r}, got {got!r}")
-    return got
+class Mac(App):
+    def __init__(self, app, out):
+        super().__init__(out)
+        self.app = Path(app).resolve()
+        self.look_tool = self.out / "look"
+        subprocess.run(
+            ["clang", "-O", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices",
+             "-o", str(self.look_tool), str(HERE / "look.m")], check=True)
+        # A neutral app of our own, so a full-screen window is one we control.
+        self.stage_app = self.out / "Neutral.app"
+        inside = self.stage_app / "Contents/MacOS"
+        inside.mkdir(parents=True, exist_ok=True)
+        (inside / "Neutral").write_bytes(self.look_tool.read_bytes())
+        (inside / "Neutral").chmod(0o755)
+        for key, value in {"CFBundleIdentifier": "test.macdrive.neutral", "CFBundleExecutable": "Neutral",
+                           "CFBundleName": "Neutral", "CFBundlePackageType": "APPL"}.items():
+            subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Add :{key} string {value}",
+                            str(self.stage_app / "Contents/Info.plist")], check=True, capture_output=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", str(self.stage_app)], check=True, capture_output=True)
+
+    # Reading and touching the machine
+    def look(self, *words):
+        done = subprocess.run([str(self.look_tool), *map(str, words)], capture_output=True, text=True, timeout=30, check=True)
+        return json.loads(done.stdout) if done.stdout.strip() else None
+
+    def script(self, text):
+        done = subprocess.run(["osascript", "-e", text], capture_output=True, text=True, timeout=30)
+        if done.returncode:
+            raise Failed(f"AppleScript: {done.stderr.strip()}")
+        return done.stdout.strip()
+
+    def picture(self, path):
+        subprocess.run(["screencapture", "-x", str(path)], timeout=30, check=True)
+        return path.name
+
+    def surroundings(self):
+        return {name: self.look(name) for name in ("front", "session", "windows")}
+
+    def front(self):
+        return self.look("front")["app"]
+
+    def pid(self):
+        found = subprocess.run(["pgrep", "-f", str(self.app / "Contents/MacOS")], capture_output=True, text=True).stdout.split()
+        return int(found[0]) if found else None
+
+    def windows(self):
+        """Every app's windows on the Space in view, front to back."""
+        return [w for w in self.look("windows") if w["alpha"] > 0 and w["layer"] < MENU_BAR_LAYER]
+
+    def main_window(self):
+        pid = self.pid()
+        return next((w for w in self.windows() if w["pid"] == pid and w["w"] >= MAIN_WIDTH), None)
+
+    def timer_window(self):
+        """The timer window, which is also the reminder card, with whatever covers it."""
+        pid, everything = self.pid(), self.windows()
+        for index, window in enumerate(everything):
+            if window["pid"] == pid and window["w"] < MAIN_WIDTH:
+                return {**window, "covered_by": [w["app"] for w in everything[:index] if overlaps(w, window)]}
+        return None
+
+    # The app
+    def start(self):
+        if self.pid():
+            raise RuntimeError("Supervisor is already running")
+        for name in ("cmd.js", "result.json"):
+            (self.hook / name).unlink(missing_ok=True)
+        self.stderr = self.out / f"app-stderr-{self.count:02d}.txt"
+        opened = time.time()
+        subprocess.run(["open", "-n", str(self.app), "--env", f"SUPERVISOR_AUTOMATION={self.hook}",
+                        "--stderr", str(self.stderr)], check=True, timeout=60)
+        self.wait("the main window", self.main_window, 40)
+        self.shown_after = round(time.time() - opened, 1)
+        self.wait("the app to answer", lambda: self.js("return document.readyState") == "complete", 40)
+
+    def skip_first_run(self):
+        self.js("document.querySelector('[data-action=\"first-run-skip\"]')?.click()")
+
+    def gone(self, seconds=20):
+        self.wait("the app to exit", lambda: self.pid() is None, seconds)
+
+    def stop(self):
+        if self.pid():
+            os.kill(self.pid(), signal.SIGTERM)
+            self.gone()
+
+    def last_session(self):
+        """The newest session as the history file has it, read while the app is not running."""
+        file = next(path for path in (DATA / "sessions-dev.db", DATA / "sessions.db") if path.exists())
+        with sqlite3.connect(f"file:{file}?mode=ro", uri=True) as history:
+            history.row_factory = sqlite3.Row
+            row = dict(history.execute("SELECT * FROM session ORDER BY id DESC LIMIT 1").fetchone())
+            row["span_seconds"] = history.execute("SELECT COALESCE(SUM(seconds), 0) FROM span WHERE session_id = ?", (row["id"],)).fetchone()[0]
+        return row
+
+    def click_in_timer(self, action):
+        """A real click, by the mouse, on a button of the timer window or the card."""
+        window = self.timer_window()
+        if not window:
+            raise Failed("no timer window to click")
+        at = self.js(
+            f"const r = document.querySelector('[data-action=\"{action}\"]')?.getBoundingClientRect();"
+            f"if (!r) throw new Error('no {action} button');"
+            "return { x: r.x + r.width / 2, y: r.y + r.height / 2, right: r.right, bottom: r.bottom, w: innerWidth, h: innerHeight }", "overlay")
+        if at["right"] > window["w"] + 1 or at["bottom"] > at["h"] + 1:
+            raise Failed(f"the {action} button is outside its window: {at} in {window}")
+        # The page is laid out under the title bar.
+        self.look("click", window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"])
+
+
+# The checks. Each takes the Mac and raises Failed when the behaviour is not there.
+
+def open_document(mac):
+    note = mac.out / "note.txt"
+    note.write_text("A neutral document.\n")
+    subprocess.run(["open", "-a", "TextEdit", str(note)], check=True, timeout=30)
+    mac.wait("TextEdit in front", lambda: mac.front() == "TextEdit", 20)
+
+
+def open_stage(mac, *words):
+    subprocess.run(["open", "-n", str(mac.stage_app), "--args", "stage", "Neutral window", "120", *words], check=True, timeout=30)
+    mac.wait("the neutral window in front", lambda: mac.front() == "Neutral", 20)
+
+
+def close(*names):
+    for name in names:
+        subprocess.run(["pkill", "-x", name])
+
+
+def page_fits(mac):
+    """The timer window is the size of what its page drew, and all of it is on the screen. Smaller,
+    the reminder is cut off; bigger, it was placed by the page's size and hangs off the edge."""
+    page = mac.js(
+        "const s = document.querySelector('.overlay-shell').getBoundingClientRect();"
+        "return { needs: [Math.round(s.width), Math.ceil(s.height)], has: [innerWidth, innerHeight] }", "overlay")
+    if any(abs(needs - has) > 3 for needs, has in zip(page["needs"], page["has"])):
+        raise Failed(f"the window is not the size of its page: {page}, {mac.timer_window()}")
+    window = mac.timer_window()
+    if not window:
+        raise Failed("the timer window went away")
+    width, height = screen_size(mac)
+    if window["x"] < 0 or window["y"] < 0 or window["x"] + window["w"] > width or window["y"] + window["h"] > height:
+        raise Failed(f"part of the window is off the {width}x{height} screen: {window}")
+    return page
+
+
+def card_up(mac, name, seconds=CARD_WAIT):
+    """The reminder for `name`: said by the app, on the screen, whole, centred, nothing over it."""
+    mac.wait("the card on screen", lambda: mac.text(".interrupt-alert h2", "overlay") and mac.timer_window(), seconds)
+    time.sleep(1)
+    equal(mac.text(".interrupt-alert h2", "overlay"), f"You opened {name}.", "the card's words")
+    window = mac.timer_window()
+    equal(window["covered_by"], [], "windows over the card")
+    page = page_fits(mac)
+    equal(window["w"], CARD_WIDTH, "the card's width")
+    return {"window": window, "page": page}
+
+
+def launch(mac):
+    mac.check("the main window is shown once its page has drawn", lambda: (
+        equal("did not draw in time" in mac.stderr.read_text(errors="replace"), False, "the launch fell back to its 3 s timer"),
+        f"shown after {mac.shown_after} s"))
+    mac.check("the first launch opens Getting started", lambda: mac.wait(
+        "Getting started", lambda: mac.text("#first-run-title"), 15))
+
+
+def permission(mac):
+    wanted = "granted" if mac.granted else "missing"
+    mac.check(f"the app says Accessibility is {wanted}", lambda: equal(
+        mac.call("get_capture_access")["permissions"]["accessibility"], wanted, "accessibility"))
+    if not mac.granted:
+        time.sleep(4)
+        mac.note("what a missing permission looks like", {"windows": mac.look("windows")})
+
+
+def corner_timer(mac):
+    def shown():
+        mac.start_session()
+        window = mac.wait("the session timer on screen", mac.timer_window, 15)
+        time.sleep(1)
+        return {"window": window, "page": page_fits(mac)}
+    mac.check("the session timer is on screen, whole", shown)
+    mac.end_session()
+    mac.check("the session timer goes when the session ends", lambda: mac.wait(
+        "no timer window", lambda: mac.timer_window() is None, 10))
+
+
+def card_over_an_app(mac):
+    def over(*rules):
+        mac.start_session(*rules)
+        open_document(mac)
+        card = card_up(mac, "TextEdit")
+        equal(mac.front(), "TextEdit", "the app in front")
+        return card
+
+    def keyboard_kept():
+        for key in (7, 16, 6):  # x, y, z
+            mac.look("key", key)
+        return mac.wait("the typing in TextEdit", lambda: "xyz" in mac.script('tell application "TextEdit" to get text of document 1'), 8)
+
+    if mac.check("a reminder card over an app", lambda: over(TEXT_EDIT)):
+        mac.check("typing still reaches the app under the card", keyboard_kept)
+    mac.end_session()
+    close("TextEdit")
+    mac.control("no card for an app that is not on the list", over, "for the card on screen")
+    mac.end_session()
+    close("TextEdit")
+
+
+def card_buttons(mac):
+    def back_to_my_task():
+        mac.start_session(TEXT_EDIT)
+        open_document(mac)
+        mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+        mac.click_in_timer("dismiss-distraction")
+        mac.wait("the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None, 5)
+        return {"front": mac.front()}
+
+    def allow_once():
+        mac.start_session(TEXT_EDIT)
+        open_document(mac)
+        mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+        mac.click_in_timer("allow-session")
+        current = mac.wait("TextEdit allowed", lambda: (lambda s: s if s["exceptions"] else None)(mac.session()), 5)
+        open_document(mac)
+        mac.wait("TextEdit no longer a distraction", lambda: mac.focus().get("distracting") is False, 10)
+        return {"allowed": current["exceptions"], "front": mac.front()}
+
+    for name, test in (("a real click on Back to my task closes the card", back_to_my_task),
+                       ("a real click on Allow once allows the app", allow_once)):
+        mac.check(name, test)
+        mac.end_session()
+        close("TextEdit")
+
+
+def card_over_full_screen(mac):
+    def over():
+        mac.start_session(STAGE)
+        open_stage(mac, "full")
+        # A display with a notch keeps the strip beside it; hosted Macs have none.
+        mac.wait("a full-screen window", lambda: any(
+            w["app"] == "Neutral" and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows()), 15)
+        mac.step("the full-screen window before the card")
+        return card_up(mac, "Neutral")
+    mac.check("a reminder card over a full-screen window", over)
+    mac.end_session()
+    close("Neutral")
+    time.sleep(3)
+
+
+def card_when_hidden(mac):
+    def over():
+        mac.start_session(TEXT_EDIT)
+        mac.script('tell application "System Events" to set visible of (first process whose bundle identifier is '
+                   f'"{IDENTIFIER}") to false')
+        mac.wait("Supervisor hidden", lambda: mac.main_window() is None, 10)
+        open_document(mac)
+        card = card_up(mac, "TextEdit")
+        equal(mac.front(), "TextEdit", "the app in front")
+        return card
+    mac.check("a reminder card with Supervisor hidden", over)
+    mac.end_session()
+    close("TextEdit")
+
+
+def sites(mac):
+    serve_stand_ins(mac)
+
+    def visit(browser, site):
+        extra = ["--args", "--no-first-run", "--no-default-browser-check"] if browser == "Google Chrome" else []
+        subprocess.run(["open", "-a", browser, f"http://{site}/", *extra], check=True, timeout=60)
+
+    def told(browser):
+        """Only the address can name it: the page's title says nothing, and example.com is not a
+        site the app knows by title."""
+        mac.start_session(SITE)
+        visit(browser, DISTRACTION)
+        seen = mac.wait(f"{DISTRACTION} told in {browser}", lambda: (
+            lambda f: f if (f.get("activity") or {}).get("key") == DISTRACTION else None)(mac.focus()), 40)
+        equal(seen["distracting"], True, "counted as a distraction")
+        return seen["activity"]
+
+    def work_left_alone(browser):
+        visit(browser, WORK)
+        seen = mac.wait(f"{WORK} told in {browser}", lambda: (
+            lambda f: f if (f.get("activity") or {}).get("key") == WORK else None)(mac.focus()), 20)
+        return equal(seen["distracting"], False, "a work site counted as a distraction")
+
+    for browser in ("Safari", "Google Chrome"):
+        if mac.granted:
+            if mac.check(f"a site told by its address in {browser}", lambda: told(browser)):
+                mac.check(f"a reminder card over {browser}", lambda: card_up(mac, DISTRACTION))
+                mac.check(f"a site not on the list is left alone in {browser}", lambda: work_left_alone(browser))
+        else:
+            mac.control(f"no permission, no site in {browser}", lambda: told(browser), f"for {DISTRACTION} told in")
+            mac.check(f"the session says why, in {browser}", lambda: mac.wait(
+                "the Accessibility notice", lambda: "Accessibility" in (mac.text(".notice-access") or ""), 10))
+        mac.end_session()
+        close(browser)
+        time.sleep(2)
+
+
+def asked_first(mac, what):
+    mac.wait(f"the question after {what}", lambda: mac.text("#quit-confirm-title") == "End this session and quit?", 8)
+    if not mac.session():
+        raise Failed("the session was already over")
+    mac.press("cancel-quit")
+    if not (mac.pid() and mac.session()):
+        raise Failed("Cancel did not keep the session")
+    return "asked, and Cancel kept the session"
+
+
+def bring_forward(mac):
+    subprocess.run(["open", str(mac.app)], check=True, timeout=30)
+    mac.wait("Supervisor in front", lambda: mac.look("front")["bundle"] == IDENTIFIER, 10)
+
+
+def quitting(mac):
+    def by_key(code):
+        bring_forward(mac)
+        mac.look("key", code, "cmd")
+
+    def by_red_button():
+        bring_forward(mac)
+        mac.script(f'tell application "System Events" to tell (first process whose bundle identifier is "{IDENTIFIER}") '
+                   'to click (first button of (first window whose name is "Supervisor") whose subrole is "AXCloseButton")')
+
+    ways = {
+        "the tray's Quit": lambda: mac.call("automation_tray", id="quit"),
+        "Cmd-Q": lambda: by_key(12),
+        "the red button": by_red_button,
+        "Cmd-W": lambda: by_key(13),
+    }
+    mac.start_session()
+    for name, ask in ways.items():
+        mac.check(f"{name} asks first during a session", lambda: (ask(), asked_first(mac, name))[1])
+        if not mac.pid():
+            mac.start()
+        if not mac.session():
+            mac.start_session()
+
+    def end_and_quit():
+        mac.call("automation_tray", id="quit")
+        mac.wait("the question", lambda: mac.text("#quit-confirm-title"), 8)
+        mac.js("setTimeout(() => document.querySelector('[data-action=\"confirm-quit\"]').click(), 200)")
+        mac.gone()
+        return equal(mac.last_session()["ended_reason"], "stopped", "how the session was saved")
+    mac.check("End and quit saves the session and exits", end_and_quit)
+    mac.start()
+
+    def without_a_session():
+        by_key(12)
+        mac.gone(10)
+        return "exited"
+    mac.check("Cmd-Q with no session quits at once", without_a_session)
+    if not mac.pid():
+        mac.start()
+
+    mac.start_session()
+    time.sleep(5)
+    subprocess.run(["osascript", "-e", f'tell application id "{IDENTIFIER}" to quit'], capture_output=True, timeout=30)
+    time.sleep(4)
+    alive = mac.pid() is not None
+    mac.note("the Dock's Quit during a session (known: does not ask)", {"still running": alive} if alive else mac.last_session())
+    if not alive:
+        mac.start()
+    mac.end_session()
+
+
+def recovery(mac):
+    def after(sign, reason, least):
+        mac.start_session(goal=f"Ended by {sign.name}")
+        time.sleep(22)
+        os.kill(mac.pid(), sign)
+        mac.gone()
+        if reason == "abandoned":
+            # The next launch is what finds and closes it.
+            mac.start()
+            mac.stop()
+        row = mac.last_session()
+        equal(row["goal"], f"Ended by {sign.name}", "the newest session")
+        equal(row["ended_reason"], reason, "how it was saved")
+        if row["span_seconds"] < least:
+            raise Failed(f"only {row['span_seconds']} s of about 22 were kept")
+        return row
+    mac.check("a session survives the app being killed", lambda: after(signal.SIGKILL, "abandoned", 14))
+    if not mac.pid():
+        mac.start()
+    mac.check("a session is saved when the app is told to end", lambda: after(signal.SIGTERM, "stopped", 20))
+    if not mac.pid():
+        mac.start()
+
+
+def one_copy(mac):
+    def second():
+        first = mac.pid()
+        subprocess.run(["open", "-n", str(mac.app)], check=True, timeout=30)
+        time.sleep(6)
+        running = subprocess.run(["pgrep", "-f", str(mac.app / "Contents/MacOS")], capture_output=True, text=True).stdout.split()
+        return equal(running, [str(first)], "copies running")
+    mac.check("a second copy gives way to the first", second)
+
+
+def runs_out(mac):
+    def to_the_report():
+        mac.start_session(minutes=5, goal="Runs out by itself")
+        open_document(mac)
+        mac.wait("the session over", lambda: mac.session() is None, 5 * 60 + 30)
+        title = mac.wait("the report or its review", lambda: mac.js(
+            "return document.querySelector('.modal-panel h2, .report h2, .report h1')?.textContent?.trim() ?? null"), 15)
+        history = mac.call("get_history")
+        equal(history[0]["goal"], "Runs out by itself", "the newest session in History")
+        return {"on the page": title, "saved": history[0]}
+    mac.check("a session runs out and its report opens", to_the_report)
+    close("TextEdit")
+
+
+def screen_off(mac):
+    def nothing_counted(turn_off, ready):
+        mac.start_session()
+        open_document(mac)
+        time.sleep(6)
+        turn_off()
+        mac.wait("the screen off or locked", ready, 15)
+        time.sleep(3)
+        before = mac.session()["metrics"]["focused_seconds"]
+        time.sleep(15)
+        after = mac.session()["metrics"]["focused_seconds"]
+        if after - before > 2:
+            raise Failed(f"{after - before} s of 15 counted as focus with nobody able to see the screen")
+        return {"focused before": before, "after": after}
+    mac.check("a sleeping display counts for nothing", lambda: nothing_counted(
+        lambda: subprocess.run(["pmset", "displaysleepnow"], check=True),
+        lambda: all(screen["asleep"] for screen in mac.look("screens"))))
+    subprocess.run(["caffeinate", "-u", "-t", "3"])
+    mac.end_session()
+    # Last of all: nothing here can type the runner's password.
+    mac.check("a locked screen counts for nothing", lambda: nothing_counted(
+        lambda: mac.look("key", 12, "cmd", "ctrl"),
+        lambda: mac.look("session")["locked"] in (True, 1)))
+    mac.end_session()
+
+
+SCENARIOS = {
+    "launch": launch, "permission": permission, "corner_timer": corner_timer, "card_over_an_app": card_over_an_app,
+    "card_buttons": card_buttons, "card_over_full_screen": card_over_full_screen, "card_when_hidden": card_when_hidden,
+    "sites": sites, "quitting": quitting, "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out,
+    "screen_off": screen_off,
+}
+# Without the permission only what it changes is worth the time.
+MISSING = ("launch", "permission", "corner_timer", "card_over_an_app", "sites")
 
 
 def serve_stand_ins(mac):
     site = mac.out / "site"
     site.mkdir(exist_ok=True)
     (site / "index.html").write_text("<!doctype html><title>Stand-in page</title><h1>Stand-in page</h1><p>Served by this runner.")
-    hosts = f"127.0.0.1 {DISTRACTION} {WORK}\\n"
-    subprocess.run(["sudo", "sh", "-c", f"printf '{hosts}' >> /etc/hosts; dscacheutil -flushcache; killall -HUP mDNSResponder"], check=True)
-    # Not -m http.server from the site folder: -I keeps Python from importing out of it.
+    subprocess.run(["sudo", "sh", "-c", f"printf '127.0.0.1 {DISTRACTION} {WORK}\\n' >> /etc/hosts; dscacheutil -flushcache; killall -HUP mDNSResponder"], check=True)
+    # -I keeps Python from importing out of the folder it serves.
     subprocess.Popen(["sudo", "python3", "-I", "-m", "http.server", "80", "--bind", "127.0.0.1", "--directory", str(site)],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     mac.wait("the stand-in site", lambda: "Stand-in" in subprocess.run(
         ["curl", "-s", f"http://{DISTRACTION}/"], capture_output=True, text=True).stdout, 15)
 
 
-def start_session(mac, rules, goal="Check the Mac build"):
-    mac.js(f"await invoke('update_rules', {{ rules: {json.dumps(rules)} }})")
-    mac.js(f"await invoke('start_session', {{ input: {{ goal: {json.dumps(goal)}, duration_minutes: 15, "
-           "strictness: 'strict', exceptions: [], source: 'mac check' } })")
-    equal(mac.state()["status"], "active", "the session")
-
-
-def end_session(mac):
-    mac.js("await invoke('stop_session')")
-
-
-def focus(mac):
-    return (mac.state().get("current") or {}).get("focus") or {}
-
-
-def card_over_app(mac, rules, bundle="com.apple.TextEdit"):
-    """The card comes up over TextEdit, on top, with TextEdit still in front."""
-    note = mac.out / "note.txt"
-    note.write_text("A neutral document.\n")
-    start_session(mac, rules)
-    try:
-        subprocess.run(["open", "-a", "TextEdit", str(note)], check=True, timeout=30)
-        mac.wait("TextEdit in front", lambda: mac.look("front")["bundle"] == bundle, 20)
-        card = mac.wait("the card on screen", mac.card, 45)
-        equal(card["covered_by"], [], "windows over the card")
-        text = mac.js("return document.querySelector('.interrupt-alert h2')?.textContent", "overlay")
-        equal(text, "You opened TextEdit.", "the card's words")
-        equal(mac.look("front")["bundle"], bundle, "the app in front")
-        return card
-    finally:
-        mac.shot("card-over-app")
-        end_session(mac)
-        subprocess.run(["pkill", "-x", "TextEdit"])
-
-
-def site_read(mac, browser):
-    """The browser on the stand-in distraction: named, and counted. Only the address can name
-    it: the page's title says nothing, and example.com is not a site the app knows by title."""
-    start_session(mac, [{"target": "website", "value": DISTRACTION}])
-    extra = ["--args", "--no-first-run", "--no-default-browser-check"] if browser == "Google Chrome" else []
-    try:
-        subprocess.run(["open", "-a", browser, f"http://{DISTRACTION}/", *extra], check=True, timeout=60)
-        seen = mac.wait(f"{DISTRACTION} read in {browser}", lambda: (lambda f: f if f.get("activity", {}).get("key") == DISTRACTION else None)(focus(mac)), 40)
-        equal(seen["distracting"], True, "counted as a distraction")
-        return seen["activity"]
-    finally:
-        print("last focus:", json.dumps(focus(mac)), flush=True)
-        mac.shot(f"site-{browser.replace(' ', '-')}")
-        end_session(mac)
-        subprocess.run(["pkill", "-x", browser])
-
-
-def must_fail(test, because):
-    """A control: the same check with the behaviour taken away has to come out red, and for the
-    reason given; a check that broke for some other reason proves nothing."""
-    def control():
+def run(mac, names):
+    for name in names:
+        mac.log("=====", name)
         try:
-            detail = test()
-        except Failed as error:
-            if because not in str(error):
-                raise AssertionError(f"red for the wrong reason: {error}")
-            return f"red, as it should be: {error}"
-        raise AssertionError(f"the check passed with the behaviour taken away: {detail}")
-    return control
+            if not mac.pid():
+                mac.start()
+            if name != "launch":
+                mac.skip_first_run()
+                mac.end_session()
+            SCENARIOS[name](mac)
+        except Exception as error:
+            mac.record(name, "failed" if isinstance(error, Failed) else "broken", traceback.format_exc(limit=5), mac.step(f"{name} stopped"))
+            # A clean start for the next scenario, however this one left things.
+            if mac.pid():
+                os.kill(mac.pid(), signal.SIGKILL)
+                mac.gone()
+            close("TextEdit", "Neutral", "Safari", "Google Chrome")
+    counts = {verdict: sum(r["verdict"] == verdict for r in mac.results) for verdict in ("passed", "failed", "broken", "noted")}
+    mac.log("=====", counts)
+    return 0 if counts["passed"] and not counts["failed"] and not counts["broken"] else 1
 
 
 def main():
     grant.refuse_unless_disposable()
-    app, out, mode = sys.argv[1:]
+    app, out, mode, *names = sys.argv[1:]
+    if mode not in ("missing", "granted"):
+        sys.exit(__doc__)
     mac = Mac(app, out)
-    text_edit = [{"target": "app", "value": "TextEdit"}]
-    if mode == "granted":
+    mac.granted = mode == "granted"
+    if mac.granted:
         grant.grant(str(mac.app), "Accessibility")
-    serve_stand_ins(mac)
-    mac.start()
-    mac.check("first launch opens Getting started", lambda: mac.wait(
-        "the first run", lambda: mac.js("return document.querySelector('#first-run-title')?.textContent"), 15))
-    wanted = "granted" if mode == "granted" else "missing"
-    mac.check(f"accessibility is {wanted}", lambda: equal(
-        mac.access()["permissions"]["accessibility"], wanted, "accessibility"))
-    time.sleep(3)
-    print("windows:", json.dumps(mac.look("windows")), flush=True)
-    mac.js("document.querySelector('[data-action=\"first-run-skip\"]')?.click()")
-    mac.check("card over an app", lambda: card_over_app(mac, text_edit))
-    mac.check("control - no card for an app not on the list", must_fail(lambda: card_over_app(mac, []), "for the card on screen"))
-    for browser in ("Safari", "Google Chrome"):
-        read = lambda browser=browser: site_read(mac, browser)
-        if mode == "granted":
-            mac.check(f"site read by address in {browser}", read)
-        else:
-            mac.check(f"control - no permission, no site in {browser}", must_fail(read, f"for {DISTRACTION} read in"))
-    mac.stop()
-    return 0 if mac.results and all(entry["passed"] for entry in mac.results) else 1
+    code = run(mac, names or (SCENARIOS if mac.granted else MISSING))
+    if mac.pid():
+        mac.stop()
+    return code
 
 
 if __name__ == "__main__":

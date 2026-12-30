@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [mac-harness]
-    paths: [scripts/mac-drive/probe.sh, scripts/mac-drive/grant.py, scripts/mac-drive/look.m, .github/workflows/mac-probe.yml]
+    paths: [scripts/mac-drive/probe.sh, scripts/mac-drive/grant.py, scripts/mac-drive/sign.sh, scripts/mac-drive/look.m, .github/workflows/mac-probe.yml]
 
 permissions:
   contents: read

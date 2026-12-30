@@ -2,6 +2,7 @@
 system would write after a person says yes.
 
     python3 grant.py Supervisor.app Accessibility
+    python3 grant.py check          only says whether this is such a Mac
 
 For the disposable runner only. It refuses to run anywhere else: a person's Mac has its
 permissions set by that person, in System Settings.
@@ -86,6 +87,8 @@ def grant(app, permission):
 
 if __name__ == "__main__":
     refuse_unless_disposable()
+    if sys.argv[1:] == ["check"]:
+        sys.exit(0)
     if len(sys.argv) != 3 or sys.argv[2] not in DATABASE:
         sys.exit(__doc__)
     grant(sys.argv[1], sys.argv[2])
