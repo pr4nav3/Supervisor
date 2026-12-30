@@ -354,6 +354,36 @@ test("Counts as Work takes an app off the list when its rule was typed by name",
   assert.deepEqual(await work(["code", "code_fork"], "code_fork", "Code"), ["code"]);
 });
 
+test("a new address is saved for a distraction, and refused for a site that isn't one", async () => {
+  const listed = [{ target: "website", value: "youtube.com" }, { target: "website", value: "reddit.com" }];
+  const change = async (key, address, counts) => {
+    let saved = null;
+    let renamed = false;
+    dom.showFeedback("");
+    state.setSiteNames({});
+    backend.resolve_rule_input = ({ text }) => ({ target: "website", value: text });
+    backend.get_rules = () => listed;
+    backend.update_rules = ({ rules: list }) => ({ rules: (saved = list) });
+    backend.set_site_name = () => ((renamed = true), {});
+    backend.reclassify_session_app = () => ({ id: 7 });
+    history.setAppEdit({ kind: "website", key, label: key, name: "My site", address, distraction: false, wasDistraction: false, sessionIds: [7], listable: true, allowed: false, error: "", ...counts });
+    await history.saveAppEdit();
+    const refused = history.appEdit?.error;
+    history.setAppEdit(null);
+    return refused ? [refused, saved, renamed, toast().text] : saved?.map((rule) => rule.value);
+  };
+  const refusal = (key) => [`Only a distraction's address can be changed. Choose Distraction, or put ${key} back.`, null, false, ""];
+  assert.deepEqual(await change("github.com", "gist.github.com"), refusal("github.com"));
+  // An address that is on the list stays on it.
+  assert.deepEqual(await change("github.com", "youtube.com"), refusal("github.com"));
+  assert.deepEqual(await change("reddit.com", "youtube.com", { wasDistraction: true }), refusal("reddit.com"));
+  assert.deepEqual(await change("github.com", "gist.github.com", { distraction: true }), ["gist.github.com", "youtube.com", "reddit.com"]);
+  // In Work, but on the list: allowed once that session.
+  assert.deepEqual(await change("reddit.com", "old.reddit.com", { allowed: true }), ["old.reddit.com", "youtube.com"]);
+  // A distraction in that week whose rule is gone since.
+  assert.deepEqual(await change("x.com", "x.com/home", { distraction: true, wasDistraction: true }), ["x.com/home", "youtube.com", "reddit.com"]);
+});
+
 test("a distraction whose app shares its name can still be renamed", async () => {
   const teams = { target: "app", value: "ms-teams" };
   state.setAppNames({ teams: "Microsoft Teams", "ms-teams": "Microsoft Teams" });

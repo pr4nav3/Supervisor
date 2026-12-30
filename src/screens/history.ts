@@ -833,7 +833,26 @@ export async function saveAppEdit(): Promise<void> {
       }
     }
   }
+  // The list changes only when Counts as was changed, or an address was: a row in Work can be on
+  // the list (allowed once that session), and a rename must not drop it.
+  const countsChanged = edit.distraction !== edit.wasDistraction;
+  const addressChanged = ruleValue.toLowerCase() !== edit.key.toLowerCase();
+  const target: AppRule["target"] = site ? "website" : "app";
+  const named = (rule: AppRule, value: string) => rule.target === target && rule.value.toLowerCase() === value.toLowerCase();
+  let keep = edit.distraction;
   try {
+    if (edit.listable !== false && (countsChanged || addressChanged)) {
+      // Fresh from the backend: the timer window may have added rules since this window loaded.
+      setPermanentRules(await invoke<AppRule[]>("get_rules"));
+      // A new address keeps the item on the list it was on; Counts as decides otherwise.
+      keep ||= !countsChanged && permanentRules.some((rule) => named(rule, edit.key));
+      // The address is its rule's: off the list, there is nothing to save a new one to.
+      if (addressChanged && !keep) {
+        edit.error = `Only a distraction's address can be changed. Choose Distraction, or put ${edit.key} back.`;
+        paintModalLayer();
+        return;
+      }
+    }
     const name = edit.name.trim() === edit.label && !displayName(edit.kind, edit.key, "") ? "" : edit.name.trim();
     if (name !== displayName(edit.kind, edit.key, "")) {
       if (site) {
@@ -842,22 +861,11 @@ export async function saveAppEdit(): Promise<void> {
         setAppNames(await invoke<Record<string, string>>("set_app_name", { key: edit.key, name }));
       }
     }
-    // The list changes only when Counts as was changed, or a listed site's address was: a row
-    // in Work can be on the list (allowed once that session), and a rename must not drop it.
-    const countsChanged = edit.distraction !== edit.wasDistraction;
-    const addressChanged = ruleValue.toLowerCase() !== edit.key.toLowerCase();
     if (edit.listable !== false && (countsChanged || addressChanged)) {
-      // Fresh from the backend: the timer window may have added rules since this window loaded.
-      setPermanentRules(await invoke<AppRule[]>("get_rules"));
-      const target: AppRule["target"] = site ? "website" : "app";
-      const named = (rule: AppRule, value: string) => rule.target === target && rule.value.toLowerCase() === value.toLowerCase();
       // A rule typed by name ("WhatsApp") catches the app whose key is whatsapp.root. Lowercase
       // with no space it is a key, perhaps of another app that shares the name.
       const typedName = (rule: AppRule) => !site && named(rule, edit.label) && /[\p{Lu}\s]/u.test(rule.value);
       const others = permanentRules.filter((rule) => !named(rule, edit.key) && !named(rule, ruleValue) && !typedName(rule));
-      const listed = permanentRules.some((rule) => named(rule, edit.key));
-      // A new address keeps the item on the list it was on; Counts as decides otherwise.
-      const keep = countsChanged ? edit.distraction : listed;
       const rules = keep ? [{ target, value: ruleValue }, ...others] : others;
       if (JSON.stringify(rules) !== JSON.stringify(permanentRules)) {
         setPermanentRules((await invoke<RulesSaved>("update_rules", { rules })).rules);
