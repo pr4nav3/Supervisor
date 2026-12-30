@@ -76,7 +76,7 @@ struct RuntimeAsset {
     url: String,
     sha256: String,
     bytes: u64,
-    executable: Option<String>,
+    executable: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -405,8 +405,7 @@ fn select_runtime_asset(
     if !asset.url.starts_with("https://") {
         return Err(crate::plain(ENGINE_LIST_DAMAGED, format!("{target} must use HTTPS")));
     }
-    let executable = asset.executable.clone().unwrap_or_else(default_executable);
-    if safe_relative_path(&executable).is_none() {
+    if safe_relative_path(&asset.executable).is_none() {
         return Err(crate::plain(ENGINE_LIST_DAMAGED, format!("{target} has an unsafe executable path")));
     }
 
@@ -460,10 +459,9 @@ fn install_archive(
             return Err(DOWNLOAD_CANCELLED.to_string());
         }
 
-        let executable = asset.executable.clone().unwrap_or_else(default_executable);
-        let executable_path = staging.join(&executable);
+        let executable_path = staging.join(&asset.executable);
         if !executable_path.is_file() {
-            return Err(crate::plain("The voice engine download is incomplete. Try again.", executable));
+            return Err(crate::plain("The voice engine download is incomplete. Try again.", &asset.executable));
         }
         make_executable(&executable_path)?;
 
@@ -474,7 +472,7 @@ fn install_archive(
                 version: version.to_string(),
                 target: target.to_string(),
                 worker_api: WORKER_API_VERSION,
-                executable,
+                executable: asset.executable.clone(),
                 archive_sha256: asset.sha256.clone(),
                 archive_bytes: asset.bytes,
             },
@@ -741,14 +739,6 @@ fn dev_repo_root() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn default_executable() -> String {
-    if cfg!(target_os = "windows") {
-        "supervisor-voice-worker.exe".to_string()
-    } else {
-        "supervisor-voice-worker".to_string()
-    }
-}
-
 fn runtime_root(root: &Path) -> PathBuf {
     root.join(RUNTIME_DIR)
 }
@@ -792,6 +782,14 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
     use zip::write::SimpleFileOptions;
+
+    fn default_executable() -> String {
+        if cfg!(target_os = "windows") {
+            "supervisor-voice-worker.exe".to_string()
+        } else {
+            "supervisor-voice-worker".to_string()
+        }
+    }
 
     #[test]
     fn target_uses_release_arch_names() {
@@ -915,7 +913,7 @@ new bytes!"
         assert_eq!(select_runtime_asset(&manifest, &target).unwrap_err(), ENGINE_LIST_DAMAGED);
 
         manifest.runtimes.pop();
-        manifest.runtimes[0].executable = Some("../worker".to_string());
+        manifest.runtimes[0].executable = "../worker".to_string();
         assert_eq!(select_runtime_asset(&manifest, &target).unwrap_err(), ENGINE_LIST_DAMAGED);
     }
 
@@ -1103,7 +1101,7 @@ new bytes!"
                 url: "https://example.invalid/runtime.zip".to_string(),
                 sha256: "0".repeat(64),
                 bytes: 1,
-                executable: Some(default_executable()),
+                executable: default_executable(),
             }],
         }
     }
@@ -1114,7 +1112,7 @@ new bytes!"
             url: "https://example.invalid/runtime.zip".to_string(),
             sha256: sha256_file(path, &AtomicBool::new(false)).unwrap(),
             bytes: fs::metadata(path).unwrap().len(),
-            executable: Some(default_executable()),
+            executable: default_executable(),
         }
     }
 
