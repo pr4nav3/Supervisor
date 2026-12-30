@@ -1228,9 +1228,6 @@ pub fn generate_clips(
     }
 
     let staging = generation_staging_dir(&dir);
-    if staging.exists() {
-        fs::remove_dir_all(&staging).map_err(|error| error.to_string())?;
-    }
     fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
 
     let merged = worker
