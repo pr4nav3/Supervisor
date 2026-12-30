@@ -297,7 +297,6 @@ function windowPainted(): void {
 function showOnceOnScreen(): void {
   if (!PerformanceObserver.supportedEntryTypes.includes("element")) {
     requestAnimationFrame(windowPainted);
-    setTimeout(windowPainted, 50);
     return;
   }
   new PerformanceObserver((list, observer) => {
