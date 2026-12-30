@@ -253,8 +253,9 @@ class Mac(App):
         return int(found[0]) if found else None
 
     def windows(self):
-        """Every app's windows on the Space in view, front to back."""
-        return [w for w in self.look("windows") if w["alpha"] > 0 and w["layer"] < MENU_BAR_LAYER]
+        """Every app's windows on the Space in view, front to back. The Dock is left out: on
+        macOS 26 it owns a clear window over the whole screen."""
+        return [w for w in self.look("windows") if w["alpha"] > 0 and w["layer"] < MENU_BAR_LAYER and w["app"] != "Dock"]
 
     def main_window(self):
         pid = self.pid()
@@ -386,9 +387,14 @@ def launch(mac):
             raise Failed(f"{after:.0f} s since the last input after moving the mouse; every session here would read Away")
         return {"seconds without input before": before, "after": after}
     mac.check("the harness can stand in for a person at the Mac", attended)
-    mac.check("the main window is shown once its page has drawn", lambda: (
-        equal("did not draw in time" in mac.stderr.read_text(errors="replace"), False, "the launch fell back to its 3 s timer"),
-        f"shown after {mac.shown_after} s"))
+    def drawn():
+        # A page ready early that first painted late was kept from drawing; one ready late is only slow.
+        times = mac.js("const paint = performance.getEntriesByType('paint')[0]; const page = performance.getEntriesByType('navigation')[0];"
+                       "return { page_ready_ms: Math.round(page?.domContentLoadedEventEnd ?? -1), first_paint_ms: Math.round(paint?.startTime ?? -1) }")
+        if "did not draw in time" in mac.stderr.read_text(errors="replace"):
+            raise Failed(f"the launch fell back to its 3 s timer: {times}, shown after {mac.shown_after} s")
+        return {**times, "shown after s": mac.shown_after}
+    mac.check("the main window is shown once its page has drawn", drawn)
     mac.check("the first launch opens Getting started", lambda: mac.wait(
         "Getting started", lambda: mac.text("#first-run-title"), 15))
 
@@ -420,6 +426,9 @@ def launch(mac):
         equal(mac.call("get_history")[0]["goal"], "The first session", "the newest in History")
         return counted
     mac.check("a session runs and is kept in History", one_session)
+    mac.stop()
+    mac.start()
+    mac.check("so it is at a second launch, with everything in memory", drawn)
 
 
 def permission(mac):
@@ -495,19 +504,20 @@ def card_over_an_app(mac):
 
     def never_in_the_corner():
         mac.start_session(TEXT_EDIT)
-        # What each frame the page draws holds, and the window it is drawn in.
-        mac.js("window.driveFrames = []; const frame = () => { window.driveFrames.push([!!document.querySelector("
-               "'.overlay-interrupt'), innerWidth, screenX, screenY]); requestAnimationFrame(frame); }; frame();", "overlay")
+        # Whether the page holds the card, and how wide the window is, every few milliseconds:
+        # animation frames hardly run in this window.
+        mac.js("window.driveFrames = []; setInterval(() => window.driveFrames.push([!!document.querySelector("
+               "'.overlay-interrupt'), innerWidth]), 8);", "overlay")
         open_document(mac)
         mac.wait("the card on screen", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
         time.sleep(2)
-        card = [f[1:] for f in mac.js("return window.driveFrames.splice(0)", "overlay") if f[0]]
-        if not card:
-            raise Failed("no frame of the card was drawn")
-        early = [frame for frame in card if frame != card[-1]]
+        widths = [width for card, width in mac.js("return window.driveFrames.splice(0)", "overlay") if card]
+        if len(widths) < 20 or abs(widths[-1] - CARD_WIDTH) > 3:
+            raise RuntimeError(f"not tested: {len(widths)} looks at the card, the window {widths[-1:]} wide at the end, {CARD_WIDTH} expected")
+        early = [width for width in widths if abs(width - CARD_WIDTH) > 3]
         if early:
-            raise Failed(f"{len(early)} of {len(card)} frames drew the card elsewhere: {early[0]}, then {card[-1]}")
-        return f"{len(card)} frames, all at {card[-1]}"
+            raise Failed(f"at {len(early)} of {len(widths)} looks the card was in a window {early[0]} wide")
+        return f"{len(widths)} looks, all {CARD_WIDTH} wide"
     mac.check("the card is never drawn in the corner window first", never_in_the_corner)
     mac.end_session()
     close("TextEdit")
@@ -641,7 +651,8 @@ def chrome_opened(mac):
     """macOS checks a downloaded browser at its first launch, for a minute or more, then asks
     whether to open it. True once Chrome has a window; anything it shows before that is no
     finding about Supervisor."""
-    subprocess.run(["open", "-g", "-a", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check"], check=False, timeout=60)
+    # Not waited for: `open` itself comes back only once the question is answered.
+    subprocess.Popen(["open", "-g", "-a", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check"])
     until = time.time() + 240
     while time.time() < until:
         if any(w["app"] == "Google Chrome" and w["w"] > 300 for w in mac.windows()):
@@ -702,7 +713,9 @@ def sites(mac):
                 mac.check(f"a site not on the list is left alone in {browser}", lambda: work_left_alone(browser))
         else:
             mac.control(f"no permission, no site in {browser}", lambda: told(browser), f"for {DISTRACTION} told in")
-            mac.check(f"the session says why, in {browser}", lambda: mac.wait(
+            # In front, as someone would look: macOS doesn't draw a page the browser covers.
+            subprocess.run(["open", "-a", str(mac.app)], check=True, timeout=60)
+            mac.check(f"the session says why, after {browser}", lambda: mac.wait(
                 "the Accessibility notice", lambda: "Accessibility" in (mac.text(".notice-access") or ""), 10))
         mac.end_session()
         close(browser)

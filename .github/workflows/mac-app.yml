@@ -22,8 +22,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Apple silicon first, and never waiting for Intel. At most four Macs at once: the account
-  # gets five, and main's own checks need one.
+  # Neither processor waits for the other: GitHub is short of Apple silicon and drops a job it
+  # finds no Mac for. At most four Macs at once: the account gets five, main's own checks need one.
   build-apple:
     runs-on: macos-26
     timeout-minutes: 45
@@ -63,7 +63,7 @@ jobs:
     needs: build-apple
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         os: [macos-26, macos-15]
         accessibility: [granted, missing]
@@ -100,12 +100,10 @@ jobs:
     steps: *build
 
   drive-intel:
-    needs: [build-intel, drive-apple]
-    # A red check on Apple silicon must not skip these.
-    if: ${{ !cancelled() && needs.build-intel.result == 'success' }}
+    needs: build-intel
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         os: [macos-26-intel, macos-15-intel]
         accessibility: [granted, missing]
