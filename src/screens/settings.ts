@@ -223,18 +223,22 @@ export async function settingsAction(action: string): Promise<void> {
   }
 
   if (action === "back-settings") {
-    const leavingWebcam = settingsView === "webcam";
-    const leavingVoice = settingsView === "voice";
-    setSettingsView("home");
-    setPhraseEditor(null);
-    dismissVoiceInfo();
-    if (leavingVoice) {
-      leaveVoiceScreen();
-    }
+    leaveSettingsPage();
     render();
-    if (leavingWebcam) {
-      await stopWebcamPreview();
-    }
     return;
+  }
+}
+
+/** Every way off the Voice or Webcam page (Back, another tab, a report opening) comes through here. */
+export function leaveSettingsPage(): void {
+  const page = settingsView;
+  setSettingsView("home");
+  setPhraseEditor(null);
+  dismissVoiceInfo();
+  if (page === "voice") {
+    leaveVoiceScreen();
+  }
+  if (page === "webcam") {
+    void stopWebcamPreview();
   }
 }

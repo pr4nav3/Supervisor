@@ -11,16 +11,15 @@ import {
 import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import {
   activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, lastError, setActiveTab,
-  setAppNames, setLastError, setReadError, setSettingsView, setSiteNames, settingsView,
+  setAppNames, setLastError, setReadError, setSiteNames,
 } from "../core/state";
 import { paintSlot, reconcilePolling, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
 import { copyCanvas, drawMonthCard, drawWeekCard } from "../core/cards";
 import { flippedStats, flipStat, renderSessionReport } from "./report";
 import { refreshTrendPeriods, refreshTrends, renderTrends, setTrendPage, trends } from "./trends";
-import { stopWebcamPreview } from "./webcam";
 import { practiceIds } from "./firstRun";
 import { permanentRules, setPermanentRules, setRuleEditor } from "./rules";
-import { leaveVoiceScreen } from "./lines";
+import { leaveSettingsPage } from "./settings";
 import { renderQuitConfirm, renderReviewLayer, renderSessionOver, setSessionReview } from "./session";
 import { setDayCardKey } from "./home";
 
@@ -1052,14 +1051,7 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
   if (sessionReport?.id !== id) {
     flippedStats.clear();
   }
-  if (settingsView === "webcam") {
-    setSettingsView("home");
-    await stopWebcamPreview();
-  }
-  if (settingsView === "voice") {
-    leaveVoiceScreen();
-    setSettingsView("home");
-  }
+  leaveSettingsPage();
   try {
     sessionReport = await invoke<SessionReport>("get_session_report", { id });
     if (review) {

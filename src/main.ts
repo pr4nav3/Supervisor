@@ -9,7 +9,7 @@ import { dayKey } from "./core/format";
 import { app, appView, composing, errorText, escapeHtml, showFeedback, showProblem } from "./core/dom";
 import {
   activeTab, clearLastError, draft, history, knownHistoryIds, lastError, setActiveTab, setAppNames,
-  setHistory, setLastError, setLastSessionId, setSettingsView, setSiteNames,
+  setHistory, setLastError, setLastSessionId, setSiteNames,
   setSnapshot, setTheme, settings, settingsView, snapshot, theme,
 } from "./core/state";
 import {
@@ -21,7 +21,7 @@ import { flippedStats } from "./screens/report";
 import { refreshTrends, trends, trendsAction } from "./screens/trends";
 import {
   applyWebcamFrame, cameraDown, paintWebcamDom, setWebcamCamera, setWebcamEnabled, setWebcamGpu,
-  stopWebcamPreview, webcamAction,
+  webcamAction,
 } from "./screens/webcam";
 import {
   distractionDismissedFor, distractionIsActive, distractionLatchKey,
@@ -39,10 +39,10 @@ import {
 } from "./screens/rules";
 import { bindPreflight, preflightAction, preflightOpen, setPreflightOpen } from "./screens/preflight";
 import {
-  offerAppUpdate, renderSettings, settingsAction, updateDefaultStrictness, updateStatusWindowEnabled,
+  leaveSettingsPage, offerAppUpdate, renderSettings, settingsAction, updateDefaultStrictness, updateStatusWindowEnabled,
 } from "./screens/settings";
 import {
-  bindClipsControls, bindPhraseEditor, clipQueue, closeToneForms, leaveVoiceScreen, linesAction,
+  bindClipsControls, bindPhraseEditor, clipQueue, closeToneForms, linesAction,
   newToneDraft, paintClipsPanel, phraseBank, phraseEditor, setCustomPhrases, setCustomPhraseSets,
   setHiddenPhrases, setLinesUnread, setNewToneDraft, setPhraseEditor, setPhraseOverrides, toneDeleteArmed,
   toneMenuOpen, toneRename,
@@ -859,16 +859,9 @@ document.addEventListener("click", (event) => {
   if (next && next !== activeTab) {
     clearLastError();
     animateOnArrival(next);
-    const leavingWebcam = settingsView === "webcam";
-    if (voiceInfoId) {
-      dismissVoiceInfo();
-    }
     setActiveTab(next);
     if (next !== "settings") {
-      if (settingsView === "voice") {
-        leaveVoiceScreen();
-      }
-      setSettingsView("home");
+      leaveSettingsPage();
       setRuleEditor(null);
     }
     closeWeekPicker();
@@ -877,9 +870,6 @@ document.addEventListener("click", (event) => {
       void arriveAtWeek().catch(showFailure);
     } else {
       render();
-    }
-    if (leavingWebcam) {
-      void stopWebcamPreview();
     }
   }
   const button = target.closest<HTMLElement>("[data-action]");
