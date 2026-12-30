@@ -487,6 +487,68 @@ def card_over_an_app(mac):
     close("TextEdit")
 
 
+def closed_window(mac):
+    """Audit B16. The app stays in front with no window: its last one no longer counts."""
+    def closed():
+        mac.start_session(TEXT_EDIT)
+        open_document(mac)
+        mac.wait("TextEdit counted as a distraction", lambda: mac.focus().get("distracting"), 10)
+        mac.look("key", 13, "cmd")
+        mac.wait("TextEdit's window closed", lambda: all(w["app"] != "TextEdit" for w in mac.windows()), 8)
+        equal(mac.front(), "TextEdit", "the app in front with no window")
+        mac.step("the distraction's window closed")
+        until = time.time() + CARD_WAIT
+        while time.time() < until:
+            mac.attend()
+            if mac.text(".interrupt-alert h2", "overlay"):
+                raise Failed("a closed window still brought a reminder card")
+            time.sleep(2)
+        return equal(bool(mac.focus().get("distracting")), False, "a closed window still counting as a distraction")
+    mac.check("a distraction whose window was closed stops counting", closed)
+    mac.end_session()
+    close("TextEdit")
+
+
+def history_off(app):
+    """Audit B12. The history file can't be opened: a folder stands in its place. The list and
+    the Accessibility check must not go with it. Runs on any system with the real app."""
+    file, aside = DATA / "sessions-dev.db", DATA / "drive-aside"
+    app.stop()
+    aside.mkdir()
+    for part in DATA.glob("sessions-dev.db*"):
+        part.rename(aside / part.name)
+    file.mkdir()
+    try:
+        app.start()
+        app.check("the app says history is off", lambda: app.wait("the notice", lambda: app.call(
+            "get_session_snapshot")["storage_notice"]["kind"] == "off", 10))
+        app.press("open-preflight")
+
+        def listed():
+            shown = re.search(r"(\d+) on the list", app.wait("the start screen", lambda: app.text(".preflight-panel"), 5))
+            return equal(int(shown.group(1)), len(app.call("get_rules")), "distractions on the start screen")
+        app.check("with history off the start screen still counts the distractions", listed)
+        if not app.granted:
+            app.check("with history off a missing permission is still said", lambda: app.wait(
+                "the Accessibility notice", lambda: "Accessibility" in (app.text(".notice-access") or ""), 10))
+    finally:
+        app.stop()
+        file.rmdir()
+        for part in aside.iterdir():
+            part.rename(DATA / part.name)
+        aside.rmdir()
+
+
+def quits_asked(app, ask):
+    """How many times one press of Quit reaches the page."""
+    app.js("window.driveQuits = 0; await invoke('plugin:event|listen', { event: 'quit-requested', target: { kind: 'Any' }, "
+           "handler: window.__TAURI_INTERNALS__.transformCallback(() => { window.driveQuits += 1; }) });")
+    ask()
+    app.wait("the quit question", lambda: app.js("return window.driveQuits") > 0, 8)
+    time.sleep(1)
+    return app.js("return window.driveQuits")
+
+
 def card_buttons(mac):
     def back_to_my_task():
         mac.start_session(TEXT_EDIT)
@@ -637,6 +699,13 @@ def quitting(mac):
         if not mac.session():
             mac.start_session()
 
+    def once():
+        # Audit B85.
+        times = quits_asked(mac, lambda: by_key(12))
+        mac.press("cancel-quit")
+        return equal(times, 1, "times one Cmd-Q asked to quit")
+    mac.check("one Cmd-Q asks to quit once", once)
+
     def end_and_quit():
         mac.call("automation_tray", id="quit")
         mac.wait("the question", lambda: mac.text("#quit-confirm-title"), 8)
@@ -753,12 +822,13 @@ def screen_off(mac):
 SCENARIOS = {
     "launch": launch, "permission": permission, "permission_changes": permission_changes,
     "corner_timer": corner_timer, "card_over_an_app": card_over_an_app,
-    "card_buttons": card_buttons, "card_over_full_screen": card_over_full_screen, "card_when_hidden": card_when_hidden,
+    "card_buttons": card_buttons, "closed_window": closed_window,
+    "history_off": history_off, "card_over_full_screen": card_over_full_screen, "card_when_hidden": card_when_hidden,
     "sites": sites, "quitting": quitting, "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out,
     "screen_off": screen_off,
 }
 # Without the permission only what it changes is worth the time.
-MISSING = ("launch", "permission", "corner_timer", "card_over_an_app", "sites", "permission_changes")
+MISSING = ("launch", "permission", "corner_timer", "card_over_an_app", "sites", "history_off", "permission_changes")
 
 
 def serve_stand_ins(mac):
