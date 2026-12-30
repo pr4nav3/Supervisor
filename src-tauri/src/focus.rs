@@ -23,9 +23,11 @@ pub struct FocusEngine {
     muted: bool,
     /// From the webcam: nobody has been in view, without input, long enough to be away.
     camera_away: bool,
-    /// The distraction last left, with its clock, so a quick look elsewhere (a second on the
-    /// work window, a new tab) is not a fresh arrival with a fresh grace and first reminder.
-    left: Option<LeftPlace>,
+    /// The distractions left within the cooldown, oldest first, each with its clock, so a quick
+    /// look elsewhere (a second on the work window, a new tab) is not a fresh arrival with a
+    /// fresh grace and first reminder. One that has had no reminder is kept only while it is the
+    /// last one left.
+    left: Vec<LeftPlace>,
 }
 
 #[derive(Debug)]
@@ -49,7 +51,7 @@ impl FocusEngine {
             nudged_here: false,
             muted: false,
             camera_away: false,
-            left: None,
+            left: Vec::new(),
         }
     }
 
@@ -79,28 +81,25 @@ impl FocusEngine {
             });
             let recent = |left: &LeftPlace| elapsed_seconds(now, left.left_at) <= self.config.nudge_cooldown_seconds;
             let just_left = just_left.filter(recent);
-            let before = self
-                .left
-                .take()
-                .filter(recent)
-                // Allowed or taken off the list since: its time was not a distraction after all.
-                .filter(|left| self.matching_rule(&left.place).is_some());
-            let (back, left) = if self.matching_rule(activity).is_none() {
-                (None, just_left.or(before))
-            } else if before.as_ref().is_some_and(|left| left.place.same_place(activity)) {
-                (before, just_left)
+            let mut left = std::mem::take(&mut self.left);
+            left.retain(|left| {
+                recent(left)
+                    // Allowed or taken off the list since: its time was not a distraction after all.
+                    && self.matching_rule(&left.place).is_some()
+                    && (left.nudged_here || just_left.is_none() || left.place.same_place(activity))
+            });
+            left.extend(just_left);
+            let back = if self.matching_rule(activity).is_none() {
+                None
             } else {
-                match just_left.or(before) {
+                left.iter().position(|left| left.place.same_place(activity)).or_else(|| {
                     // A clock already past the wait ran while muted: it owes this place nothing.
-                    Some(left)
-                        if !left.nudged_here
-                            && elapsed_seconds(left.left_at, left.window_started_at) < self.config.nudge_after_seconds =>
-                    {
-                        (Some(left), None)
-                    }
-                    left => (None, left),
-                }
+                    let owed = |left: &LeftPlace| !left.nudged_here
+                        && elapsed_seconds(left.left_at, left.window_started_at) < self.config.nudge_after_seconds;
+                    left.last().is_some_and(owed).then(|| left.len() - 1)
+                })
             };
+            let back = back.map(|at| left.remove(at));
             self.left = left;
             self.place = Some(activity.clone());
             self.held_since = None;
@@ -160,7 +159,7 @@ impl FocusEngine {
         change(self);
         if !was_distracting && self.place_is_distracting() {
             self.place = None;
-            self.left = None;
+            self.left.clear();
         }
     }
 
@@ -751,6 +750,25 @@ mod tests {
             assert!(!observe(&mut engine, &youtube, 0.0, at).should_nudge, "at {at}");
         }
         assert!(observe(&mut engine, &youtube, 0.0, 40).should_nudge);
+    }
+
+    #[test]
+    fn a_reminder_is_remembered_past_two_other_distractions() {
+        let sites = ["youtube.com", "reddit.com", "x.com"];
+        // Seconds at which YouTube is reminded: there from 0, away from 61 to 70, then back.
+        let reminded = |away: fn(u64) -> usize| {
+            let mut engine = FocusEngine::new(FocusConfig::default(), sites.map(AppRule::website).to_vec());
+            (0..=200u64)
+                .filter(|at| {
+                    let place = sites[if (61..71).contains(at) { away(*at) } else { 0 }];
+                    observe(&mut engine, &Activity::website("chrome", place), 0.0, *at).should_nudge
+                })
+                .collect::<Vec<_>>()
+        };
+        // Normal: the first at 60 s, the next once the 120 s cooldown is over.
+        assert_eq!(reminded(|_| 1), [60, 180], "Reddit in between");
+        assert_eq!(reminded(|at| if at < 66 { 1 } else { 2 }), [60, 180], "Reddit, then X");
+        assert_eq!(reminded(|at| 1 + (at % 2) as usize), [60, 180], "back and forth between them");
     }
 
     #[test]
