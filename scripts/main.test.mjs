@@ -64,6 +64,7 @@ async function launch(answers) {
   const before = { ...backend };
   Object.assign(backend, answers);
   rules.setPermanentRules([]);
+  rules.setRuleNames(null);
   state.setSiteNames({});
   state.setLastError("");
   state.setActiveTab("session");
@@ -243,4 +244,27 @@ test("a new line is never saved over lines that couldn't be read", async () => {
   await launch({});
   await lines.linesAction("save-line");
   assert.deepEqual(saves.map((library) => library.custom_phrases.map(({ text }) => text)), [["Back to it."]]);
+});
+
+test("a new distraction's name is never saved over names that couldn't be read", async () => {
+  const netflix = { target: "website", value: "netflix.com" };
+  const saves = [];
+  await launch({ get_rules: () => [netflix], get_rule_names: locked });
+  Object.assign(backend, {
+    get_rule_names: locked,
+    set_rule_names: ({ names }) => (saves.push(names), names),
+    get_rules: () => [netflix],
+    update_rules: ({ rules: list }) => ({ rules: list }),
+    resolve_app_input: () => ({ target: "app", value: "steam" }),
+  });
+  await rules.handleRuleAction({ dataset: { ruleAction: "add" } });
+  rules.ruleEditorInput({ id: "rule-name", value: "Steam" });
+  await rules.saveRuleForm();
+  assert.deepEqual([saves, rules.ruleEditor?.error], [[], "database is locked"]);
+  // Read at last, the names it had are kept.
+  backend.get_rule_names = () => ({ "website:netflix.com": "Films" });
+  await rules.saveRuleForm();
+  assert.equal(rules.ruleEditor, null);
+  assert.deepEqual(saves, [{ "website:netflix.com": "Films", "app:steam": "Steam" }]);
+  assert.deepEqual(rules.distractions().map(({ name }) => name).sort(), ["Films", "Steam"]);
 });
