@@ -170,10 +170,10 @@ fn finish_practice(app: AppHandle, state: State<'_, AppState>) -> Result<Session
 }
 
 #[tauri::command]
-async fn flag_current_distracting(app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+async fn flag_current_distracting(rule: focus::AppRule, app: AppHandle, state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
-    let snapshot = sessions.flag_current(now);
+    let snapshot = sessions.flag_current(rule, now);
     // The timer window changed the rules, saved or not; the main window's Rules list reloads on this.
     let _ = app.emit(RULES_CHANGED_EVENT, ());
     snapshot
