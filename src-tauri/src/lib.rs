@@ -1150,6 +1150,8 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     // rewrites, which a style set by hand would not survive.
     #[cfg(windows)]
     let builder = builder.focusable(false);
+    #[cfg(target_os = "macos")]
+    macos::make_next_window_a_panel();
     let window = builder.build()?;
     // No zoom in or fade out: a card comes and goes in one frame.
     show_animation(&window, false);
@@ -1632,6 +1634,12 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     #[cfg(not(windows))]
     {
         drop(pending);
+        // A click on the card gave it the keyboard. Out of view for a moment, the card gives it
+        // back to the app the user came from.
+        #[cfg(target_os = "macos")]
+        if !center && window.is_focused().unwrap_or(false) {
+            let _ = window.hide();
+        }
         place_status_window(&app, size, center)?;
         let _ = window.show();
         Ok(0)
