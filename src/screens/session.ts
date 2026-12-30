@@ -58,14 +58,14 @@ export function renderSession(current: CurrentSession | null): string {
   if (!current) {
     void ensureDayCard();
     const note = dailyNote();
-    const streak = { days: streakDays() };
+    const streak = streakDays();
     return `
       <section class="home-ready">
         <div class="home-grid">
           <article class="panel cal-card">
             <p class="eyebrow">Calendar · ${escapeHtml(monthLabel(new Date()))}</p>
             <div class="streak-line">
-              <strong>${streak.days}</strong>
+              <strong>${streak}</strong>
               <span>day streak</span>
             </div>
             <p class="streak-rule">25 focused minutes a day keeps it going.</p>
@@ -78,7 +78,7 @@ export function renderSession(current: CurrentSession | null): string {
               <blockquote>“${escapeHtml(note.text)}”</blockquote>
               <p class="quote-by">— ${escapeHtml(note.by)}</p>
             </article>
-            <div id="day-card-slot" class="slot">${renderDayCard(streak.days)}</div>
+            <div id="day-card-slot" class="slot">${renderDayCard()}</div>
           </div>
         </div>
         <button class="primary start-watch-button" type="button" data-action="open-preflight">Start focus session</button>

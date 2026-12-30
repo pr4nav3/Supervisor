@@ -314,7 +314,7 @@ export async function ensureDayCard(): Promise<void> {
       reports.sort((a, b) => a.started_at.localeCompare(b.started_at));
       dayCard = { day, reports };
       // Only the card: a full rebuild here would cut the calendar's pop-in short.
-      if (paintSlot("day-card-slot", renderDayCard(streakDays()))) {
+      if (paintSlot("day-card-slot", renderDayCard())) {
         fitShareStats();
         fitQuote(); // the card's height sets the quote's room
       }
@@ -424,7 +424,7 @@ function stripRuns(segments: DaySummary["segments"]): { on: boolean; left: numbe
   return runs;
 }
 
-export function renderDayCard(todayStreakDays: number): string {
+export function renderDayCard(): string {
   if (!dayCard) {
     if (history.length > 0) {
       return "";
@@ -441,7 +441,7 @@ export function renderDayCard(todayStreakDays: number): string {
           <span class="share-stats">
             <span><small>Focused</small><strong>—</strong></span>
             <span><small>Attention span</small><strong>—</strong></span>
-            <span><small>Streak</small><strong>${streakLabel(todayStreakDays)}</strong></span>
+            <span><small>Streak</small><strong>${streakLabel(streakDays())}</strong></span>
           </span>
         </div>
         <p class="share-hint">Finish a session and its card lands here</p>
