@@ -278,7 +278,8 @@ class Mac(App):
     def start_session(self, *rules, **options):
         super().start_session(*rules, **options)
         self.attend()
-        self.wait("the app to see somebody at the Mac", lambda: self.focus().get("state") not in (None, "idle"), 15)
+        # Read from the system: with Supervisor itself in front the app has no focus state to ask.
+        self.wait("input the app will count as somebody at the Mac", lambda: self.look("idle")["seconds"] < 60, 5)
 
     def start(self):
         if self.pid():
