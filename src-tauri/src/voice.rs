@@ -773,10 +773,8 @@ fn claim_download(state: &Mutex<VoiceDownloadState>, total_bytes: u64) -> Result
     let cancel = Arc::new(AtomicBool::new(false));
     download.phase = VoiceDownloadPhase::Checking;
     download.downloaded_bytes = 0;
-    download.started_downloaded_bytes = 0;
     download.total_bytes = total_bytes;
     download.step = DownloadStep::Checking;
-    download.started_at = None;
     download.error = None;
     download.up_to_date = false;
     download.cancel = Some(Arc::clone(&cancel));
@@ -831,22 +829,15 @@ pub fn start_model_download(
                     download.phase = VoiceDownloadPhase::Complete;
                     download.up_to_date = !fetched;
                     download.downloaded_bytes = pack_required_bytes(&root_for_worker);
-                    download.started_downloaded_bytes = download.downloaded_bytes;
                     download.total_bytes = download.downloaded_bytes;
-                    download.error = None;
-                    download.started_at = None;
                 }
                 Err(error) if cancel.load(Ordering::SeqCst) || error == DOWNLOAD_CANCELLED => {
                     download.phase = VoiceDownloadPhase::Idle;
                     download.downloaded_bytes = 0;
-                    download.started_downloaded_bytes = 0;
-                    download.error = None;
-                    download.started_at = None;
                 }
                 Err(error) => {
                     download.phase = VoiceDownloadPhase::Error;
                     download.error = Some(error);
-                    download.started_at = None;
                 }
             }
         }
