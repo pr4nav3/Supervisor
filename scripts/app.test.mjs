@@ -919,6 +919,27 @@ test("the GPU note goes when Run on GPU is tried again", async () => {
   await webcam.stopWebcamPreview();
 });
 
+test("Share your week is offered to someone with many sessions a day too", async () => {
+  const { getItem } = localStorage;
+  localStorage.getItem = (key) => (["tip.voice", "tip.webcam"].includes(key) ? "1" : null);
+  const today = new Date();
+  // The newest sessions are all this list has: twenty, so five days of four.
+  const recent = Array.from({ length: 20 }, (_, index) => ({ ...row(20 - index), started_at: new Date(today.getTime() - Math.floor(index / 4) * 86_400_000).toISOString() }));
+  const tip = async (firstDay) => {
+    backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [firstDay, 0].map((ago) => ({ date: addDaysKey(dayKey(today), -ago), focus_seconds: 60 })) });
+    await trends.refreshTrends(false);
+    return home.homeTip()?.id;
+  };
+  state.setHistory(recent);
+  try {
+    assert.equal(await tip(30), "share");
+    assert.equal(await tip(5), undefined);
+  } finally {
+    localStorage.getItem = getItem;
+    state.setHistory([]);
+  }
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
