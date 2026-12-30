@@ -433,11 +433,10 @@ def launch(mac):
         return {"seconds without input before": before, "after": after}
     mac.check("the harness can stand in for a person at the Mac", attended)
     def note_calls(name):
-        """When the page began, counted from `open`, and when each of its calls to the app went out
-        and came back, counted from the page's beginning."""
-        seen = mac.js("return { began: performance.timeOrigin, calls: performance.getEntriesByType('resource').filter((entry) => entry.name.startsWith('ipc:'))"
-                      ".slice(0, 45).map((entry) => [decodeURIComponent(entry.name.split('/').pop()), Math.round(entry.startTime), Math.round(entry.responseEnd)]) }")
-        mac.note(name, {"page began ms after open": round(seen["began"] - mac.opened * 1000), "calls": seen["calls"]})
+        """When the page began, counted from `open`, and what a build made for it printed of its calls."""
+        began = mac.js("return performance.timeOrigin")
+        mac.note(name, {"page began ms after open": round(began - mac.opened * 1000), "calls": [
+            line[6:] for line in mac.stderr.read_text(errors="replace").splitlines() if line.startswith("probe ")][:45]})
 
     def drawn(name):
         times = mac.js("const paint = performance.getEntriesByType('paint')[0]; const page = performance.getEntriesByType('navigation')[0];"

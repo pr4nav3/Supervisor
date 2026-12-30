@@ -27,14 +27,14 @@ concurrency:
 # and main's own checks need one.
 jobs:
   build-apple:
-    strategy: &apps
+    strategy:
       fail-fast: false
       matrix:
         include:
-          # mac-fixed: main with every fix that is on GitHub (audit-bugs-rust, audit-bugs-screens, mac-launch)
-          - { app: after, commit: 52b34674913fffdacd35e95a1b615e4fe2fef69f }
-          # The same without the fixes for closed windows and for Cmd-Q asking twice
-          - { app: before, commit: ea6fc1214e68eb3892e1ebf17e44dec30e3d5bee }
+          # mac-fixed: main with every fix that is on GitHub (audit-bugs-rust, audit-bugs-screens)
+          - { app: after, commit: f41476e56571c833e45ed8cb178f3459568c126a }
+          # The same, printing when each call arrives and what macOS says about the timer window
+          - { app: timed, commit: 9fddfde30db1b8fbf19781740d856497a697ae09 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -78,6 +78,7 @@ jobs:
       matrix:
         include:
           - { os: macos-26, app: after, accessibility: granted, scenarios: closed_window desktop_clicked quitting card_buttons card_over_full_screen floats }
+          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch card_over_full_screen }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: &drive
@@ -106,7 +107,13 @@ jobs:
           retention-days: 14
 
   build-intel:
-    strategy: *apps
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: after, commit: f41476e56571c833e45ed8cb178f3459568c126a }
+          # Without the fixes for closed windows and for Cmd-Q asking twice
+          - { app: before, commit: ea6fc1214e68eb3892e1ebf17e44dec30e3d5bee }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *build
