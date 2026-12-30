@@ -35,6 +35,8 @@ jobs:
           - { app: before, commit: 27cd2d877334d2f6afb5c413e94974426b856e81 }
           # audit-bugs-rust: the timer window takes the size of its card
           - { app: after, commit: be5b6a74b896a175871d18f6c63085d5a5b6f623 }
+          # audit-bugs-screens: with history off the distractions and Accessibility are still told
+          - { app: screens, commit: fbab27b76e65782a03c8e94fcd3950c265a3f877 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -81,6 +83,7 @@ jobs:
           - { os: macos-26, app: before, accessibility: missing, scenarios: launch card_over_an_app corner_timer }
           - { os: macos-26, app: after, accessibility: missing }
           - { os: macos-15, app: after, accessibility: granted }
+          - { os: macos-26, app: screens, accessibility: missing, scenarios: launch history_off }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: &drive
@@ -125,6 +128,7 @@ jobs:
           - { os: macos-26-intel, app: before, accessibility: missing, scenarios: launch card_over_an_app corner_timer }
           - { os: macos-15-intel, app: after, accessibility: granted }
           - { os: macos-15-intel, app: after, accessibility: missing }
+          - { os: macos-26-intel, app: screens, accessibility: missing, scenarios: launch history_off }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: *drive

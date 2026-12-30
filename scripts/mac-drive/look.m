@@ -169,6 +169,16 @@ int main(int argc, const char **argv) {
             [data writeToFile:args[2] atomically:YES];
             // Long enough for the system to put its prompt up on our behalf.
             sleep([args containsObject:@"prompt"] ? 6 : 1);
+        } else if ([job isEqual:@"trusted-watch"] && argc > 3) {
+            // Asks every second until allowed or out of time, with a run loop as a real app has.
+            int second = 0;
+            while (!AXIsProcessTrusted() && second < args[3].intValue) {
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+                usleep(900000);
+                second++;
+            }
+            NSDictionary *answer = @{@"accessibility": @(AXIsProcessTrusted() ? YES : NO), @"seconds": @(second)};
+            [[NSJSONSerialization dataWithJSONObject:answer options:NSJSONWritingSortedKeys error:nil] writeToFile:args[2] atomically:YES];
         } else if ([job isEqual:@"read"] && argc > 2) say(readWindow(args[2].intValue));
         else if ([job isEqual:@"key"] && argc > 2) {
             CGEventFlags flags = 0;

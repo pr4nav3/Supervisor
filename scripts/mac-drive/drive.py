@@ -474,18 +474,27 @@ def permission_changes(mac):
         return noticed()
 
     def given():
+        # Beside it a bare app that asks once a second whether it is allowed: if that one is not
+        # told either while it runs, the wait is the system's and not Supervisor's.
+        told = mac.out / "bare-app.json"
+        told.unlink(missing_ok=True)
+        subprocess.run(["open", "-n", str(mac.stage_app), "--args", "trusted-watch", str(told), "45"], check=True, timeout=30)
+        time.sleep(3)
+        grant.grant(str(mac.stage_app), "Accessibility")
         grant.grant(str(mac.app), "Accessibility")
+        started = time.time()
         try:
             says("granted")
         except Failed:
-            # System Settings tells a running app; a row written by hand may not. A new launch
-            # reading granted shows the row itself was good.
+            bare = mac.wait("the bare app's answer", lambda: json.loads(told.read_text()) if told.exists() else None, 45)
             mac.stop()
             mac.start()
             says("granted")
-            raise RuntimeError("not tested: the running app did not see the new row, a new launch did")
+            words = f"Supervisor saw the row only when started again; the bare app, running all along, says {bare}"
+            raise (Failed if bare["accessibility"] else RuntimeError)(words)
+        noticed_after = round(time.time() - started, 1)
         mac.wait("the notice gone", lambda: mac.text(".notice-access") is None, 10)
-        return "without a restart"
+        return f"without a restart, within {noticed_after} s"
 
     mac.start_session()
     if mac.granted:
@@ -633,11 +642,12 @@ def card_buttons(mac):
 
 def full_screen(mac, app):
     """Waits until `app` alone fills the screen. The hosted macOS 26 on Intel lists the window at
-    full size and goes on showing the desktop, so the desktop's own window has to be gone too."""
+    full size and goes on showing the desktop, so the menu bar and our own window must be gone."""
     until = time.time() + 20
     while time.time() < until:
         # A display with a notch keeps the strip beside it; hosted Macs have none.
-        if any(w["app"] == app and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows()) and not mac.main_window():
+        if any(w["app"] == app and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows()) \
+                and not mac.main_window() and all(w["title"] != "Menubar" for w in mac.look("windows")):
             return
         time.sleep(1)
     raise RuntimeError(f"not tested: this Mac never showed {app} in full screen")
