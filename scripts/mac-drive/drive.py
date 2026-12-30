@@ -402,14 +402,21 @@ def launch(mac):
             raise Failed(f"{after:.0f} s since the last input after moving the mouse; every session here would read Away")
         return {"seconds without input before": before, "after": after}
     mac.check("the harness can stand in for a person at the Mac", attended)
-    def drawn():
-        # A page ready early that first painted late was kept from drawing; one ready late is only slow.
+    def drawn(name):
         times = mac.js("const paint = performance.getEntriesByType('paint')[0]; const page = performance.getEntriesByType('navigation')[0];"
                        "return { page_ready_ms: Math.round(page?.domContentLoadedEventEnd ?? -1), first_paint_ms: Math.round(paint?.startTime ?? -1) }")
-        if "did not draw in time" in mac.stderr.read_text(errors="replace"):
-            raise Failed(f"the launch fell back to its 3 s timer: {times}, shown after {mac.shown_after} s")
-        return {**times, "shown after s": mac.shown_after}
-    mac.check("the main window is shown once its page has drawn", drawn)
+        times["shown after s"] = mac.shown_after
+        fell_back = "did not draw in time" in mac.stderr.read_text(errors="replace")
+        if fell_back and times["page_ready_ms"] > 2500:
+            # The first launch on a cold Mac: the fallback is there for just that.
+            return mac.note(f"{name}: not tested, the page itself took that long", times)
+
+        def in_time():
+            if fell_back:
+                raise Failed(f"the launch fell back to its 3 s timer: {times}")
+            return times
+        mac.check(name, in_time)
+    drawn("the main window is shown once its page has drawn")
     mac.check("the first launch opens Getting started", lambda: mac.wait(
         "Getting started", lambda: mac.text("#first-run-title"), 15))
 
@@ -443,7 +450,7 @@ def launch(mac):
     mac.check("a session runs and is kept in History", one_session)
     mac.stop()
     mac.start()
-    mac.check("so it is at a second launch, with everything in memory", drawn)
+    drawn("so it is at a second launch, with everything in memory")
 
 
 BLANK = 0.97
