@@ -708,7 +708,16 @@ def runs_out(mac):
         history = mac.call("get_history")
         equal(history[0]["goal"], "Runs out by itself", "the newest session in History")
         return {"on the page": title, "saved": history[0]}
-    mac.check("a session runs out and says so", to_the_report)
+    def raised_quietly():
+        time.sleep(1)
+        equal(mac.front(), "TextEdit", "the app in front when the session ran out")
+        order = [("Supervisor" if w["pid"] == mac.pid() else w["app"]) for w in mac.windows()
+                 if w["app"] == "TextEdit" or (w["pid"] == mac.pid() and w["w"] >= MAIN_WIDTH)]
+        if order[:1] != ["Supervisor"]:
+            raise Failed(f"Supervisor's window did not come up over TextEdit, front to back: {order}")
+        return order
+    if mac.check("a session runs out and says so", to_the_report):
+        mac.check("its window comes up without taking the keyboard", raised_quietly)
     close("TextEdit")
 
 
