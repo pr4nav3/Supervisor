@@ -80,7 +80,8 @@ const STATES = [
   ["voice-gaps", M + "?done=1&tone=mom&clips=mom_see_from_here,mom_why_is_it_open,mom_come_over_there,mom_five_minutes_hour,mom_grounded,mom_counting_to_three", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800); click(d, '[data-action="select-voice"][aria-label="Select Mum"]'); await sleep(800); if (!d.querySelector(".notice-voice-gap")) throw new Error("no voice gap notice"); }],
   ["preflight-gaps", M + "?done=1&tone=mom&clips=mom_see_from_here,mom_why_is_it_open,mom_come_over_there,mom_five_minutes_hour,mom_grounded,mom_counting_to_three", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800); click(d, '[data-action="select-voice"][aria-label="Select Mum"]'); await sleep(600); tab(d, "session"); await sleep(400); if (d.querySelector('[data-action="first-run-skip"]')) { click(d, '[data-action="first-run-skip"]'); await sleep(400); } click(d, '[data-action="open-preflight"]'); await sleep(600); if (!d.querySelector(".notice-voice-gap")) throw new Error("no voice gap notice on the start screen"); }],
   // Before the practice states: a practice left in storage ends the next session on load.
-  ["session-over", M + "?live=1&done=1", async (d) => { click(d, '[data-action="stop"]'); await sleep(1500); }],
+  // Its card needs a line that plays, and the mock's clips are not real files.
+  ["session-over", M + "?live=1&done=1", async (d) => { d.defaultView.HTMLMediaElement.prototype.play = async () => {}; click(d, '[data-action="stop"]'); await sleep(1500); if (!d.querySelector(".session-over-card")) throw new Error("no Session done card"); }],
   // Getting started, every step through the practice.
   ["first-run-catch", M + "?empty=1", toPractice],
   ["first-run-practising", M + "?empty=1", async (d) => { await toPractice(d); click(d, '[data-action="first-run-practice"]'); await sleep(1000); }],
@@ -108,7 +109,8 @@ for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.incl
     await sleep(900);
     const sizes = {};
     for (const sel of [".app-shell", ".home-grid", ".modal-panel", ".preflight-panel", ".state-slab", ".interrupt-alert", ".settings-page", ".voice-page", ".webcam-page", ".history-page", ".report-slab", ".overlay-shell", ".cal-grid", ".quote-card", ".first-run-panel", ".history-item", ".voice-card", ".phrase-panel", ".trend-card"]) {
-      const el = d.querySelector(sel); if (el) { const r = el.getBoundingClientRect(); sizes[sel] = [Math.round(r.width), Math.round(r.height)]; }
+      // The tallest, since one card can lie over another.
+      const r = [...d.querySelectorAll(sel)].map((el) => el.getBoundingClientRect()).sort((a, b) => b.height - a.height)[0]; if (r) sizes[sel] = [Math.round(r.width), Math.round(r.height)];
     }
     const w2 = frame.contentWindow;
     // Text cut off by its own box: wider than it can show, and not an intended ellipsis.

@@ -12,6 +12,7 @@ Set-Location (Split-Path $PSScriptRoot)
 if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "set TAURI_SIGNING_PRIVATE_KEY to the updater key (notes/plans/mac-handoff.md)" }
 $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
 # The installer takes whatever is in build/webcam/, so it is made fresh every time.
+if (-not (Test-Path .venv-webcam)) { throw "no .venv-webcam to build the webcam worker with; set it up first (webcam_worker/README.md)" }
 .venv-webcam/Scripts/python scripts/build_webcam_runtime.py
 if ($LASTEXITCODE -ne 0) { throw "the webcam worker was not built" }
 npx tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json
