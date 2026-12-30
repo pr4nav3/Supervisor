@@ -751,6 +751,21 @@ test("the name offered for a new voice counts only recorded ones, and is never t
   assert.equal(await offered("Voice 1", "voice 2", "Voice 4"), "Voice 3");
 });
 
+test("Play pressed twice quickly on a recording is no failure", async (t) => {
+  const playing = slowAudio(20);
+  const errors = t.mock.method(console, "error", nothing);
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9, elapsed_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  await voice.voiceAction("record-voice");
+  await voice.voiceAction("start-recording");
+  const first = voice.voiceAction("toggle-voice-preview");
+  await voice.voiceAction("toggle-voice-preview");
+  await Promise.race([first, wait(100)]);
+  assert.deepEqual([voice.voiceError, errors.mock.callCount(), playing.size], ["", 0, 0]);
+  await voice.voiceAction("discard-recording");
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });

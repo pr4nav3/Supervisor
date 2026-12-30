@@ -1636,7 +1636,8 @@ async function toggleVoicePreview(): Promise<void> {
     voiceError = "";
     paintVoicePreview();
   } catch (error) {
-    if (voicePreviewAudio !== audio) {
+    // Paused before it began, by a second press or a reminder: not a failure.
+    if (voicePreviewAudio !== audio || (error instanceof DOMException && error.name === "AbortError")) {
       return;
     }
     voiceError = "Could not play the line.";
