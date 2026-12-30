@@ -1146,6 +1146,7 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     nudgeAudio?.pause();
     // One voice at a time: a recording being listened back to stops for the line.
     voicePreviewAudio?.pause();
+    stopClip();
     lastNudgeVoice = chosen;
   }
   void emit("nudge-voice", { speaking: false, pending: true, ...chosen } satisfies NudgeVoice);
@@ -1169,6 +1170,7 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     };
     audio.addEventListener("ended", ended);
     audio.addEventListener("pause", ended);
+    stopClip(); // one pressed while this line loaded
     await audio.play();
     announceNudge(true);
     voiceError = "";
@@ -1246,12 +1248,15 @@ export function clipBelongsToPhrase(clip: VoiceClipSummary, phraseId: string): b
   return clip.phrase_id === phraseId;
 }
 
-/** The clip a play button started, so that button shows the speaking orb; a second click stops it. */
+/** The clip a play button started, so that button shows the speaking orb; a second click stops it.
+ *  Its audio is apart from a reminder's, which goes on being the one its card stops or replays. */
 let playingClipPath: string | null = null;
+let clipAudio: HTMLAudioElement | null = null;
 
 async function playClip(path: string): Promise<void> {
-  if (path === playingClipPath && nudgeAudio && !nudgeAudio.paused) {
-    nudgeAudio.pause();
+  const wasPlaying = path === playingClipPath;
+  stopClip();
+  if (wasPlaying) {
     return;
   }
   try {
@@ -1260,16 +1265,15 @@ async function playClip(path: string): Promise<void> {
     nudgeAudio?.pause();
     const url = clipAssetUrl(path);
     const audio = new Audio(url);
-    nudgeAudio = audio;
+    clipAudio = audio;
     audio.preload = "auto";
     audio.volume = await playVolume(url);
-    if (nudgeAudio !== audio) {
+    if (clipAudio !== audio) {
       return; // another line was started meanwhile
     }
     const done = () => {
-      if (playingClipPath === path && nudgeAudio === audio) {
-        playingClipPath = null;
-        paintPlayingClip();
+      if (clipAudio === audio) {
+        stopClip();
       }
     };
     audio.addEventListener("ended", done);
@@ -1293,8 +1297,11 @@ async function playClip(path: string): Promise<void> {
  *  does not play on past the step, tab or page it was on. A reminder is not a play button's
  *  line, so it plays on. */
 export function stopClip(): void {
+  clipAudio?.pause();
+  clipAudio = null;
   if (playingClipPath) {
-    nudgeAudio?.pause();
+    playingClipPath = null;
+    paintPlayingClip();
   }
 }
 
@@ -1302,6 +1309,9 @@ export function stopClip(): void {
  *  replace a .wav while this window still has it open. */
 export function releaseAudio(): void {
   stopVoicePreview();
+  const clip = clipAudio;
+  stopClip();
+  clip?.removeAttribute("src");
   nudgeAudio?.pause();
   nudgeAudio?.removeAttribute("src");
 }
@@ -1600,6 +1610,7 @@ async function toggleVoicePreview(): Promise<void> {
     return;
   }
   nudgeAudio?.pause();
+  stopClip();
   const audio = ensureVoicePreviewAudio(path);
   try {
     if (audio.paused) {

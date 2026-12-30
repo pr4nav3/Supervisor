@@ -302,6 +302,7 @@ function slowAudio(ms) {
     paused = true;
     constructor(url) {
       super();
+      this.url = url;
       opened.push(url);
     }
     removeAttribute() {}
@@ -322,7 +323,7 @@ function slowAudio(ms) {
       this.paused = true;
       playing.delete(this);
       this.stop?.();
-      this.dispatchEvent(new Event("pause"));
+      setTimeout(() => this.dispatchEvent(new Event("pause"))); // queued, as a browser does
     }
   };
   return playing;
@@ -341,6 +342,41 @@ test("a second press while a line is starting plays one voice and shows no error
   assert.equal(playing.size, 1);
   await Promise.race([Promise.all([press("c.wav"), press("d.wav")]), wait(500)]);
   assert.equal(playing.size, 1);
+});
+
+test("a voice sample and a reminder cut each other off without mixing up", async () => {
+  const playing = slowAudio(1);
+  const heard = () => [...playing].map((audio) => audio.url);
+  const cards = [];
+  backend["plugin:event|emit"] = ({ payload }) => void cards.push(payload);
+  const line = { clip_id: "1", phrase_id: "x", path: "line.wav" };
+  const button = { dataset: { clipPath: "sample.wav" }, classList: { toggle: (_, on) => (button.on = on) }, setAttribute: nothing, closest: () => null };
+  const speaking = () => (voice.paintPlayingClip({ querySelectorAll: () => [button] }), button.on);
+  try {
+    // A reminder cuts in on a sample: the sample's button lets go, and leaving the page leaves the reminder.
+    await press("sample.wav");
+    assert.equal(speaking(), true);
+    await voice.playLine(line, "nudge");
+    await wait(5);
+    assert.deepEqual([speaking(), heard()], [false, ["line.wav"]]);
+    voice.stopClip();
+    assert.deepEqual(heard(), ["line.wav"]);
+    // A sample cuts in on a reminder: its card stops saying it speaks, and still has its own line to replay.
+    await press("sample.wav");
+    await wait(5);
+    assert.deepEqual([heard(), cards.at(-1).speaking, voice.nudgeAudio.url], [["sample.wav"], false, "line.wav"]);
+    // Both starting together: only one is heard.
+    voice.stopClip();
+    await Promise.race([Promise.all([voice.playLine(line, "nudge"), press("sample.wav")]), wait(50)]);
+    await wait(5);
+    assert.deepEqual([heard().length, speaking()], [1, heard()[0] === "sample.wav"]);
+    voice.nudgeAudio.pause();
+    voice.stopClip();
+    await wait(5);
+    assert.deepEqual([heard(), speaking()], [[], false]);
+  } finally {
+    delete backend["plugin:event|emit"];
+  }
 });
 
 test("a voice recorded again under a deleted one's name plays the new recording", async () => {

@@ -52,7 +52,7 @@ import {
   dismissVoiceInfo, ensureSelectedVoice, fitVoiceCardNames, leaveRecording, modelDeleteOpen, normalizeStoredVoiceId,
   nudgeAudio, paintPlayingClip, paintVoiceLayer, recordedVoice, recordingOpen, refreshVoiceDownload,
   refreshVoiceStatus, renderVoiceDialogs, setModelDeleteOpen, setVoiceDeleteTargetId,
-  setVoiceDialog, voiceAction, voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload,
+  setVoiceDialog, stopClip, voiceAction, voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload,
   voiceError, voiceInfoId,
 } from "./screens/voice";
 import {
@@ -245,6 +245,7 @@ async function init(): Promise<void> {
       if (event.payload === "stop") {
         nudgeAudio.pause();
       } else {
+        stopClip();
         nudgeAudio.currentTime = 0;
         void nudgeAudio.play().then(() => announceNudge(true)).catch(() => announceNudge(false));
       }
