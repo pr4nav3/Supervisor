@@ -6,6 +6,11 @@ const M = "http://127.0.0.1:1420/scripts/mac-ui-check/mock.html";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const click = (d, sel) => { const el = d.querySelector(sel); if (!el) throw new Error("missing " + sel); el.click(); };
 const tab = (d, name) => click(d, `[data-tab="${name}"]`);
+// Next draws the next step a moment after the click.
+const toPractice = async (d) => {
+  click(d, '[data-action="onboard-show"]'); await sleep(300);
+  for (let i = 0; !d.querySelector('[data-action="first-run-practice"]'); i++) { if (i === 6) throw new Error("no practice step"); click(d, '[data-action="first-run-next"]'); await sleep(300); }
+};
 const STATES = [
   ["home", M, null],
   ["home-mac", M + "?mac=1", null],
@@ -77,10 +82,10 @@ const STATES = [
   // Before the practice states: a practice left in storage ends the next session on load.
   ["session-over", M + "?live=1&done=1", async (d) => { click(d, '[data-action="stop"]'); await sleep(1500); }],
   // Getting started, every step through the practice.
-  ["first-run-catch", M + "?empty=1", async (d) => { click(d, '[data-action="onboard-show"]'); for (let i = 0; i < 6 && !d.querySelector('[data-action="first-run-practice"]'); i++) { await sleep(300); click(d, '[data-action="first-run-next"]'); } }],
-  ["first-run-practising", M + "?empty=1", async (d) => { click(d, '[data-action="onboard-show"]'); for (let i = 0; i < 6 && !d.querySelector('[data-action="first-run-practice"]'); i++) { await sleep(300); click(d, '[data-action="first-run-next"]'); } await sleep(300); click(d, '[data-action="first-run-practice"]'); await sleep(1000); }],
-  ["first-run-practising-unreadable", M + "?empty=1&unreadable=1", async (d) => { click(d, '[data-action="onboard-show"]'); for (let i = 0; i < 6 && !d.querySelector('[data-action="first-run-practice"]'); i++) { await sleep(300); click(d, '[data-action="first-run-next"]'); } await sleep(300); click(d, '[data-action="first-run-practice"]'); await sleep(1000); if (!d.querySelector(".first-run-panel .notice-access")) throw new Error("no unreadable browser notice in the practice"); }],
-  ["first-run-caught", M + "?empty=1", async (d) => { click(d, '[data-action="onboard-show"]'); for (let i = 0; i < 6 && !d.querySelector('[data-action="first-run-practice"]'); i++) { await sleep(300); click(d, '[data-action="first-run-next"]'); } await sleep(300); click(d, '[data-action="first-run-practice"]'); await sleep(8000); }],
+  ["first-run-catch", M + "?empty=1", toPractice],
+  ["first-run-practising", M + "?empty=1", async (d) => { await toPractice(d); click(d, '[data-action="first-run-practice"]'); await sleep(1000); }],
+  ["first-run-practising-unreadable", M + "?empty=1&unreadable=1", async (d) => { await toPractice(d); click(d, '[data-action="first-run-practice"]'); await sleep(1000); if (!d.querySelector(".first-run-panel .notice-access")) throw new Error("no unreadable browser notice in the practice"); }],
+  ["first-run-caught", M + "?empty=1", async (d) => { await toPractice(d); click(d, '[data-action="first-run-practice"]'); await sleep(8000); }],
 ];
 // mock.html?dark=1 as the outer page runs every state in the dark theme.
 const ALL_DARK = location.search.includes("dark=1");

@@ -49,7 +49,8 @@ def generate(args, voice: str, lines_file: pathlib.Path, work: pathlib.Path) -> 
     takes = {}
     for seed in args.seeds:
         out = work / str(seed)
-        if not (out / "worker_report.json").exists():
+        made_from = out / "lines.json"  # the lines these takes are of; other lines, or a changed text, need new takes
+        if not made_from.exists() or made_from.read_bytes() != lines_file.read_bytes():
             shutil.rmtree(out, ignore_errors=True)
             subprocess.run([
                 sys.executable, str(WORKER), "--model-dir", str(args.model_dir),
@@ -57,6 +58,7 @@ def generate(args, voice: str, lines_file: pathlib.Path, work: pathlib.Path) -> 
                 "--out-dir", str(out), "--cache-dir", str(args.work / "cache"),
                 "--device", args.device, "--seed", str(seed),
             ], check=True)
+            shutil.copyfile(lines_file, made_from)
         for clip in json.loads((out / "worker_report.json").read_text(encoding="utf-8"))["clips"]:
             takes.setdefault(clip["phrase_id"], []).append(pathlib.Path(clip["path"]))
     return takes
@@ -69,7 +71,7 @@ def main() -> int:
     parser.add_argument("--seeds", type=int, nargs="+", default=[11, 22, 23])
     parser.add_argument("--voices", nargs="+", default=["derek", "elise"])
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--ids", nargs="*", help="only these line ids; the other clips are kept")
+    parser.add_argument("--ids", nargs="+", help="only these line ids; the other clips are kept")
     parser.add_argument("--intros", action="store_true", help="make each voice's hello instead of its lines")
     args = parser.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)
