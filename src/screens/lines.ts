@@ -812,11 +812,6 @@ async function renameTone(): Promise<void> {
   const saved = await editLibrary(() => {
     customPhraseSets = customPhraseSets.map((tone) => (sameTone(tone, edit.from) ? next : tone));
     customPhrases = customPhrases.map((phrase) => (sameTone(phrase.tone, edit.from) ? { ...phrase, tone: next } : phrase));
-    for (const [id, phrase] of Object.entries(phraseOverrides)) {
-      if (sameTone(phrase.tone, edit.from)) {
-        phraseOverrides[id] = { ...phrase, tone: next };
-      }
-    }
   });
   if (!saved) {
     return;
@@ -845,12 +840,6 @@ async function deleteTone(tone: VoiceTone): Promise<void> {
   const saved = await editLibrary(() => {
     customPhraseSets = customPhraseSets.filter((item) => !sameTone(item, tone));
     customPhrases = customPhrases.filter((phrase) => !sameTone(phrase.tone, tone));
-    for (const [id, phrase] of Object.entries(phraseOverrides)) {
-      if (sameTone(phrase.tone, tone)) {
-        delete phraseOverrides[id];
-        hiddenPhrases.add(id);
-      }
-    }
   });
   if (!saved) {
     return;
