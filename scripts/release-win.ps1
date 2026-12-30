@@ -1,4 +1,5 @@
-# Build a Windows release: the installer under its release name with its .sig and .sha256 (the
+# Build a Windows release: freeze the webcam worker (its Python environment and models:
+# webcam_worker/README.md), then the installer under its release name with its .sig and .sha256 (the
 # install line), and latest.json (the updater). Run on Windows from the repo root, with the updater
 # key in the environment (the key or its path; TAURI_SIGNING_PRIVATE_KEY_PASSWORD only if it has one):
 #   $env:TAURI_SIGNING_PRIVATE_KEY = "..."; powershell -File scripts/release-win.ps1 -Tag v1.0
@@ -10,6 +11,9 @@ Set-Location (Split-Path $PSScriptRoot)
 # The updater refuses anything its key did not sign, and the build fails late without the key.
 if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "set TAURI_SIGNING_PRIVATE_KEY to the updater key (notes/plans/mac-handoff.md)" }
 $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+# The installer takes whatever is in build/webcam/, so it is made fresh every time.
+.venv-webcam/Scripts/python scripts/build_webcam_runtime.py
+if ($LASTEXITCODE -ne 0) { throw "the webcam worker was not built" }
 npx tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json
 if ($LASTEXITCODE -ne 0) { throw "the build failed" }
 
