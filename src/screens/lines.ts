@@ -771,6 +771,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
 async function setVoiceTone(voice: VoiceOption, tone: VoiceTone): Promise<void> {
   const profile = voice.profile;
   if (!profile) {
+    render(); // the New personality popup has closed all the same
     return;
   }
   try {

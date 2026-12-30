@@ -814,6 +814,22 @@ test("a line made again for the selected voice says so, not that the voice can b
   state.draft.voiceId = picked;
 });
 
+test("the New personality popup closes after Create, even with no voice read yet", async () => {
+  await voicePage();
+  const status = backend.get_voice_backend_status();
+  backend.get_voice_backend_status = () => ({ ...status, profiles: [] });
+  await voice.refreshVoiceStatus(false);
+  const drawn = mock.fn();
+  const parts = { applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, runAction: nothing };
+  shell.wire({ ...parts, render: drawn });
+  await lines.linesAction("new-tone");
+  await submitForm("#new-tone", "#new-tone-input", "Coach");
+  assert.ok(lines.phraseToneOrder().includes("Coach"));
+  assert.deepEqual([lines.newToneDraft, drawn.mock.callCount()], [null, 1]);
+  shell.wire({ ...parts, render: nothing });
+  await lines.linesAction("delete-tone", { dataset: { tone: "Coach" } });
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
