@@ -74,6 +74,17 @@ export function setLastError(value: string): void {
   lastError = value;
 }
 
+/** What each read that runs beside others last failed with. */
+const readErrors: Record<string, string> = {};
+/** A read started ("") or failed. Only its own error goes when it is tried again: another step's
+ *  stays until that is tried again or left. */
+export function setReadError(read: "trends" | "periods" | "week", value: string): void {
+  if (value || lastError === readErrors[read]) {
+    lastError = value;
+  }
+  readErrors[read] = value;
+}
+
 /** An error banner is about the step that failed; leaving the tab or closing a pop-up moves
  *  on from it. Removed in place, since a pop-up closing repaints only its own layer. */
 export function clearLastError(): void {

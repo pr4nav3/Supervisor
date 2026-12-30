@@ -26,6 +26,39 @@ const nothing = () => {};
 shell.wire({ applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, render: nothing, runAction: nothing });
 state.setActiveTab("settings");
 
+test("a failed read of the week says so, though Trends beside it is read", async () => {
+  const day = { weeks: [], has_earlier: false, daily_focus: [] };
+  const later = (answer) => () => new Promise((done) => setImmediate(() => done(answer)));
+  backend.get_week_recap = ({ start }) => ({ ...week, start });
+  backend.get_app_names = () => ({});
+  backend.get_trends = later(day);
+  backend.get_history_week = () => {
+    throw "The week could not be read.";
+  };
+  await history.arriveAtWeek();
+  assert.equal(state.lastError, "The week could not be read.");
+  // Nothing was read, so nothing says there are no sessions.
+  assert.doesNotMatch(history.renderHistory(), /Finish a session|Sessions · 0|Nothing to share yet/);
+  // Read at last, its error goes, and the page fills.
+  backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: null, sessions: [] });
+  await history.arriveAtWeek();
+  assert.equal(state.lastError, "");
+  assert.match(history.renderHistory(), /Finish a session/);
+  // Trends takes back only what it said itself.
+  backend.get_trends = () => {
+    throw "Trends could not be read.";
+  };
+  await trends.refreshTrends(false);
+  assert.equal(state.lastError, "Trends could not be read.");
+  backend.get_trends = () => day;
+  await trends.refreshTrends(false);
+  assert.equal(state.lastError, "");
+  state.setLastError("The timer could not be paused.");
+  await trends.refreshTrends(false);
+  assert.equal(state.lastError, "The timer could not be paused.");
+  state.clearLastError();
+});
+
 /** A new rule's editor, with `values` typed into the Name box one after another. */
 async function typeName(...values) {
   await rules.handleRuleAction({ dataset: { ruleAction: "add" } });

@@ -10,8 +10,8 @@ import {
 } from "../core/format";
 import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import {
-  activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, setActiveTab, setAppNames,
-  setLastError, setSettingsView, setSiteNames, settingsView,
+  activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, lastError, setActiveTab,
+  setAppNames, setLastError, setReadError, setSettingsView, setSiteNames, settingsView,
 } from "../core/state";
 import { paintSlot, reconcilePolling, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
 import { copyCanvas, drawMonthCard, drawWeekCard } from "../core/cards";
@@ -55,6 +55,8 @@ let historyChartsFor = "";
  *  then. Counted, so only the latest arrival draws its data. */
 let weekArriving = false;
 let weekArrival = 0;
+/** No week to draw: on its way, or its read failed. The empty frame, not "no sessions". */
+const weekUnread = () => weekArriving || !historyWeek;
 /** The week picker under the toolbar: open, the month it shows (its first day), and that
  * month's days with sessions. */
 export let weekPickerOpen = false;
@@ -194,6 +196,7 @@ function renderHistoryBody(): string {
     return renderSearchResults();
   }
   const weekStart = historyWeekShown();
+  const unread = weekUnread();
   const sessions = weekArriving ? [] : historyWeek?.sessions ?? [];
   const recap = !weekArriving && weekRecap && weekRecap.start === weekStart ? weekRecap : null;
   // Both charts rise together on arriving at the tab and on the first draw of another week's
@@ -216,11 +219,11 @@ function renderHistoryBody(): string {
     </div>
     <div class="history-seg-row">
       <div class="history-seg" role="group" aria-label="Show">
-        <button type="button" class="${historyPane === "sessions" ? "is-on" : ""}" aria-pressed="${historyPane === "sessions"}" data-action="history-pane" data-pane="sessions">Sessions${weekArriving ? "" : ` · ${sessions.length}`}</button>
-        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${weekArriving ? "" : ` · ${recap?.apps.filter((app) => app.group !== "Away").length ?? 0}`}</button>
+        <button type="button" class="${historyPane === "sessions" ? "is-on" : ""}" aria-pressed="${historyPane === "sessions"}" data-action="history-pane" data-pane="sessions">Sessions${unread ? "" : ` · ${sessions.length}`}</button>
+        <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${unread ? "" : ` · ${recap?.apps.filter((app) => app.group !== "Away").length ?? 0}`}</button>
       </div>
     </div>
-    ${weekArriving ? `<section class="panel history-list-panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
+    ${unread ? `<section class="panel history-list-panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
   `;
 }
 
@@ -232,7 +235,7 @@ function renderShareDoor(weekStart: string, recap: WeekRecap | null): string {
     <button type="button" class="panel share-door" data-action="open-share" ${ready ? "" : 'aria-disabled="true"'}>
       <span class="share-door-text">
         <span class="eyebrow">Share</span>
-        <strong>${ready ? "Week and month cards" : weekArriving ? "&nbsp;" : "Nothing to share yet"}</strong>
+        <strong>${ready ? "Week and month cards" : weekUnread() ? "&nbsp;" : "Nothing to share yet"}</strong>
       </span>
       ${ready ? '<span class="trend-door-go" aria-hidden="true">Open ›</span>' : ""}
     </button>
@@ -884,7 +887,11 @@ export async function saveAppEdit(): Promise<void> {
   }
   appEdit = null;
   paintModalLayer();
-  paintHistoryBody();
+  if (lastError) {
+    render(); // the banner over the page: one of the reads just above failed
+  } else {
+    paintHistoryBody();
+  }
   showFeedback(`${appEditTitle(edit)} saved`);
 }
 
@@ -945,6 +952,7 @@ export async function refreshHistoryWeek(shouldRender = true): Promise<void> {
   }
   currentWeekStart = monday;
   const request = ++historyWeekRequest;
+  setReadError("week", "");
   try {
     const [week, recap, names] = await Promise.all([
       invoke<HistoryWeek>("get_history_week", { weekStart: historyWeekStart }),
@@ -965,7 +973,7 @@ export async function refreshHistoryWeek(shouldRender = true): Promise<void> {
     if (request !== historyWeekRequest) {
       return;
     }
-    setLastError(errorText(error));
+    setReadError("week", errorText(error));
   }
   if (shouldRender) {
     render();
@@ -1135,6 +1143,7 @@ export function animateOnArrival(tab: Tab): void {
  *  drawn again only if it changed: a second draw would snap the rising bars. With nothing read
  *  yet, an empty frame first. */
 export async function arriveAtWeek(): Promise<void> {
+  clearLastError();
   animateOnArrival("history");
   const arrival = ++weekArrival;
   const week = historyWeekShown();
@@ -1153,10 +1162,10 @@ export async function arriveAtWeek(): Promise<void> {
   }
 }
 
-/** What the week is drawn from, to tell whether a fresh read changed it. The names come in no
- *  set order. */
+/** What the week is drawn from, and the error over it, to tell whether a fresh read changed
+ *  either. The names come in no set order. */
 function drawnFrom(): string {
-  return JSON.stringify([historyWeek, weekRecap, trends, Object.entries(appNames).sort()]);
+  return JSON.stringify([lastError, historyWeek, weekRecap, trends, Object.entries(appNames).sort()]);
 }
 
 export function takeAnimation(name: "calendar" | "history" | "trends"): boolean {
@@ -1231,6 +1240,7 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     sessionReport = null;
     setTrendPage(0);
     pendingAnimations.add("trends");
+    clearLastError();
     await refreshTrends(false);
     await refreshTrendPeriods();
     render();
