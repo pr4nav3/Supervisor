@@ -158,9 +158,6 @@ function renderTrendsBody(): string {
   const list = trendPeriods?.[trendUnit] ?? [];
   trendPage = Math.min(trendPage, trendPageCount(list) - 1);
   const shown = trendWindow(list, trendPage);
-  if (!shown.length) {
-    return "";
-  }
   const before = trendWindow(list, trendPage + 1);
   // The period in progress is drawn paler and left out of every average.
   const running = list[list.length - 1].start;

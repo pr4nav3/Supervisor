@@ -488,11 +488,7 @@ export function paintSessionRulesLayer(): void {
   paintSlot("session-rules-layer", sessionRulesOpen ? renderSessionRulesModal() : "");
 }
 
-export function statusChip(current: CurrentSession | null): string {
-  if (!current) {
-    return "";
-  }
-
+export function statusChip(current: CurrentSession): string {
   if (isOnBreak(current)) {
     return "BREAK";
   }

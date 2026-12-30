@@ -293,9 +293,6 @@ export async function savePendingRule(): Promise<boolean> {
 
 export async function handleRuleAction(button: HTMLButtonElement): Promise<void> {
   const action = button.dataset.ruleAction;
-  if (!action) {
-    return;
-  }
 
   if (action === "add") {
     ruleEditor = editorFor(null);

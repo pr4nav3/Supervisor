@@ -77,9 +77,6 @@ export const NEXT_CLIP_SECONDS = 15;
 
 /** How long `count` clips take when `started` of the queue are already done. */
 function clipQueueSeconds(count: number, started = 0): number {
-  if (count <= 0) {
-    return 0;
-  }
   return started === 0 ? FIRST_CLIP_SECONDS + (count - 1) * NEXT_CLIP_SECONDS : count * NEXT_CLIP_SECONDS;
 }
 
