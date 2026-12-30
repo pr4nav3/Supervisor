@@ -688,7 +688,7 @@ export function renderAppColumns(apps: RecapApp[], sessionId: number | null, per
   };
   // Away rows carry the window that was in front, so the line has to say they were away time.
   const awayLine = away.length ? `Away: ${away.map((row) => `${row.label} ${formatHours(row.seconds)}`).join(" · ")}` : "";
-  const editable = apps.some((item) => editableApp(item));
+  const editable = [...work, ...distractions].some((item) => editableApp(item));
   // With nothing in either column the time was all away (a locked screen, a sleeping Mac).
   const noWork = distractions.length ? "Every minute was on something from the distractions list." : "Nothing was recorded; this time counted as away.";
   return `

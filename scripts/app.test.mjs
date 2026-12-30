@@ -830,6 +830,13 @@ test("the New personality popup closes after Create, even with no voice read yet
   await lines.linesAction("delete-tone", { dataset: { tone: "Coach" } });
 });
 
+test("a report whose time was all away offers no row to click", () => {
+  const app = (group, key, label) => ({ group, kind: "app", key, label, seconds: 300 });
+  const hint = (...apps) => /Click a row/.test(history.renderAppColumns(apps, 1, "session"));
+  assert.equal(hint(app("Away", "code", "Code")), false);
+  assert.equal(hint(app("Away", "code", "Code"), app("Work", "code", "Code")), true);
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
