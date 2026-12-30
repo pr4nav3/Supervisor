@@ -626,6 +626,48 @@ test("going on saves the distraction still being typed, and a refused one stays 
   }
 });
 
+test("Generate comes back once memory is freed, while the Voice page is open", async () => {
+  const drawn = mock.fn();
+  const parts = { applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, runAction: nothing };
+  let reads = 0;
+  let enough = false;
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  await voicePage();
+  const status = backend.get_voice_backend_status();
+  backend.get_voice_backend_status = () => ((reads += 1), { ...status, system: { has_enough_ram: enough, available_ram_bytes: enough ? 6e9 : 1e9, min_free_ram_bytes: 3e9 } });
+  const canGenerate = () => !/data-action="generate-missing" disabled/.test(lines.renderVoiceLinesArea());
+  const wait = async () => {
+    mock.timers.tick(5000);
+    await new Promise((done) => setImmediate(done));
+  };
+  mock.timers.enable({ apis: ["setTimeout"] });
+  shell.wire({ ...parts, render: drawn });
+  try {
+    await voice.refreshVoiceStatus();
+    assert.equal(canGenerate(), false);
+    await wait();
+    drawn.mock.resetCalls();
+    enough = true; // another app was closed
+    await wait();
+    assert.deepEqual([canGenerate(), drawn.mock.callCount()], [true, 1]);
+    // With enough there is nothing to wait for, and nothing is read for a page that isn't open.
+    reads = 0;
+    await wait();
+    assert.equal(reads, 0);
+    enough = false;
+    await voice.refreshVoiceStatus();
+    state.setSettingsView("home");
+    reads = 0;
+    await wait();
+    await wait();
+    assert.equal(reads, 0);
+  } finally {
+    mock.timers.reset();
+    shell.wire({ ...parts, render: nothing });
+  }
+});
+
 test("a line that failed doesn't hide the popup of what comes after it", async () => {
   state.setActiveTab("settings");
   state.setSettingsView("voice");

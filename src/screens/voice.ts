@@ -14,7 +14,7 @@ import { activeTab, draft, setSettings, settingsView, theme } from "../core/stat
 import { paintSlot, render } from "../core/shell";
 import {
   clearFailedQueue, clipQueue, closeToneForms, effectivePhrases, FIRST_CLIP_SECONDS, MOMENTS,
-  NEXT_CLIP_SECONDS, phraseEditor, phraseToneOrder, renderLinePopup, renderNewPersonalityModal,
+  newToneDraft, NEXT_CLIP_SECONDS, phraseEditor, phraseToneOrder, renderLinePopup, renderNewPersonalityModal,
   renderVoiceLinesArea, toneLabel, toneOrder,
 } from "./lines";
 import { paintModalLayer } from "./history";
@@ -120,6 +120,28 @@ function voiceLayoutKey(status: VoiceBackendStatus | null): string {
   ].join("|");
 }
 
+let memoryTimer: number | undefined;
+
+/** Memory is freed outside the app: while the lack of it blocks Generate, the open Voice page reads
+ *  it again every few seconds. */
+function watchMemory(): void {
+  clearTimeout(memoryTimer);
+  if (!ramGenerationLocked()) {
+    return;
+  }
+  memoryTimer = window.setTimeout(() => {
+    if (activeTab !== "settings" || settingsView !== "voice") {
+      return; // opening the page reads it again
+    }
+    // These two popups hold typing or a choice only their fields know: a redraw would drop it.
+    if (voiceInfoId || newToneDraft !== null) {
+      watchMemory();
+    } else {
+      void refreshVoiceStatus();
+    }
+  }, 5000);
+}
+
 export async function refreshVoiceStatus(shouldRender = true): Promise<void> {
   const before = voiceLayoutKey(voiceBackend);
   try {
@@ -129,6 +151,7 @@ export async function refreshVoiceStatus(shouldRender = true): Promise<void> {
   } catch (error) {
     voiceError = errorText(error);
   }
+  watchMemory();
 
   if (!shouldRender) {
     return;
