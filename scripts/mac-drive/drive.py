@@ -317,6 +317,18 @@ class Mac(App):
             row["span_seconds"] = history.execute("SELECT COALESCE(SUM(seconds), 0) FROM span WHERE session_id = ?", (row["id"],)).fetchone()[0]
         return row
 
+    def first_frames(self, app, folder, act, seconds=8):
+        """[ms after `act`, how much of it is one single colour] for each picture of `app`'s big window."""
+        watcher = subprocess.Popen([str(self.look_tool), "frames", app, str(self.out / "frames" / folder), str(seconds)],
+                                   stdout=subprocess.PIPE, text=True)
+        time.sleep(0.5)
+        began = time.time()
+        act()
+        seen = json.loads(watcher.communicate(timeout=seconds + 20)[0])
+        if not seen:
+            raise RuntimeError(f"not tested: no picture of {app}'s window in {seconds} s")
+        return [(round((frame["at"] - began) * 1000), round(frame["one_colour"], 3)) for frame in seen]
+
     def click_in_timer(self, action):
         """A real click, by the mouse, on a button of the timer window or the card."""
         window = self.timer_window()
@@ -432,6 +444,47 @@ def launch(mac):
     mac.stop()
     mac.start()
     mac.check("so it is at a second launch, with everything in memory", drawn)
+
+
+BLANK = 0.97
+
+
+def first_moments(mac):
+    """How soon the main window comes up, and whether it is ever empty on the way."""
+    def tells_blank():
+        # The control: a window with nothing in it has to read as blank.
+        seen = mac.first_frames("Neutral", "blank window", lambda: subprocess.run(
+            ["open", "-n", str(mac.stage_app), "--args", "stage", " ", "4"], check=True, timeout=30), 5)
+        if min(share for _, share in seen) < BLANK:
+            raise Failed(f"an empty window did not read as blank: {seen[:5]}")
+        return f"{len(seen)} pictures, all blank"
+    mac.check("an empty window reads as blank", tells_blank)
+    close("Neutral")
+
+    def never_blank():
+        launches = []
+        for turn in range(1, 4):
+            mac.stop()
+            seen = mac.first_frames("Supervisor", f"launch {turn}", mac.start)
+            blank = [at for at, share in seen if share >= BLANK]
+            launches.append({"on screen after ms": seen[0][0], "pictures": len(seen), "blank at ms": blank[:20],
+                             "drawn after ms": next((at for at, share in seen if share < BLANK), None),
+                             "fell back": "did not draw in time" in mac.stderr.read_text(errors="replace")})
+        if any(launch["blank at ms"] for launch in launches):
+            raise Failed(f"the window was up with nothing in it: {launches}")
+        return launches
+    mac.check("the main window is never empty as it opens", never_blank)
+
+    # What a page out of sight gets: animation frames, and a short timer in time.
+    mac.script('tell application "System Events" to set visible of (first process whose bundle identifier is '
+               f'"{IDENTIFIER}") to false')
+    mac.wait("Supervisor hidden", lambda: mac.main_window() is None, 10)
+    time.sleep(2)
+    mac.note("a page out of sight, over one second", mac.js(
+        "let frames = 0; const count = () => { frames += 1; requestAnimationFrame(count); }; requestAnimationFrame(count);"
+        "const began = performance.now(); await new Promise((done) => setTimeout(done, 50)); const timer = performance.now() - began;"
+        "await new Promise((done) => setTimeout(done, 950)); return { hidden: document.hidden, frames, timer_of_50_took_ms: Math.round(timer) }"))
+    subprocess.run(["open", str(mac.app)], check=True, timeout=30)
 
 
 def permission(mac):
@@ -915,7 +968,7 @@ def screen_off(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "permission": permission, "sites": sites, "card_buttons": card_buttons,
+    "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons,
     "card_over_full_screen": card_over_full_screen, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "quitting": quitting, "history_off": history_off, "permission_changes": permission_changes,

@@ -9,10 +9,12 @@
 //   look read PID             role, title and address of that app's focused window
 //   look key CODE [cmd] [ctrl] [alt] [shift]
 //   look click X Y | look move X Y
+//   look frames APP FOLDER SECONDS   the first moments of that app's big window, as fast as they can be pictured
 //   look stage TITLE SECONDS [full]  a plain window of its own, full screen if asked
 // Objective-C for the reason given in ../mac-ui-check/webkit-eval.m.
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <dlfcn.h>
 
 static void say(id value) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingSortedKeys error:nil];
@@ -168,6 +170,55 @@ static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
     [NSApp run];
 }
 
+// How much of a window's inside is one single colour: 1 when nothing is drawn in it.
+static double oneColour(CGImageRef image) {
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image), side = 160;
+    CGImageRef inside = CGImageCreateWithImageInRect(image, CGRectMake(w * 0.05, h * 0.08, w * 0.9, h * 0.86));
+    NSMutableData *pixels = [NSMutableData dataWithLength:side * side * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef canvas = CGBitmapContextCreate(pixels.mutableBytes, side, side, 8, side * 4, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGContextSetInterpolationQuality(canvas, kCGInterpolationNone);
+    CGContextDrawImage(canvas, CGRectMake(0, 0, side, side), inside);
+    NSCountedSet *colours = [NSCountedSet set];
+    const uint8_t *at = pixels.bytes;
+    for (size_t i = 0; i < side * side; i++, at += 4) [colours addObject:@((at[0] >> 4) << 8 | (at[1] >> 4) << 4 | at[2] >> 4)];
+    NSUInteger most = 0;
+    for (NSNumber *colour in colours) most = MAX(most, [colours countForObject:colour]);
+    CGContextRelease(canvas);
+    CGColorSpaceRelease(space);
+    CGImageRelease(inside);
+    return (double)most / (side * side);
+}
+
+static NSArray *frames(NSString *app, NSString *folder, double seconds) {
+    // Out of the newer SDKs, still in the system; its replacement needs a stream and a permission of its own.
+    CGImageRef (*picture)(CGDirectDisplayID, CGRect) = dlsym(RTLD_DEFAULT, "CGDisplayCreateImageForRect");
+    NSMutableArray *out = [NSMutableArray array];
+    [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    double until = NSDate.date.timeIntervalSince1970 + seconds, kept = -1;
+    while (picture && NSDate.date.timeIntervalSince1970 < until) {
+        @autoreleasepool {
+            NSDictionary *window = nil;
+            for (NSDictionary *each in windows())
+                if ([each[@"app"] isEqual:app] && [each[@"w"] doubleValue] >= 700) { window = each; break; }
+            if (!window) { usleep(4000); continue; }
+            double at = NSDate.date.timeIntervalSince1970;
+            CGImageRef image = picture(CGMainDisplayID(), CGRectMake([window[@"x"] doubleValue], [window[@"y"] doubleValue], [window[@"w"] doubleValue], [window[@"h"] doubleValue]));
+            if (!image) continue;
+            double share = oneColour(image);
+            // The first few, and each one that looks different from the last one kept.
+            if (out.count < 4 || fabs(share - kept) > 0.03) {
+                kept = share;
+                NSData *png = [[[NSBitmapImageRep alloc] initWithCGImage:image] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                [png writeToFile:[folder stringByAppendingFormat:@"/%03lu.png", (unsigned long)out.count] atomically:YES];
+            }
+            [out addObject:@{@"at": @(at), @"one_colour": @(share)}];
+            CGImageRelease(image);
+        }
+    }
+    return out;
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
@@ -179,6 +230,7 @@ int main(int argc, const char **argv) {
         else if ([job isEqual:@"idle"]) say(@{@"seconds": @(CGEventSourceSecondsSinceLastEventType(
             kCGEventSourceStateHIDSystemState, kCGAnyInputEventType))});
         else if ([job isEqual:@"trusted"]) say(trusted(NO));
+        else if ([job isEqual:@"frames"] && argc > 4) say(frames(args[2], args[3], args[4].doubleValue));
         else if ([job isEqual:@"trusted-out"] && argc > 2) {
             NSDictionary *answer = trusted([args containsObject:@"prompt"]);
             NSData *data = [NSJSONSerialization dataWithJSONObject:answer options:NSJSONWritingSortedKeys error:nil];
