@@ -2211,11 +2211,6 @@ fn process_ram_one(_pid: u32) -> Option<u64> {
     None
 }
 
-#[cfg(target_os = "macos")]
-fn available_disk_bytes(path: &Path) -> Option<u64> {
-    crate::macos::available_disk_bytes(path)
-}
-
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn available_disk_bytes(_path: &Path) -> Option<u64> {
     None
@@ -2239,7 +2234,7 @@ fn available_disk_bytes(path: &Path) -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-use crate::macos::{available_ram_bytes, total_ram_bytes};
+use crate::macos::{available_disk_bytes, available_ram_bytes, total_ram_bytes};
 
 #[cfg(target_os = "windows")]
 fn total_ram_bytes() -> Option<u64> {
