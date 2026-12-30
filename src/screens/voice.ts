@@ -1895,8 +1895,12 @@ export function cleanSlug(value: string): string {
 }
 
 function defaultVoiceName(): string {
-  const count = voiceBackend?.profiles.length ?? 0;
-  return `Voice ${count + 1}`;
+  const taken = new Set(voiceBackend?.profiles.map((profile) => profile.display_name.toLowerCase()) ?? []);
+  let number = 1;
+  while (taken.has(`voice ${number}`)) {
+    number += 1;
+  }
+  return `Voice ${number}`;
 }
 
 function recordingDurationSeconds(): number {

@@ -732,6 +732,25 @@ test("recording again keeps the name typed for the voice", async () => {
   await voice.voiceAction("discard-recording");
 });
 
+test("the name offered for a new voice counts only recorded ones, and is never taken", async () => {
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9, elapsed_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  const status = backend.get_voice_backend_status();
+  const offered = async (...names) => {
+    const profiles = ["Derek", "Elise", ...names].map((name) => ({ ...status.profiles[0], profile_id: name.toLowerCase(), display_name: name }));
+    backend.get_voice_backend_status = () => ({ ...status, profiles });
+    await voice.refreshVoiceStatus(false);
+    await voice.voiceAction("record-voice");
+    await voice.voiceAction("start-recording");
+    const { name } = voice.recordedVoice;
+    await voice.voiceAction("discard-recording");
+    return name;
+  };
+  assert.equal(await offered(), "Voice 1");
+  assert.equal(await offered("Voice 1", "voice 2", "Voice 4"), "Voice 3");
+});
+
 test("a week picked in a History left open since Sunday is the week shown", async () => {
   const asked = [];
   backend.get_history_week = ({ weekStart }) => (asked.push(weekStart), { week_start: weekStart, oldest_day: "2026-12-01", sessions: [] });
