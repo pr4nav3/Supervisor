@@ -130,12 +130,14 @@ static NSDictionary *pressNamed(pid_t pid, NSString *name) {
     AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
     NSArray *windows = attribute(app, kAXWindowsAttribute, nil);
     NSMutableArray *queue = [NSMutableArray arrayWithArray:[windows isKindOfClass:NSArray.class] ? windows : @[]];
-    NSMutableArray *names = [NSMutableArray array];
+    NSMutableArray *names = [NSMutableArray array], *roles = [NSMutableArray array];
     for (int seen = 0; queue.count && seen < 3000; seen++) {
         id kept = queue.firstObject;
         AXUIElementRef element = (__bridge AXUIElementRef)kept;
         [queue removeObjectAtIndex:0];
-        if ([attribute(element, kAXRoleAttribute, nil) isEqual:@"AXButton"]) {
+        id role = attribute(element, kAXRoleAttribute, nil);
+        if (role && roles.count < 40) [roles addObject:role];
+        if ([role isEqual:@"AXButton"]) {
             for (id said in @[attribute(element, kAXTitleAttribute, nil) ?: @"", attribute(element, kAXDescriptionAttribute, nil) ?: @""]) {
                 if (![said isKindOfClass:NSString.class] || ![said length]) continue;
                 [names addObject:said];
@@ -146,7 +148,7 @@ static NSDictionary *pressNamed(pid_t pid, NSString *name) {
         NSArray *children = attribute(element, kAXChildrenAttribute, nil);
         if ([children isKindOfClass:NSArray.class]) [queue addObjectsFromArray:children];
     }
-    return @{@"windows": @([windows count]), @"buttons": names};
+    return @{@"windows": @([windows count]), @"buttons": names, @"roles": roles};
 }
 
 // Input as the hardware would make it: the app tells a person who is away by hardware input.

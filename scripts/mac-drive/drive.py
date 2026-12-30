@@ -842,8 +842,9 @@ def history_off(app):
 
 def quits_asked(app, ask):
     """How many times one press of Quit reaches the page."""
-    app.js("window.driveQuits = 0; await invoke('plugin:event|listen', { event: 'quit-requested', target: { kind: 'Any' }, "
-           "handler: window.__TAURI_INTERNALS__.transformCallback(() => { window.driveQuits += 1; }) });")
+    # One listener a page: a second would count every question twice.
+    app.js("if (window.driveQuits === undefined) await invoke('plugin:event|listen', { event: 'quit-requested', target: { kind: 'Any' }, "
+           "handler: window.__TAURI_INTERNALS__.transformCallback(() => { window.driveQuits += 1; }) }); window.driveQuits = 0;")
     ask()
     app.wait("the quit question", lambda: app.js("return window.driveQuits") > 0, 8)
     time.sleep(1)
@@ -905,9 +906,12 @@ def card_reached(mac):
 
     def by_voiceover():
         card()
-        got = mac.look("press", mac.pid(), "Back to my task")
-        if got.get("error") != 0:
-            raise Failed(f"Accessibility did not press the button: {got}")
+        # The page builds its tree when first asked for it, so ask again for a while.
+        until = time.time() + 10
+        while (got := mac.look("press", mac.pid(), "Back to my task")).get("error") != 0:
+            if time.time() > until:
+                raise Failed(f"Accessibility did not press the button: {got}")
+            time.sleep(1)
         gone()
         return equal(mac.front(), "Neutral", "the app in front after that press")
 
@@ -920,7 +924,7 @@ def card_reached(mac):
         mac.look("click", window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"])
         passed = []
         for _ in range(8):
-            mac.look("key", 48, "alt")  # Option-Tab goes to buttons too, however the Mac is set
+            mac.look("key", 48)  # Tab, which wry lets go to buttons too
             passed.append(mac.js("return document.activeElement?.dataset?.action ?? document.activeElement?.tagName", "overlay"))
             if passed[-1] == "dismiss-distraction":
                 mac.look("key", 49)  # space
