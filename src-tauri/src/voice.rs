@@ -760,6 +760,29 @@ fn prepare_voice_folder(root: &Path, app: Option<&AppHandle>) {
     });
 }
 
+/// Marks the download as started and returns its cancel flag; `None` when one is already running.
+/// One lock for the look and the mark: the person's click and the daily check can come together.
+fn claim_download(state: &Mutex<VoiceDownloadState>, total_bytes: u64) -> Result<Option<Arc<AtomicBool>>, String> {
+    let mut download = state.lock().map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
+    if matches!(
+        download.phase,
+        VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading | VoiceDownloadPhase::Cancelling
+    ) {
+        return Ok(None);
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    download.phase = VoiceDownloadPhase::Checking;
+    download.downloaded_bytes = 0;
+    download.started_downloaded_bytes = 0;
+    download.total_bytes = total_bytes;
+    download.step = DownloadStep::Checking;
+    download.started_at = None;
+    download.error = None;
+    download.up_to_date = false;
+    download.cancel = Some(Arc::clone(&cancel));
+    Ok(Some(cancel))
+}
+
 pub fn start_model_download(
     app: AppHandle,
     state: Arc<Mutex<VoiceDownloadState>>,
@@ -767,37 +790,13 @@ pub fn start_model_download(
     let root = voice_root(&app)?;
     fs::create_dir_all(model_dir(&root)).map_err(|error| error.to_string())?;
 
-    {
-        let download = state
-            .lock()
-            .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
-        if matches!(
-            download.phase,
-            VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading | VoiceDownloadPhase::Cancelling
-        ) {
-            return Ok(download_snapshot(&download, &root));
-        }
-    }
-
     // Hashing the installed model takes seconds, so it happens on the worker thread: this
     // returns at once in the Checking phase, and Downloading starts with the first fetch.
     let required_bytes = pack_required_bytes(&root);
-
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut download = state
-            .lock()
-            .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
-        download.phase = VoiceDownloadPhase::Checking;
-        download.downloaded_bytes = 0;
-        download.started_downloaded_bytes = 0;
-        download.total_bytes = required_bytes.max(required_model_bytes());
-        download.step = DownloadStep::Checking;
-        download.started_at = None;
-        download.error = None;
-        download.up_to_date = false;
-        download.cancel = Some(Arc::clone(&cancel));
-    }
+    let Some(cancel) = claim_download(&state, required_bytes)? else {
+        let download = state.lock().map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
+        return Ok(download_snapshot(&download, &root));
+    };
 
     let download_state = Arc::clone(&state);
     let root_for_worker = root.clone();
@@ -2962,6 +2961,23 @@ mod tests {
         ];
         assert_eq!(missing_bytes(&dir, &table), 40 + 7);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_click_and_the_daily_check_together_start_one_download() {
+        for _ in 0..50 {
+            let state = Mutex::new(VoiceDownloadState::default());
+            let start = std::sync::Barrier::new(2);
+            let claim = || {
+                start.wait();
+                claim_download(&state, 1).unwrap().is_some()
+            };
+            let (click, check) = std::thread::scope(|threads| {
+                let other = threads.spawn(claim);
+                (claim(), other.join().unwrap())
+            });
+            assert!(click != check, "click started: {click}, check started: {check}");
+        }
     }
 
     #[test]
