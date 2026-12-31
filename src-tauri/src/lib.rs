@@ -1595,9 +1595,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         place_status_window(&window, size, center)?;
         return Ok(0);
     }
-    // Show desktop (Win+D) can still minimize it, and on a Mac Hide (Cmd-H) or another app's
-    // Hide Others can hide it; a card must come back from all of those.
-    unhide_app(&app);
+    // Show desktop (Win+D) can still minimize it; a card must come back from that.
     let _ = window.unminimize();
     let _ = window.set_always_on_top(center || pin);
     #[cfg(windows)]
@@ -1620,9 +1618,12 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         drop(pending);
         // Put up afresh: a window that was already up when an app went to full screen can stay
         // behind on the desktop, and showing it again there doesn't move it.
+        // With Supervisor hidden (Cmd-H, or another app's Hide Others) a card shows by itself;
+        // the timer comes back with Supervisor.
         #[cfg(target_os = "macos")]
-        if center {
+        {
             let _ = window.hide();
+            macos::hide_with_app(&window, !center);
         }
         place_status_window(&window, size, center)?;
         let _ = window.show();

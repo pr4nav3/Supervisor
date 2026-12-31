@@ -326,6 +326,14 @@ fn media_access(kind: &objc2_av_foundation::AVMediaType, denied: &str) -> Result
     }
 }
 
+/// Whether `window` goes out of view when the app is hidden. Main thread only.
+pub fn hide_with_app(window: &tauri::WebviewWindow, hides: bool) {
+    if let Ok(pointer) = window.ns_window() {
+        let window: &objc2_app_kit::NSWindow = unsafe { &*pointer.cast() };
+        window.setCanHide(hides);
+    }
+}
+
 static NEXT_IS_PANEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The next window tao makes is a panel that leaves its app alone, for the timer window: an
