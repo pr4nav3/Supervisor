@@ -241,12 +241,12 @@ impl VoiceWorker {
         // A running job holds `live`; then the flag is as good as it gets.
         if let Ok(mut live) = self.inner.live.try_lock() {
             if worker_is_dead(live.as_mut()) {
-                *live = None;
-                self.inner.loaded.store(false, Ordering::SeqCst);
-                // Dropping the worker closed its job handle; a later cancel must not reuse it.
+                // Dropping the worker closes its job handle; no cancel may reach it after that.
                 if let Ok(mut slot) = self.inner.killer.lock() {
                     *slot = None;
                 }
+                *live = None;
+                self.inner.loaded.store(false, Ordering::SeqCst);
                 return false;
             }
         }
@@ -352,12 +352,12 @@ impl VoiceWorker {
             .lock()
             .map_err(|_| "The voice engine is busy. Try again.".to_string())?;
         if worker_is_dead(live.as_mut()) {
-            *live = None;
-            self.inner.loaded.store(false, Ordering::SeqCst);
-            // Its pid may be reused by an unrelated process group; never kill by it again.
+            // Its pid and its job handle may be reused by something unrelated; never kill by them again.
             if let Ok(mut slot) = self.inner.killer.lock() {
                 *slot = None;
             }
+            *live = None;
+            self.inner.loaded.store(false, Ordering::SeqCst);
             let (worker, killer) = spawn_serve_worker(root)?;
             if let Ok(mut slot) = self.inner.killer.lock() {
                 *slot = Some(killer);
@@ -459,6 +459,12 @@ impl VoiceWorker {
         if !parsed.ok {
             // The engine's own reason names its files and fields; the line shows plain words.
             eprintln!("voice engine: {}", parsed.error.as_deref().unwrap_or("no reason given"));
+            // An engine that could not load the model still holds over a gigabyte, enough for the
+            // next try to be refused for memory.
+            if !self.inner.loaded.load(Ordering::SeqCst) {
+                drop(live);
+                self.kill();
+            }
             return Err("The voice engine could not make this line. Try Generate again.".to_string());
         }
         Ok(())
@@ -526,6 +532,10 @@ fn spawn_serve_worker(root: &Path) -> Result<(LiveWorker, WorkerKiller), String>
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    start_worker(command)
+}
+
+fn start_worker(mut command: std::process::Command) -> Result<(LiveWorker, WorkerKiller), String> {
     // Most often antivirus quarantined the engine's program.
     let mut child = command.spawn().map_err(|error| {
         crate::plain(
@@ -750,6 +760,29 @@ fn prepare_voice_folder(root: &Path, app: Option<&AppHandle>) {
     });
 }
 
+/// Marks the download as started and returns its cancel flag; `None` when one is already running.
+/// One lock for the look and the mark: the person's click and the daily check can come together.
+fn claim_download(state: &Mutex<VoiceDownloadState>, total_bytes: u64) -> Result<Option<Arc<AtomicBool>>, String> {
+    let mut download = state.lock().map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
+    if matches!(
+        download.phase,
+        VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading | VoiceDownloadPhase::Cancelling
+    ) {
+        return Ok(None);
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    download.phase = VoiceDownloadPhase::Checking;
+    download.downloaded_bytes = 0;
+    download.started_downloaded_bytes = 0;
+    download.total_bytes = total_bytes;
+    download.step = DownloadStep::Checking;
+    download.started_at = None;
+    download.error = None;
+    download.up_to_date = false;
+    download.cancel = Some(Arc::clone(&cancel));
+    Ok(Some(cancel))
+}
+
 pub fn start_model_download(
     app: AppHandle,
     state: Arc<Mutex<VoiceDownloadState>>,
@@ -757,37 +790,13 @@ pub fn start_model_download(
     let root = voice_root(&app)?;
     fs::create_dir_all(model_dir(&root)).map_err(|error| error.to_string())?;
 
-    {
-        let download = state
-            .lock()
-            .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
-        if matches!(
-            download.phase,
-            VoiceDownloadPhase::Checking | VoiceDownloadPhase::Downloading | VoiceDownloadPhase::Cancelling
-        ) {
-            return Ok(download_snapshot(&download, &root));
-        }
-    }
-
     // Hashing the installed model takes seconds, so it happens on the worker thread: this
     // returns at once in the Checking phase, and Downloading starts with the first fetch.
     let required_bytes = pack_required_bytes(&root);
-
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut download = state
-            .lock()
-            .map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
-        download.phase = VoiceDownloadPhase::Checking;
-        download.downloaded_bytes = 0;
-        download.started_downloaded_bytes = 0;
-        download.total_bytes = required_bytes.max(required_model_bytes());
-        download.step = DownloadStep::Checking;
-        download.started_at = None;
-        download.error = None;
-        download.up_to_date = false;
-        download.cancel = Some(Arc::clone(&cancel));
-    }
+    let Some(cancel) = claim_download(&state, required_bytes)? else {
+        let download = state.lock().map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
+        return Ok(download_snapshot(&download, &root));
+    };
 
     let download_state = Arc::clone(&state);
     let root_for_worker = root.clone();
@@ -958,18 +967,25 @@ pub fn delete_model(app: &AppHandle) -> Result<VoiceModelStatus, String> {
 
 pub fn delete_profile(
     app: &AppHandle,
+    worker: &VoiceWorker,
     profile_id: String,
 ) -> Result<Vec<VoiceProfileSummary>, String> {
-    let root = voice_root(app)?;
-    let id = clean_id(&profile_id)?;
+    delete_profile_at(&voice_root(app)?, worker, &profile_id)
+}
+
+fn delete_profile_at(root: &Path, worker: &VoiceWorker, profile_id: &str) -> Result<Vec<VoiceProfileSummary>, String> {
+    let id = clean_id(profile_id)?;
     if is_starter_profile(&id) {
         return Err("Starter voices stay on this computer.".into());
     }
-    let dir = profile_dir(&root, &id);
+    // The engine knows a voice by its recording's path. A new voice under the same name gets the
+    // same path, and would be spoken in the deleted voice.
+    worker.release();
+    let dir = profile_dir(root, &id);
     if dir.exists() {
         fs::remove_dir_all(dir).map_err(|error| error.to_string())?;
     }
-    Ok(profile_summaries(&root))
+    Ok(profile_summaries(root))
 }
 
 pub fn save_reference_from_path(
@@ -1335,7 +1351,8 @@ fn download_pack_to_with_progress(
 ) -> Result<bool, String> {
     let was_installed = engine_installed_at(root);
     let mut fetched = false;
-    let runtime = voice_runtime::install_runtime(root, Arc::clone(&cancel), |runtime_progress| {
+    let model_bytes = missing_bytes(&model_dir(root), MODEL_FILES);
+    let runtime = voice_runtime::install_runtime(root, model_bytes, Arc::clone(&cancel), |runtime_progress| {
         fetched |= runtime_progress.step == DownloadStep::Downloading;
         progress(VoiceDownloadProgress {
             downloaded_bytes: runtime_progress.downloaded_bytes,
@@ -1372,6 +1389,20 @@ fn engine_step_error(error: String, checking: bool) -> String {
     }
 }
 
+/// What the missing files still need on the disk: a part an earlier attempt left is already there.
+fn missing_bytes(dir: &Path, files: &[ModelFile]) -> u64 {
+    files
+        .iter()
+        .filter(|file| !model_file_valid(dir, file))
+        .map(|file| file.bytes.saturating_sub(voice_runtime::file_bytes(&part_path(&dir.join(file.path)))))
+        .sum()
+}
+
+/// A failed attempt leaves `<file>.download` for the next one to resume from.
+fn part_path(target: &Path) -> PathBuf {
+    target.with_extension("download")
+}
+
 /// Fetches only the files whose size or hash disagrees with the table; a file that matches is
 /// counted and never touched. Ok(true) when anything was fetched. `release` is where the files
 /// are published.
@@ -1383,20 +1414,14 @@ fn download_model_files(
     mut progress: impl FnMut(VoiceDownloadProgress),
 ) -> Result<bool, String> {
     let total: u64 = files.iter().map(|file| file.bytes).sum();
-    // Only what is missing by size needs room; a resumed partial already has its share.
-    let missing: u64 = files
-        .iter()
-        .filter(|file| !model_file_valid(dir, file))
-        .map(|file| file.bytes)
-        .sum();
     // Every file the right size: each was hashed before it was moved into place, so the daily
     // check does not read 1.9 GB again.
-    if missing == 0 {
+    if files.iter().all(|file| model_file_valid(dir, file)) {
         progress(VoiceDownloadProgress { downloaded_bytes: total, total_bytes: total, step: DownloadStep::Checking });
         return Ok(false);
     }
     fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    ensure_free_space(dir, missing)?;
+    ensure_free_space(dir, missing_bytes(dir, files))?;
     let client = voice_runtime::download_client()?;
     let mut completed_bytes = 0u64;
     let mut fetched = false;
@@ -1429,8 +1454,7 @@ fn download_model_files(
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
 
-        // A failed attempt leaves `<file>.download` for the next one to resume from.
-        let tmp = target.with_extension("download");
+        let tmp = part_path(&target);
         voice_runtime::fetch_file(&client, &model_file_url(release, file.path), &tmp, file.bytes, &cancel, |bytes| {
             progress(VoiceDownloadProgress {
                 downloaded_bytes: completed_bytes + bytes,
@@ -1443,12 +1467,12 @@ fn download_model_files(
             total_bytes: total,
             step: DownloadStep::Checking,
         });
-        let hash = sha256_file(&tmp, &cancel)?;
+        let hash = sha256_file(&tmp, &cancel);
         if cancel.load(Ordering::SeqCst) {
             let _ = fs::remove_file(&tmp);
             return Err(DOWNLOAD_CANCELLED.to_string());
         }
-        if hash != file.sha256 {
+        if hash? != file.sha256 {
             let _ = fs::remove_file(&tmp);
             return Err(crate::plain("Part of the download was damaged. Try again.", file.path));
         }
@@ -1830,16 +1854,27 @@ fn microphone_start_failed() -> String {
 /// switch off) instead of failing; a voice made from that would be a voice of nothing.
 fn silent_recording_message() -> String {
     format!(
-        "The recording is silent. Check that Supervisor can use the microphone{} and that the right input is selected, then record again.",
+        "No voice was heard in that recording. Check that Supervisor can use the microphone{} and that the right one is selected in your sound settings, then record again.",
         microphone_settings_hint()
     )
 }
 
 const RECORDING_TOO_SHORT: &str = "That recording is too short. Read for 20 to 30 seconds.";
 
-/// No sample louder than the quietest room noise a working microphone picks up.
-fn is_silent(samples: &[i16]) -> bool {
-    samples.iter().all(|sample| sample.unsigned_abs() < 40)
+/// Under a second of sound above -50 dBFS, in 20 ms blocks: digital silence, or the hum of a quiet
+/// room through a microphone that isn't the one being spoken into (its peak measured at -50 dBFS
+/// on a laptop). Someone reading aloud is at about -20, so a faint microphone still passes.
+fn is_silent(samples: &[i16], sample_rate: u32) -> bool {
+    const FLOOR: f64 = 104.0;
+    let block = (sample_rate as usize / 50).max(1);
+    let heard = samples
+        .chunks_exact(block)
+        .filter(|chunk| {
+            let power: f64 = chunk.iter().map(|&sample| f64::from(sample).powi(2)).sum();
+            power / block as f64 > FLOOR * FLOOR
+        })
+        .count();
+    heard < 50
 }
 
 fn recording_clip_from_samples(
@@ -1853,7 +1888,7 @@ fn recording_clip_from_samples(
     if samples.len() < sample_rate as usize * MIN_RECORDING_SECONDS as usize {
         return Err(RECORDING_TOO_SHORT.to_string());
     }
-    if is_silent(&samples) {
+    if is_silent(&samples, sample_rate) {
         return Err(silent_recording_message());
     }
     write_wav(&path, &samples, sample_rate)?;
@@ -2112,7 +2147,9 @@ pub(crate) fn bind_worker_lifetime(child: &std::process::Child) -> WorkerLifetim
     #[cfg(windows)]
     {
         WorkerLifetime {
-            job: bind_windows_job(child),
+            job: bind_windows_job(child)
+                .map_err(|error| eprintln!("A worker is not tied to Supervisor and could outlive it: {error}"))
+                .ok(),
         }
     }
     #[cfg(not(windows))]
@@ -2123,38 +2160,33 @@ pub(crate) fn bind_worker_lifetime(child: &std::process::Child) -> WorkerLifetim
 }
 
 #[cfg(windows)]
-fn bind_windows_job(child: &std::process::Child) -> Option<isize> {
+fn bind_windows_job(child: &std::process::Child) -> windows::core::Result<isize> {
     use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-        JOBOBJECT_BASIC_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JobObjectBasicLimitInformation,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JobObjectExtendedLimitInformation,
     };
 
-    let job = unsafe { CreateJobObjectW(None, None).ok()? };
-    let limits = JOBOBJECT_BASIC_LIMIT_INFORMATION {
-        LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        ..Default::default()
-    };
-    let configured = unsafe {
+    let job = unsafe { CreateJobObjectW(None, None)? };
+    // Windows takes this flag in the extended structure only.
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let bound = unsafe {
         SetInformationJobObject(
             job,
-            JobObjectBasicLimitInformation,
-            &limits as *const JOBOBJECT_BASIC_LIMIT_INFORMATION as *const _,
-            std::mem::size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            std::mem::size_of_val(&limits) as u32,
         )
+        .and_then(|()| AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())))
     };
-    if configured.is_err() {
-        unsafe { let _ = windows::Win32::Foundation::CloseHandle(job); };
-        return None;
+    if let Err(error) = bound {
+        let _ = unsafe { CloseHandle(job) };
+        return Err(error);
     }
-    let process = HANDLE(child.as_raw_handle());
-    if unsafe { AssignProcessToJobObject(job, process) }.is_err() {
-        unsafe { let _ = windows::Win32::Foundation::CloseHandle(job); };
-        return None;
-    }
-    Some(job.0 as isize)
+    Ok(job.0 as isize)
 }
 
 /// Working set of the worker and everything it started, in bytes.
@@ -2595,11 +2627,85 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_busy_worker_ends_with_the_app() {
+        // It never reads its input, like an engine that is loading or in the middle of a line.
+        let mut worker = std::process::Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        // Windows closes this when the app ends, however it ends.
+        drop(bind_worker_lifetime(&worker));
+        let started = Instant::now();
+        let mut ended = false;
+        while !ended && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+            ended = worker.try_wait().unwrap().is_some();
+        }
+        let _ = worker.kill();
+        let _ = worker.wait();
+        assert!(ended, "the worker outlived the app");
+    }
+
+    /// A stand-in engine, already started: it answers its first request with `reply`, then waits.
+    fn engine_that_replies(reply: &str) -> VoiceWorker {
+        #[cfg(windows)]
+        let mut command = {
+            use std::os::windows::process::CommandExt;
+            let mut command = std::process::Command::new("cmd");
+            command.raw_arg(format!("/d /c \"set /p a=& echo {reply}& set /p b=\""));
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            use std::os::unix::process::CommandExt;
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", &format!("read a; echo '{reply}'; read b")]).process_group(0);
+            command
+        };
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let (live, killer) = start_worker(command).unwrap();
+        let worker = VoiceWorker::new();
+        *worker.inner.live.lock().unwrap() = Some(live);
+        *worker.inner.killer.lock().unwrap() = Some(killer);
+        worker
+    }
+
+    #[test]
+    fn an_engine_that_could_not_load_the_model_is_closed() {
+        let root = test_dir("engine-reply");
+        let running = |reply| {
+            let engine = engine_that_replies(reply);
+            let result = engine.run_job(&root, Path::new("r.wav"), Path::new("out"), &[]);
+            let running = engine.inner.live.lock().unwrap().is_some();
+            (result.is_ok(), running)
+        };
+        assert_eq!(running(r#"{"ok":false,"error":"bad model file","loaded":false}"#), (false, false));
+        assert_eq!(running(r#"{"ok":false,"error":"bad line","loaded":true}"#), (false, true), "the model is still good");
+        assert_eq!(running(r#"{"ok":true,"loaded":true}"#), (true, true));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deleting_a_voice_makes_the_engine_forget_it() {
+        let root = test_dir("delete-voice");
+        fs::create_dir_all(profile_dir(&root, "voice_3")).unwrap();
+        let engine = engine_that_replies(r#"{"ok":true,"loaded":true}"#);
+        engine.run_job(&root, Path::new("r.wav"), Path::new("out"), &[]).unwrap();
+        assert!(engine.is_loaded());
+        delete_profile_at(&root, &engine, "voice_3").unwrap();
+        assert!(!profile_dir(&root, "voice_3").exists());
+        assert!(!engine.is_loaded(), "a new voice_3 would be spoken in the old voice");
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[test]
     fn a_silent_or_too_short_recording_is_refused() {
-        assert!(is_silent(&[0; 48_000]));
-        assert!(is_silent(&[3, -5, 12, -20]));
-        assert!(!is_silent(&[0, 900, -1200, 40]));
+        assert!(is_silent(&[0; 48_000], 48_000));
+        assert!(is_silent(&[3, -5, 12, -20].repeat(12_000), 48_000));
+        assert!(!is_silent(&[0, 900, -1200, 40].repeat(12_000), 48_000));
         let path = std::env::temp_dir().join(format!("supervisor-silent-test-{}.wav", std::process::id()));
         let five_seconds = 48_000 * MIN_RECORDING_SECONDS as usize;
         assert_eq!(
@@ -2609,6 +2715,21 @@ mod tests {
         let mut short = vec![0i16; five_seconds - 1];
         short[10] = 900;
         assert_eq!(recording_clip_from_samples(path.clone(), short, 48_000).unwrap_err(), RECORDING_TOO_SHORT);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_empty_room_is_refused_and_a_faint_voice_is_not() {
+        let path = std::env::temp_dir().join(format!("supervisor-room-test-{}.wav", std::process::id()));
+        // As loud as an empty room was on a laptop's own microphone.
+        let room: Vec<i16> = (0..48_000 * 8).map(|n: i64| (n * 7919 % 211 - 105) as i16).collect();
+        assert_eq!(recording_clip_from_samples(path.clone(), room, 48_000).unwrap_err(), silent_recording_message());
+        // A starter voice turned down by 20 dB: a microphone far too quiet, but a voice.
+        let voice = Path::new(env!("CARGO_MANIFEST_DIR")).join("voices").join("derek.wav");
+        let mut reader = hound::WavReader::open(voice).unwrap();
+        let rate = reader.spec().sample_rate;
+        let faint: Vec<i16> = reader.samples::<i16>().map(|sample| sample.unwrap() / 10).collect();
+        assert!(recording_clip_from_samples(path.clone(), faint, rate).is_ok());
         let _ = fs::remove_file(path);
     }
 
@@ -2791,6 +2912,72 @@ mod tests {
         assert_eq!(server.join().unwrap(), "GET /chatterbox-nano-short.bin HTTP/1.1");
         assert_eq!(fs::read(&path).unwrap(), b"short", "the installed file stays until a good one replaces it");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn canceling_while_a_fetched_file_is_checked_leaves_nothing_behind() {
+        let dir = test_dir("cancel-check");
+        let table = [ModelFile { path: "a.bin", bytes: 5, sha256: "00" }];
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let release = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmodel").unwrap();
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let result = download_model_files(&dir, &table, &release, Arc::clone(&cancel), |progress| {
+            // All of it is here and its check is about to start.
+            if progress.step == DownloadStep::Checking {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        });
+        server.join().unwrap();
+        assert_eq!(result, Err(DOWNLOAD_CANCELLED.to_string()));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "the fetched file stayed on the disk");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_space_asked_for_covers_the_engine_and_the_model() {
+        let dir = test_dir("space");
+        let engine = 310_795_234;
+        let space = |rest| voice_runtime::install_space(engine, rest);
+        assert_eq!(missing_bytes(&dir, MODEL_FILES), required_model_bytes(), "nothing is installed");
+        assert!(space(missing_bytes(&dir, MODEL_FILES)) >= 3 * engine + required_model_bytes());
+        assert_eq!(space(0), 3 * engine, "an engine update with the model in place asks for its own room only");
+    }
+
+    #[test]
+    fn a_resumed_download_asks_only_for_the_room_it_still_needs() {
+        let dir = test_dir("resume-space");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("installed.bin"), [0; 50]).unwrap();
+        fs::write(dir.join("half.download"), [0; 60]).unwrap();
+        let table = [
+            ModelFile { path: "installed.bin", bytes: 50, sha256: "00" },
+            ModelFile { path: "half.bin", bytes: 100, sha256: "00" },
+            ModelFile { path: "absent.bin", bytes: 7, sha256: "00" },
+        ];
+        assert_eq!(missing_bytes(&dir, &table), 40 + 7);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_click_and_the_daily_check_together_start_one_download() {
+        for _ in 0..50 {
+            let state = Mutex::new(VoiceDownloadState::default());
+            let start = std::sync::Barrier::new(2);
+            let claim = || {
+                start.wait();
+                claim_download(&state, 1).unwrap().is_some()
+            };
+            let (click, check) = std::thread::scope(|threads| {
+                let other = threads.spawn(claim);
+                (claim(), other.join().unwrap())
+            });
+            assert!(click != check, "click started: {click}, check started: {check}");
+        }
     }
 
     #[test]

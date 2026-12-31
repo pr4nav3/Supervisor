@@ -19,6 +19,7 @@ use activity_normalize::normalize_title_text;
 
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 #[cfg(not(target_os = "windows"))]
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
@@ -93,6 +94,21 @@ pub fn current_activity_sample() -> Result<ActivitySample, String> {
     capture_foreground(capture_permissions(), idle_seconds())
 }
 
+/// For how many samples in a row the last real window in front has been gone while shell UI is
+/// in front.
+static GONE_SAMPLES: AtomicU32 = AtomicU32::new(0);
+
+/// Shell UI stands in for the window the user came from only while that window is there. Once
+/// it is closed or minimized the desktop is what is in front: YouTube closed must not go on
+/// counting, or bring a reminder. Three samples, because windows blink out during a switch.
+fn left_for_the_desktop(gone_samples: &AtomicU32, gone: bool) -> bool {
+    if !gone {
+        gone_samples.store(0, Ordering::Relaxed);
+        return false;
+    }
+    gone_samples.fetch_add(1, Ordering::Relaxed) >= 2
+}
+
 fn capture_foreground(
     permissions: CapturePermissions,
     idle_seconds: Option<f64>,
@@ -118,7 +134,7 @@ fn capture_foreground(
             Ok(window) => window,
             // macOS keeps an app in front with no window on screen: its last window closed,
             // everything minimized, or the desktop clicked. Like the Windows desktop, that is
-            // shell UI: the window the user came from keeps the time.
+            // shell UI: the window the user came from keeps the time, while it is there.
             #[cfg(target_os = "macos")]
             Err(_) => match crate::macos::frontmost_app() {
                 Some((process_id, name, process_path)) => active_win_pos_rs::ActiveWindow {
@@ -146,8 +162,7 @@ fn capture_foreground(
             use activity_normalize::{classify_macos_surface, ForegroundDisposition};
 
             if windowless {
-                sample.shell_surface = true;
-                return Ok(sample);
+                return Ok(shell_or_desktop(sample));
             }
             // Without Screen Recording the window list gives no titles; Accessibility does. A
             // browser's title always comes from its focused window: the window list puts a
@@ -165,15 +180,45 @@ fn capture_foreground(
                 ForegroundDisposition::NoSample => {
                     return Err("the login window is in front".to_string());
                 }
-                ForegroundDisposition::ShellSurface => sample.shell_surface = true,
+                ForegroundDisposition::ShellSurface => return Ok(shell_or_desktop(sample)),
                 ForegroundDisposition::Sample => {}
             }
-            if !sample.shell_surface && browser {
+            LAST_WINDOW.store(sample.window_id.parse().unwrap_or(0), Ordering::Relaxed);
+            GONE_SAMPLES.store(0, Ordering::Relaxed);
+            if browser {
                 sample.browser = Some(browser_macos::read_browser(sample.process_id));
             }
         }
 
         Ok(sample)
+    }
+}
+
+/// The last real window in front, by its number; 0 before there is one.
+#[cfg(target_os = "macos")]
+static LAST_WINDOW: AtomicU32 = AtomicU32::new(0);
+
+/// Shell UI, or an app with no window: it stands in for the window the user came from. Once that
+/// one is gone it is the desktop, which is Finder's.
+#[cfg(target_os = "macos")]
+fn shell_or_desktop(sample: ActivitySample) -> ActivitySample {
+    let last = LAST_WINDOW.load(Ordering::Relaxed);
+    let gone = last != 0 && !crate::macos::window_on_screen(last);
+    match crate::macos::core_services_dir() {
+        Some(dir) if left_for_the_desktop(&GONE_SAMPLES, gone) => sample_from_active_window(
+            active_win_pos_rs::ActiveWindow {
+                title: String::new(),
+                process_path: std::path::Path::new(dir).join("Finder.app"),
+                app_name: "Finder".to_string(),
+                window_id: "desktop".to_string(),
+                process_id: 0,
+                position: active_win_pos_rs::WindowPosition { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
+            },
+            sample.captured_at,
+            sample.permissions,
+            sample.idle_seconds,
+        ),
+        _ => ActivitySample { shell_surface: true, ..sample },
     }
 }
 

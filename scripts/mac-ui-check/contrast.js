@@ -78,6 +78,7 @@ const reached = {};
 const overflow = [];
 
 for (const [name, url, setup, w, h] of [...STATES, ...EXTRA]) {
+  localStorage.removeItem("practice.id"); // left by the state before, it would end this one's session on load
   const frame = document.createElement("iframe");
   frame.style.cssText = `position:fixed;left:0;top:0;width:${w || 920}px;height:${h || 760}px;border:0;z-index:9999;background:#fff`;
   document.body.appendChild(frame);

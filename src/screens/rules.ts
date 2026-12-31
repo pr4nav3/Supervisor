@@ -11,9 +11,10 @@ export let permanentRules: AppRule[] = [];
 export function setPermanentRules(value: AppRule[]): void {
   permanentRules = value;
 }
-/** What each rule's chip says, by `ruleKey`. A website and an app with the same name are one chip. */
-let ruleNames: Record<string, string> = {};
-export function setRuleNames(value: Record<string, string>): void {
+/** What each rule's chip says, by `ruleKey`; null until read. A website and an app with the same name
+ *  are one chip. */
+let ruleNames: Record<string, string> | null = null;
+export function setRuleNames(value: Record<string, string> | null): void {
   ruleNames = value;
 }
 export let ruleEditor: RuleEditor | null = null;
@@ -29,7 +30,7 @@ export function sameRule(a: AppRule, b: AppRule): boolean {
 const ruleKey = (rule: AppRule) => `${rule.target}:${rule.value.toLowerCase()}`;
 
 export function ruleName(rule: AppRule): string {
-  return ruleNames[ruleKey(rule)] ?? displayName(rule.target, rule.value, rule.value);
+  return ruleNames?.[ruleKey(rule)] ?? displayName(rule.target, rule.value, rule.value);
 }
 
 /** One chip: the rules that share a name, newest first. Behind it, each rule still works alone. */
@@ -221,7 +222,10 @@ export function ruleEditorInput(input: HTMLInputElement): void {
     editor.name = input.value;
     fillFromName(editor, before);
     paintRuleEditorLive();
-  } else if (input.id === "rule-site") {
+    return;
+  }
+  document.querySelector(".rule-editor-error")?.remove(); // the boxes aren't redrawn while typed in
+  if (input.id === "rule-site") {
     editor.site = input.value;
     editor.siteTouched = true;
     editor.siteOnTouched = true;
@@ -452,7 +456,7 @@ async function saveEditor(): Promise<boolean> {
   // A website or app another chip had moves to this one, and that chip may vanish: say so.
   const moved = permanentRules
     .filter((rule) => addedKeys.has(ruleKey(rule)) && !replaced.has(ruleKey(rule)) && ruleName(rule).toLowerCase() !== name.toLowerCase())
-    .map((rule) => `${rule.value} moved from ${ruleName(rule)} to ${name}`);
+    .map((rule) => `${rule.target === "app" ? displayName("app", rule.value, rule.value) : rule.value} moved from ${ruleName(rule)} to ${name}`);
   const refused = await saveRules(rules);
   if (refused) {
     showEditorError(editor, refused);
@@ -499,10 +503,12 @@ async function saveRules(next: AppRule[]): Promise<string> {
  *  dropped. Why it was refused, or "" once saved. */
 async function saveRuleNames(named: Record<string, string>): Promise<string> {
   const kept = new Set(permanentRules.map(ruleKey));
-  const names = Object.fromEntries(
-    Object.entries({ ...ruleNames, ...named }).filter(([key]) => kept.has(key)),
-  );
   try {
+    // The whole set is written: names that couldn't be read at launch are read first, not erased.
+    ruleNames ??= await invoke<Record<string, string>>("get_rule_names");
+    const names = Object.fromEntries(
+      Object.entries({ ...ruleNames, ...named }).filter(([key]) => kept.has(key)),
+    );
     ruleNames = await invoke<Record<string, string>>("set_rule_names", { names });
     return "";
   } catch (error) {

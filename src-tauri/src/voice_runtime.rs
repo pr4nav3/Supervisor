@@ -119,8 +119,11 @@ pub fn worker_command(root: &Path) -> Result<Command, String> {
     Ok(Command::new(executable))
 }
 
+/// `rest_bytes` is what the caller fetches after the engine, so a full disk is said before the
+/// first byte and not once the engine is in.
 pub fn install_runtime(
     root: &Path,
+    rest_bytes: u64,
     cancel: Arc<AtomicBool>,
     mut progress: impl FnMut(VoiceRuntimeDownloadProgress),
 ) -> Result<VoiceRuntimeStatus, String> {
@@ -128,8 +131,8 @@ pub fn install_runtime(
     if dev_worker_command().is_some() {
         return Ok(report_installed(current, &mut progress));
     }
-    // An installed runtime still checks the manifest, so a fixed zip for the same version
-    // (new sha) installs. Offline, keep what is installed.
+    // An installed runtime still checks the manifest, so a new zip installs. Offline, keep what
+    // is installed.
     if cancel.load(Ordering::SeqCst) {
         return Err(DOWNLOAD_CANCELLED.to_string());
     }
@@ -142,7 +145,7 @@ pub fn install_runtime(
     let asset = select_runtime_asset(&manifest, &target)?;
     // A corrupt install record is not an error here: the download below replaces it.
     if let Some((install, _)) = installed_runtime(root).ok().flatten() {
-        if install.version == manifest.version && install.archive_sha256 == asset.sha256 {
+        if same_engine(&install, &asset) {
             return Ok(report_installed(current, &mut progress));
         }
     }
@@ -153,7 +156,9 @@ pub fn install_runtime(
     // resumed into the new one (old bytes + new bytes fail the hash). Older partials go.
     remove_other_partials(&runtime_root(root), &archive_path);
     // The zip, then its unpacked copy (about twice the zip) beside it until the zip is removed.
-    crate::voice::ensure_free_space(root, asset.bytes.saturating_mul(3))?;
+    // A part kept from an earlier attempt already has its share.
+    let kept = file_bytes(&archive_path).min(asset.bytes);
+    crate::voice::ensure_free_space(root, install_space(asset.bytes, rest_bytes) - kept)?;
     let client = download_client()?;
     // A failed attempt leaves the partial zip for the next one to resume; a cancel removes it.
     fetch_file(&client, &asset.url, &archive_path, asset.bytes, &cancel, |downloaded| {
@@ -179,6 +184,21 @@ pub fn install_runtime(
     )?;
 
     Ok(status(root))
+}
+
+/// The zip decides, not the version: that one number covers every kind of computer, so it also
+/// moves when only another kind got a new engine.
+fn same_engine(install: &RuntimeInstall, asset: &RuntimeAsset) -> bool {
+    install.archive_sha256 == asset.sha256
+}
+
+pub(crate) fn install_space(archive_bytes: u64, rest_bytes: u64) -> u64 {
+    archive_bytes.saturating_mul(3).saturating_add(rest_bytes)
+}
+
+/// 0 when there is no such file.
+pub(crate) fn file_bytes(path: &Path) -> u64 {
+    fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
 }
 
 fn download_file(sha256: &str) -> String {
@@ -293,7 +313,7 @@ pub(crate) fn fetch_file(
     if cancel.load(Ordering::SeqCst) {
         return Err(DOWNLOAD_CANCELLED.to_string());
     }
-    let partial = fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    let partial = file_bytes(path);
     let mut start = range_start(partial, expected_bytes);
     let send = |start: Option<u64>| {
         let mut request = client.get(url);
@@ -949,6 +969,21 @@ new bytes!"
         assert!(executable.is_file());
         assert!(!archive.exists());
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_engine_list_with_a_new_number_and_the_same_zip_changes_nothing() {
+        let root = test_dir("same-zip");
+        fs::create_dir_all(&root).unwrap();
+        let archive = root.join("runtime.zip");
+        write_test_archive(&archive, &default_executable());
+        let mut asset = asset_for_archive(&archive);
+        install_archive(&root, &archive, "last-month", &runtime_target(), &asset, &AtomicBool::new(false)).unwrap();
+        let (install, _) = installed_runtime(&root).unwrap().unwrap();
+        assert!(same_engine(&install, &asset), "the same zip would be downloaded again");
+        asset.sha256 = "0".repeat(64);
+        assert!(!same_engine(&install, &asset), "a new zip would never arrive");
         let _ = fs::remove_dir_all(root);
     }
 

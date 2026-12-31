@@ -44,7 +44,7 @@ import {
 import {
   bindClipsControls, bindPhraseEditor, clipQueue, closeToneForms, leaveVoiceScreen, linesAction,
   newToneDraft, paintClipsPanel, phraseBank, phraseEditor, setCustomPhrases, setCustomPhraseSets,
-  setHiddenPhrases, setNewToneDraft, setPhraseEditor, setPhraseOverrides, toneDeleteArmed,
+  setHiddenPhrases, setLinesUnread, setNewToneDraft, setPhraseEditor, setPhraseOverrides, toneDeleteArmed,
   toneMenuOpen, toneRename,
 } from "./screens/lines";
 import {
@@ -52,7 +52,7 @@ import {
   dismissVoiceInfo, ensureSelectedVoice, fitVoiceCardNames, leaveRecording, modelDeleteOpen, normalizeStoredVoiceId,
   nudgeAudio, paintPlayingClip, paintVoiceLayer, recordedVoice, recordingOpen, refreshVoiceDownload,
   refreshVoiceStatus, renderVoiceDialogs, setModelDeleteOpen, setVoiceDeleteTargetId,
-  setVoiceDialog, voiceAction, voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload,
+  setVoiceDialog, stopClip, voiceAction, voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload,
   voiceError, voiceInfoId,
 } from "./screens/voice";
 import {
@@ -96,29 +96,52 @@ document.addEventListener("visibilitychange", () => {
 let historyHydrated = false;
 let paintedViewKey = "";
 
-/** The main window's own startup reads: history, rules and lines, and the practice or first run
- *  left over from last time. Settings come with the first snapshot. */
-async function loadMainState(): Promise<void> {
-  const [loadedHistory, loadedRules, loadedPhraseLibrary] = await Promise.all([
-    invoke<SessionSummary[]>("get_history"),
-    invoke<AppRule[]>("get_rules"),
-    invoke<PhraseLibraryState>("get_phrase_library"),
-  ]);
-  setHistory(loadedHistory);
-  setPermanentRules(loadedRules);
-  // Only the chips read these; without them each rule shows under its own name.
-  setRuleNames(await invoke<Record<string, string>>("get_rule_names").catch(() => ({})));
-  setCustomPhraseSets(loadedPhraseLibrary.custom_tones);
-  setHiddenPhrases(new Set(loadedPhraseLibrary.hidden_phrases));
+/** What couldn't be read at launch, as the banner names it. */
+const unread: string[] = [];
+
+/** Takes one launch read in. One that failed leaves the others alone. */
+function take<T>(read: PromiseSettledResult<T>, what: string, set: (value: T) => void): void {
+  if (read.status === "fulfilled") {
+    set(read.value);
+  } else {
+    console.error(read.reason);
+    unread.push(what);
+  }
+}
+
+function setPhraseLibrary(library: PhraseLibraryState): void {
+  setCustomPhraseSets(library.custom_tones);
+  setHiddenPhrases(new Set(library.hidden_phrases));
   // An edited line whose bundled original is gone (the old break-over set) stays the user's.
   const bundled = new Set(phraseBank.map((phrase) => phrase.id));
   setCustomPhrases([
-    ...loadedPhraseLibrary.custom_phrases,
-    ...loadedPhraseLibrary.phrase_overrides.filter((phrase) => !bundled.has(phrase.id)),
+    ...library.custom_phrases,
+    ...library.phrase_overrides.filter((phrase) => !bundled.has(phrase.id)),
   ]);
   setPhraseOverrides(Object.fromEntries(
-    loadedPhraseLibrary.phrase_overrides.filter((phrase) => bundled.has(phrase.id)).map((phrase) => [phrase.id, phrase]),
+    library.phrase_overrides.filter((phrase) => bundled.has(phrase.id)).map((phrase) => [phrase.id, phrase]),
   ));
+}
+
+/** The main window's own startup reads: history, rules, lines and names, and the practice or first run
+ *  left over from last time. Settings come with the first snapshot. */
+async function loadMainState(): Promise<void> {
+  const [loadedHistory, loadedRules, loadedRuleNames, loadedLibrary, loadedSiteNames, loadedAppNames] = await Promise.allSettled([
+    invoke<SessionSummary[]>("get_history"),
+    invoke<AppRule[]>("get_rules"),
+    invoke<Record<string, string>>("get_rule_names"),
+    invoke<PhraseLibraryState>("get_phrase_library"),
+    invoke<Record<string, string>>("get_site_names"),
+    invoke<Record<string, string>>("get_app_names"),
+  ]);
+  take(loadedHistory, "your past sessions", setHistory);
+  take(loadedRules, "your distractions", setPermanentRules);
+  // Only the chips read these; without them each rule shows under its own name.
+  take(loadedRuleNames, "your names for distractions", setRuleNames);
+  take(loadedLibrary, "your lines", setPhraseLibrary);
+  setLinesUnread(loadedLibrary.status === "rejected");
+  take(loadedSiteNames, "your names for websites", setSiteNames);
+  take(loadedAppNames, "your names for apps", setAppNames);
   // Every past session is known, except the newest one no report was ever offered for: a
   // session ended by quitting, or finished while the window was away, is offered on launch.
   const offered = Number(localStorage.getItem("review.lastOffered") ?? "0");
@@ -154,31 +177,20 @@ async function loadMainState(): Promise<void> {
       await discardPractice(stalePractice);
     })();
   }
-  // The first launch opens the first run; after that it waits on Home's Getting started line.
-  if (history.length === 0 && localStorage.getItem(FIRST_RUN_KEY) !== "1") {
+  // The first launch opens the first run; after that it waits on Home's Getting started line. With
+  // history off there are no sessions either, but the lines can't be read, so that is not one.
+  const read = [loadedHistory, loadedLibrary].every(({ status }) => status === "fulfilled");
+  if (read && history.length === 0 && localStorage.getItem(FIRST_RUN_KEY) !== "1") {
     setFirstRunOpen(true);
   }
 }
 
 async function init(): Promise<void> {
   render();
-  try {
-    // The timer window reads only the names it shows for what is in front; its settings come
-    // with each snapshot, and the rest is the main window's.
-    const [[loadedSiteNames, loadedAppNames]] = await Promise.all([
-      Promise.all([
-        invoke<Record<string, string>>("get_site_names"),
-        invoke<Record<string, string>>("get_app_names"),
-      ]),
-      appView === "main" ? loadMainState() : null,
-    ]);
-    setSiteNames(loadedSiteNames);
-    setAppNames(loadedAppNames);
-  } catch (error) {
-    setLastError(errorText(error));
-  }
-
+  // The timer window reads nothing of its own: each snapshot brings its settings, and what the
+  // window in front is called now.
   if (appView === "main") {
+    await loadMainState().catch(showFailure);
     await listen<WebcamFrame>("webcam-frame", (event) => {
       applyWebcamFrame(event.payload);
     });
@@ -227,6 +239,7 @@ async function init(): Promise<void> {
       if (event.payload === "stop") {
         nudgeAudio.pause();
       } else {
+        stopClip();
         nudgeAudio.currentTime = 0;
         void nudgeAudio.play().then(() => announceNudge(true)).catch(() => announceNudge(false));
       }
@@ -247,6 +260,10 @@ async function init(): Promise<void> {
   }
 
   if (appView === "main") {
+    // With history off, the storage notice already says why.
+    if (unread.length && snapshot?.storage_notice?.kind !== "off") {
+      setLastError(`Supervisor couldn't read ${new Intl.ListFormat("en").format(unread)}. Restart it to try again.`);
+    }
     // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
     // with its data. That is the first frame worth showing.
     void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).catch(showFailure).then(() => {
@@ -269,10 +286,12 @@ function windowPainted(): void {
  *  the frame just drawn is on the screen. Animation frames can't tell when that is (out of sight
  *  they run ahead of the frames reaching the screen), so the brand heading, new in every render,
  *  carries `elementtiming`: its entry comes once the frame it is in has been presented. Without
- *  element timing (WebKit), the next animation frame. */
+ *  element timing (WebKit), the next animation frame, or a moment later: out of sight there may
+ *  be none. */
 function showOnceOnScreen(): void {
   if (!PerformanceObserver.supportedEntryTypes.includes("element")) {
     requestAnimationFrame(windowPainted);
+    setTimeout(windowPainted, 50);
     return;
   }
   new PerformanceObserver((list, observer) => {
@@ -390,6 +409,12 @@ export async function refreshSnapshotNow(): Promise<void> {
 
 function closeTopLayer(): void {
   clearLastError();
+  // Quit can be chosen from the tray over anything, so its question is on top (renderModalLayer).
+  if (quitConfirmOpen) {
+    setQuitConfirmOpen(false);
+    paintModalLayer();
+    return;
+  }
   if (voiceBusy === "download-model" && ["complete", "cancelling", "error"].includes(voiceDownload?.phase ?? "")) {
     dismissDownloadModal();
     return;
@@ -443,11 +468,6 @@ function closeTopLayer(): void {
     paintVoiceLayer();
     return;
   }
-  if (quitConfirmOpen) {
-    setQuitConfirmOpen(false);
-    paintModalLayer();
-    return;
-  }
   if (historyConfirm) {
     setHistoryConfirm(null);
     paintModalLayer();
@@ -487,13 +507,14 @@ function closeTopLayer(): void {
     render();
     return;
   }
-  if (sessionReview) {
+  // Both are kept for when History is opened again: Escape on another tab isn't about them.
+  if (activeTab === "history" && sessionReview) {
     // Like Ask me later: nothing saved.
     setSessionReview(null);
     paintReviewLayer();
     return;
   }
-  if (historyView === "report" || historyView === "trends") {
+  if (activeTab === "history" && (historyView === "report" || historyView === "trends")) {
     setHistoryView("list");
     setSessionReport(null);
     setHistoryConfirm(null);
@@ -536,6 +557,7 @@ export function editorIsOpen(): boolean {
     sessionRulesOpen ||
     ruleEditor !== null ||
     appEdit !== null ||
+    shareOpen ||
     phraseEditor !== null ||
     newToneDraft !== null ||
     toneRename !== null ||
@@ -694,6 +716,8 @@ export function render(): void {
     return;
   }
 
+  // With history off, the storage notice says why nothing can be read from it.
+  const error = snapshot?.storage_notice?.kind === "off" && lastError.startsWith("History is off") ? "" : lastError;
   // The eye outlives the redraw: a new one would drop its blink and the way it was looking.
   const eye = document.querySelector(".brand-eye");
   app.innerHTML = `
@@ -714,7 +738,7 @@ export function render(): void {
         ${tabButton("history", "History")}
       </nav>
 
-      ${lastError ? `<section class="notice" id="last-error" role="alert">${escapeHtml(lastError)}</section>` : ""}
+      ${error ? `<section class="notice" id="last-error" role="alert">${escapeHtml(error)}</section>` : ""}
       ${renderStorageNotice(snapshot?.storage_notice ?? null)}
       ${voiceError && activeTab === "settings" ? `<section class="notice">${escapeHtml(voiceError)}</section>` : ""}
 

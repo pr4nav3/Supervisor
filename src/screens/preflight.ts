@@ -185,6 +185,7 @@ export function bindPreflight(root: ParentNode): void {
 
   root.querySelector<HTMLSelectElement>("#preflight-voice")?.addEventListener("change", (event) => {
     draft.voiceId = (event.target as HTMLSelectElement).value;
+    paintPreflightLayer(); // the notice above Start is about the voice picked
     void updateSelectedVoice(draft.voiceId);
   });
 }
@@ -285,6 +286,7 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
 
   if (action === "open-voice-from-start") {
     preflightOpen = false;
+    setRuleEditor(null);
     setClipsVoiceId(draft.voiceId);
     setActiveTab("settings");
     setSettingsView("voice");
