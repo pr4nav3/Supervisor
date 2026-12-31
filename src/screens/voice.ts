@@ -14,7 +14,7 @@ import { activeTab, draft, setSettings, settingsView, theme } from "../core/stat
 import { paintSlot, render } from "../core/shell";
 import {
   clearFailedQueue, clipQueue, closeToneForms, effectivePhrases, FIRST_CLIP_SECONDS, MOMENTS,
-  NEXT_CLIP_SECONDS, phraseEditor, phraseToneOrder, renderLinePopup, renderNewPersonalityModal,
+  newToneDraft, NEXT_CLIP_SECONDS, phraseEditor, phraseToneOrder, renderLinePopup, renderNewPersonalityModal,
   renderVoiceLinesArea, toneLabel, toneOrder,
 } from "./lines";
 import { paintModalLayer } from "./history";
@@ -96,6 +96,10 @@ let recordingDiscardAsked = false;
 let recordingState: RecordingState = "idle";
 let recordingError = "";
 export let recordedVoice: RecordedVoice | null = null;
+/** The name typed before Re-record, for the next recording. */
+let recordingName = "";
+/** Asked for and not answered yet: macOS can take as long as its question stays up. */
+let microphoneOpening = false;
 let recordingTickId: number | undefined;
 let recordingStartedAtMs: number | null = null;
 export let voiceError = "";
@@ -120,6 +124,28 @@ function voiceLayoutKey(status: VoiceBackendStatus | null): string {
   ].join("|");
 }
 
+let memoryTimer: number | undefined;
+
+/** Memory is freed outside the app: while the lack of it blocks Generate, the open Voice page reads
+ *  it again every few seconds. */
+function watchMemory(): void {
+  clearTimeout(memoryTimer);
+  if (!ramGenerationLocked()) {
+    return;
+  }
+  memoryTimer = window.setTimeout(() => {
+    if (activeTab !== "settings" || settingsView !== "voice") {
+      return; // opening the page reads it again
+    }
+    // These two popups hold typing or a choice only their fields know: a redraw would drop it.
+    if (voiceInfoId || newToneDraft !== null) {
+      watchMemory();
+    } else {
+      void refreshVoiceStatus();
+    }
+  }, 5000);
+}
+
 export async function refreshVoiceStatus(shouldRender = true): Promise<void> {
   const before = voiceLayoutKey(voiceBackend);
   try {
@@ -129,6 +155,7 @@ export async function refreshVoiceStatus(shouldRender = true): Promise<void> {
   } catch (error) {
     voiceError = errorText(error);
   }
+  watchMemory();
 
   if (!shouldRender) {
     return;
@@ -301,6 +328,7 @@ function renderVoiceHelpModal(): string {
 
 function renderModelInfoModal(): string {
   const model = voiceBackend?.model;
+  const program = voiceBackend?.runtime.installed_bytes;
   const installed = modelInstalled();
   const busy = voiceBusy !== null || ["checking", "downloading", "cancelling"].includes(voiceDownload?.phase ?? "");
   return modal("voice-popup", "model-info-title", `
@@ -311,7 +339,7 @@ function renderModelInfoModal(): string {
           </div>
           <button class="small-button" type="button" data-action="close-model-info">Close</button>
         </div>
-        ${installed && model ? `<p>Takes up ${escapeHtml(formatBytes(model.installed_bytes))} on disk.</p>` : ""}
+        ${installed && model && program ? `<p>Takes up ${escapeHtml(formatBytes(model.installed_bytes + program))} on disk.</p>` : ""}
         <p>${
           installed && voiceDownload?.phase === "complete" && voiceDownload.up_to_date
             ? "Up to date: nothing to download. It only runs while lines are being generated."
@@ -404,7 +432,7 @@ export function renderVoiceDialogs(): string {
     ${showVoiceDialog && voiceDialog === "voice-help" ? renderVoiceHelpModal() : ""}
     ${showVoiceDialog && phraseEditor && !voiceDeleteTargetId ? renderLinePopup() : ""}
     ${showVoiceDialog && !phraseEditor ? renderNewPersonalityModal() : ""}
-    ${voiceBusy && !clipQueue ? renderVoiceBusyModal() : ""}
+    ${voiceBusy && clipQueue?.phase !== "working" ? renderVoiceBusyModal() : ""}
   `;
 }
 
@@ -846,6 +874,7 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
 
 function openRecordingDialog(): void {
   dismissVoiceInfo();
+  recordingName = "";
   recordingOpen = true;
   recordingDiscardAsked = false;
   recordingState = recordedVoice ? "recorded" : "idle";
@@ -854,9 +883,11 @@ function openRecordingDialog(): void {
 }
 
 async function closeRecordingDialog(): Promise<void> {
+  // Closed first: a microphone still opening finds it so, and is stopped (startVoiceRecording).
+  recordingOpen = false;
+  paintVoiceLayer();
   await stopVoiceRecording(false);
   await clearVoiceRecording();
-  recordingOpen = false;
   recordingState = "idle";
   recordingError = "";
   resetRecordedVoice();
@@ -881,9 +912,18 @@ async function startVoiceRecording(): Promise<void> {
 
   resetRecordedVoice();
   recordingError = "";
+  // The microphone would take what is playing into the new voice.
+  stopClip();
+  nudgeAudio?.pause();
 
+  microphoneOpening = true;
   try {
     const recording = await invoke<VoiceRecordingSnapshot>("start_voice_recording");
+    // macOS asks about the microphone first, and the dialog can close before the answer.
+    if (!recordingOpen) {
+      await clearVoiceRecording();
+      return;
+    }
     applyRecordingSnapshot(recording);
     if (recording.phase === "recording" && recordingTickId === undefined) {
       recordingTickId = window.setInterval(paintRecordingClock, 500);
@@ -891,6 +931,8 @@ async function startVoiceRecording(): Promise<void> {
   } catch (error) {
     recordingState = "error";
     recordingError = errorText(error);
+  } finally {
+    microphoneOpening = false;
   }
 
   paintVoiceLayer();
@@ -941,6 +983,7 @@ async function saveRecordedVoice(): Promise<void> {
     upsertProfile(saved);
     await refreshVoiceStatus(false);
     clipsVoiceId = voiceOptionId(saved.profile_id);
+    clipsVoiceTouched = true;
     await clearVoiceRecording();
     resetRecordedVoice();
     recordingOpen = false;
@@ -1080,7 +1123,7 @@ function applyRecordingSnapshot(recording: VoiceRecordingSnapshot): void {
       path: recording.path,
       bytes: recording.bytes,
       seconds: recording.duration_seconds,
-      name: recordedVoice?.name || defaultVoiceName(),
+      name: recordingName || defaultVoiceName(),
     };
   }
 }
@@ -1108,7 +1151,7 @@ export const MINI_ORB = `<span class="mini-orb" aria-hidden="true"><i></i><i></i
  *  before its audio loads, so a card is drawn once with its voice row sized for that line. */
 export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMoment): Promise<boolean> {
   // Never into a recording: the microphone would take the line into the new voice.
-  const playing = recordingState === "recording" ? null : clip;
+  const playing = recordingState === "recording" || (microphoneOpening && recordingOpen) ? null : clip;
   const phrase = playing && effectivePhrases().find((item) => clipBelongsToPhrase(playing, item.id));
   const chosen = { voice: selectedVoice().name, line: phrase?.text ?? "", moment, turn: ++lineTurn };
   if (playing) {
@@ -1116,6 +1159,7 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     nudgeAudio?.pause();
     // One voice at a time: a recording being listened back to stops for the line.
     voicePreviewAudio?.pause();
+    stopClip();
     lastNudgeVoice = chosen;
   }
   void emit("nudge-voice", { speaking: false, pending: true, ...chosen } satisfies NudgeVoice);
@@ -1139,6 +1183,7 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     };
     audio.addEventListener("ended", ended);
     audio.addEventListener("pause", ended);
+    stopClip(); // one pressed while this line loaded
     await audio.play();
     announceNudge(true);
     voiceError = "";
@@ -1216,12 +1261,15 @@ export function clipBelongsToPhrase(clip: VoiceClipSummary, phraseId: string): b
   return clip.phrase_id === phraseId;
 }
 
-/** The clip a play button started, so that button shows the speaking orb; a second click stops it. */
+/** The clip a play button started, so that button shows the speaking orb; a second click stops it.
+ *  Its audio is apart from a reminder's, which goes on being the one its card stops or replays. */
 let playingClipPath: string | null = null;
+let clipAudio: HTMLAudioElement | null = null;
 
 async function playClip(path: string): Promise<void> {
-  if (path === playingClipPath && nudgeAudio && !nudgeAudio.paused) {
-    nudgeAudio.pause();
+  const wasPlaying = path === playingClipPath;
+  stopClip();
+  if (wasPlaying) {
     return;
   }
   try {
@@ -1230,16 +1278,15 @@ async function playClip(path: string): Promise<void> {
     nudgeAudio?.pause();
     const url = clipAssetUrl(path);
     const audio = new Audio(url);
-    nudgeAudio = audio;
+    clipAudio = audio;
     audio.preload = "auto";
     audio.volume = await playVolume(url);
-    if (nudgeAudio !== audio) {
+    if (clipAudio !== audio) {
       return; // another line was started meanwhile
     }
     const done = () => {
-      if (playingClipPath === path && nudgeAudio === audio) {
-        playingClipPath = null;
-        paintPlayingClip();
+      if (clipAudio === audio) {
+        stopClip();
       }
     };
     audio.addEventListener("ended", done);
@@ -1263,8 +1310,11 @@ async function playClip(path: string): Promise<void> {
  *  does not play on past the step, tab or page it was on. A reminder is not a play button's
  *  line, so it plays on. */
 export function stopClip(): void {
+  clipAudio?.pause();
+  clipAudio = null;
   if (playingClipPath) {
-    nudgeAudio?.pause();
+    playingClipPath = null;
+    paintPlayingClip();
   }
 }
 
@@ -1272,6 +1322,9 @@ export function stopClip(): void {
  *  replace a .wav while this window still has it open. */
 export function releaseAudio(): void {
   stopVoicePreview();
+  const clip = clipAudio;
+  stopClip();
+  clip?.removeAttribute("src");
   nudgeAudio?.pause();
   nudgeAudio?.removeAttribute("src");
 }
@@ -1570,6 +1623,7 @@ async function toggleVoicePreview(): Promise<void> {
     return;
   }
   nudgeAudio?.pause();
+  stopClip();
   const audio = ensureVoicePreviewAudio(path);
   try {
     if (audio.paused) {
@@ -1583,7 +1637,8 @@ async function toggleVoicePreview(): Promise<void> {
     voiceError = "";
     paintVoicePreview();
   } catch (error) {
-    if (voicePreviewAudio !== audio) {
+    // Paused before it began, by a second press or a reminder: not a failure.
+    if (voicePreviewAudio !== audio || (error instanceof DOMException && error.name === "AbortError")) {
       return;
     }
     voiceError = "Could not play the line.";
@@ -1842,8 +1897,12 @@ export function cleanSlug(value: string): string {
 }
 
 function defaultVoiceName(): string {
-  const count = voiceBackend?.profiles.length ?? 0;
-  return `Voice ${count + 1}`;
+  const taken = new Set(voiceBackend?.profiles.map((profile) => profile.display_name.toLowerCase()) ?? []);
+  let number = 1;
+  while (taken.has(`voice ${number}`)) {
+    number += 1;
+  }
+  return `Voice ${number}`;
 }
 
 function recordingDurationSeconds(): number {
@@ -2035,6 +2094,7 @@ export async function voiceAction(action: string, source?: HTMLElement): Promise
   }
 
   if (action === "rerecord-voice") {
+    recordingName = recordedVoice?.name ?? "";
     resetRecordedVoice();
     await clearVoiceRecording();
     await startVoiceRecording();

@@ -155,6 +155,11 @@ function moveFirstRun(by: number): void {
     localStorage.setItem(FIRST_RUN_KEY, "1");
   }
   paintFirstRun();
+  // A repaint keeps the scroll; this is another step.
+  const panel = document.querySelector(".first-run-panel");
+  if (panel) {
+    panel.scrollTop = 0;
+  }
 }
 
 export function paintFirstRun(): void {

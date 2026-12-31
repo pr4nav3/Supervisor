@@ -309,6 +309,8 @@ export interface VoiceModelStatus {
 
 interface VoiceRuntimeStatus {
   installed: boolean;
+  /** The program's size on disk, null until it is counted. */
+  installed_bytes: number | null;
 }
 
 interface VoiceSystemInfo {

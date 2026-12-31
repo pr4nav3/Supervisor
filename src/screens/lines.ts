@@ -5,8 +5,8 @@ import type {
   VoiceProfileSummary, VoiceTone,
 } from "../core/types";
 import { formatQueueTime } from "../core/format";
-import { appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
-import { activeTab, settingsView } from "../core/state";
+import { afterPointer, appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
+import { activeTab, draft, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
   bumpClipAsset, canEditPhrases, cleanSlug, clipBelongsToPhrase, clipForPhrase, clipForPhraseId,
@@ -47,6 +47,12 @@ let hiddenPhrases = new Set<string>();
 export function setHiddenPhrases(value: Set<string>): void {
   hiddenPhrases = value;
 }
+/** The saved lines couldn't be read at launch. A save writes the whole set, so one now would
+ *  erase them. */
+let linesUnread = false;
+export function setLinesUnread(value: boolean): void {
+  linesUnread = value;
+}
 /** The personality forms under the cards: a rename, a delete awaiting its confirm, a new name. */
 export let toneRename: { from: VoiceTone; value: string } | null = null;
 export let toneDeleteArmed: VoiceTone | null = null;
@@ -85,8 +91,8 @@ export function paintClipsPanel(): void {
   }
 }
 
-/** After a line or personality change: the lines panel and any open voice dialog. Voice cards don't show
- *  lines, so the rest of the page stays; an error shows above the page, so it needs the page. */
+/** After a personality's form closes with nothing changed: the lines panel and any open voice dialog.
+ *  A change needs the page: the voice cards say how many lines are ready. */
 function paintLines(): void {
   if (voiceError) {
     render();
@@ -473,11 +479,12 @@ export function closeToneForms(): void {
 window.addEventListener("pointerdown", (event) => {
   if (toneMenuOpen && !(event.target as Element | null)?.closest(".personality-own")) {
     toneMenuOpen = false;
-    paintClipsPanel();
+    afterPointer(paintClipsPanel);
   }
 });
 
 export function leaveVoiceScreen(): void {
+  closeToneForms(); // left open, one would hold back redraws and reports on every page
   if (clipQueue?.phase === "working") {
     clipQueue.stopAfter = true;
     showFeedback("Generating stops after this line. Come back to the Voice page to continue.", 5000);
@@ -492,6 +499,10 @@ export function leaveVoiceScreen(): void {
 /** Edits the line library and saves it. A failed save puts the library back and
  *  says why; an open popup keeps what was typed. */
 async function editLibrary(mutate: () => void): Promise<boolean> {
+  if (linesUnread) {
+    showProblem("Your lines couldn't be read, so they can't be changed yet. Restart Supervisor to try again.");
+    return false;
+  }
   const backup = {
     customPhrases: customPhrases.map((phrase) => ({ ...phrase })),
     customPhraseSets: [...customPhraseSets],
@@ -565,7 +576,7 @@ async function saveLine(regenerate: boolean): Promise<void> {
   if (existing && existing.text !== text) {
     await dropLineAudio(id);
   }
-  paintLines();
+  render();
   if (regenerate) {
     reopenLineAfterQueue = id;
     if (!(await runClipQueue([id]))) {
@@ -637,7 +648,7 @@ async function deletePhrase(phraseId: string): Promise<void> {
     return;
   }
   phraseEditor = null;
-  paintLines();
+  render();
   showFeedback("Line deleted");
 }
 
@@ -735,7 +746,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
       pickVoice(now);
     } else {
       showFeedback(
-        now.source === "custom" && now.selectable
+        now.source === "custom" && now.selectable && now.id !== draft.voiceId
           ? `${now.name} is ready to select`
           : finished.phraseIds.length === 1
             ? "Line ready"
@@ -760,6 +771,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
 async function setVoiceTone(voice: VoiceOption, tone: VoiceTone): Promise<void> {
   const profile = voice.profile;
   if (!profile) {
+    render(); // the New personality popup has closed all the same
     return;
   }
   try {
@@ -787,12 +799,12 @@ async function renameTone(): Promise<void> {
     return;
   }
   const next = edit.value.trim().slice(0, 80);
-  if (sameTone(next, edit.from)) {
+  if (next === edit.from) {
     toneRename = null;
     paintLines();
     return;
   }
-  const problem = toneNameProblem(next);
+  const problem = sameTone(next, edit.from) ? null : toneNameProblem(next); // only its capitals
   if (problem) {
     showProblem(problem);
     return;

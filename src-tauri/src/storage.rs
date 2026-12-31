@@ -1132,7 +1132,7 @@ impl SessionStorage {
         Ok((initialized || !stored.is_empty()).then_some(stored))
     }
 
-    fn read_rules(&self) -> Result<Vec<AppRule>, String> {
+    pub fn read_rules(&self) -> Result<Vec<AppRule>, String> {
         let mut stmt = self
             .conn
             .prepare("SELECT target, value FROM rule ORDER BY id ASC")

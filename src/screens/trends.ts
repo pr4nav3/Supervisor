@@ -5,7 +5,7 @@ import {
   medianOf, parseDayKey, smartBarHeight,
 } from "../core/format";
 import { appView, attr, errorText, escapeHtml } from "../core/dom";
-import { activeTab, setLastError } from "../core/state";
+import { activeTab, setReadError } from "../core/state";
 import { render } from "../core/shell";
 import { historyView, pendingAnimations, takeAnimation } from "./history";
 
@@ -360,6 +360,7 @@ function renderTrendLine(
 
 /** Every week and month since the first session, for Trends; it pages through them itself. */
 export async function refreshTrendPeriods(): Promise<void> {
+  setReadError("periods", "");
   try {
     const [week, month] = await Promise.all([
       invoke<TrendPeriod[]>("get_trend_periods", { unit: "week" }),
@@ -367,16 +368,16 @@ export async function refreshTrendPeriods(): Promise<void> {
     ]);
     trendPeriods = { week, month };
   } catch (error) {
-    setLastError(errorText(error));
+    setReadError("periods", errorText(error));
   }
 }
 
 export async function refreshTrends(shouldRender = true): Promise<void> {
+  setReadError("trends", "");
   try {
     trends = await invoke<TrendsData>("get_trends");
-    setLastError("");
   } catch (error) {
-    setLastError(errorText(error));
+    setReadError("trends", errorText(error));
   }
   trendsLoaded = true;
   // A finished session changes the open Trends page too.
