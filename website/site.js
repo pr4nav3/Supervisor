@@ -128,6 +128,13 @@
   function runFan() { clearInterval(fanTimer); if (!reduce) fanTimer = setInterval(function () { if (!audio && first.classList.contains("in")) fanNext(); }, 3800); }
   /* a hidden tab gets no frames, so the hand waits for it to come back */
   document.addEventListener("visibilitychange", function () { if (document.hidden) clearInterval(fanTimer); else runFan(); });
+  /* a card that slips away between press and release, as the hand changes, still gets the click; Chrome puts a finger's click up to 15px from the finger */
+  var pressed = null;
+  document.addEventListener("pointerdown", function (e) { pressed = e; }, true);
+  document.addEventListener("click", function (e) {
+    var p = pressed, c = p && p.target.closest(".fcard"); pressed = null;
+    if (c && !c.contains(e.target) && Math.hypot(e.clientX - p.clientX, e.clientY - p.clientY) < 30) { e.stopPropagation(); c.click(); }
+  }, true);
   layoutFan(); runFan();
 
   /* ---- 2 · the demo ---- */

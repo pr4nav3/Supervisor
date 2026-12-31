@@ -465,7 +465,8 @@ button.orb:active .orb-core {
   .fcard .tag > span:not(.p) { opacity: 0.8; }
   /* the personality: a chip in the inner colour with ink text and the orb's shadow, the button-on-a-card rule; it matches the orb in every theme */
   .fcard .tag .p { padding: 8px 14px; border: var(--border); border-radius: 6px; background: var(--sv-panel); color: var(--sv-ink); box-shadow: 3px 3px 0 var(--sv-shadow-color); font: 750 1.2rem/1 var(--font-sans); letter-spacing: -0.01em; text-transform: none; }
-  .fcard .quote { align-self: center; font-size: 1.6rem; font-weight: 750; letter-spacing: -0.03em; line-height: 1.08; }
+  /* a press on the words is a press on the card: they are written anew as it comes to the front, and a pressed word that is gone gives no click */
+  .fcard .quote { pointer-events: none; align-self: center; font-size: 1.6rem; font-weight: 750; letter-spacing: -0.03em; line-height: 1.08; }
   .fcard .foot { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
   .fcard .foot .wave { height: 30px; }
   .fcard .foot .wave i { background: currentColor; opacity: 0.45; }
