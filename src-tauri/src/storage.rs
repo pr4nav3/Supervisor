@@ -1726,12 +1726,7 @@ impl SessionStorage {
         ).optional().map_err(|error| error.to_string())?;
         match ended_at {
             Some(None) => Err("Stop the session before deleting it.".to_string()),
-            Some(Some(_)) => {
-                self.conn
-                    .execute("DELETE FROM session WHERE id = ?1", [id])
-                    .map_err(|error| error.to_string())?;
-                Ok(())
-            }
+            Some(Some(_)) => self.delete_waiting(id),
             None => Ok(()),
         }
     }
@@ -1749,7 +1744,7 @@ impl SessionStorage {
             .map_err(|error| error.to_string())
     }
 
-    /// Deletes a session that ended but whose end could not be saved.
+    /// Deletes a session whatever its row says: one that ended may still look open, its end unsaved.
     pub fn delete_waiting(&self, id: u64) -> Result<(), String> {
         self.conn.execute("DELETE FROM session WHERE id = ?1", [id]).map_err(|error| error.to_string())?;
         Ok(())
