@@ -942,6 +942,47 @@ def card_buttons(mac):
             close("Neutral")
 
 
+def card_leaves_all(mac):
+    """A click on the card while the main window is minimized, or the user's app is in full screen:
+    a window of ours that comes up then takes them out of their app altogether."""
+    def minimized():
+        bring_forward(mac)
+        mac.script(f'tell application "System Events" to tell (first process whose bundle identifier is "{IDENTIFIER}") '
+                   'to set value of attribute "AXMinimized" of (first window whose name is "Supervisor") to true')
+        mac.wait("the main window minimized", lambda: mac.main_window() is None, 10)
+        open_stage(mac)
+
+    def full():
+        open_stage(mac, "full")
+        full_screen(mac, "Neutral")
+
+    def click(ready, action, done):
+        def test():
+            mac.start_session(STAGE)
+            ready()
+            card_up(mac, "Neutral")
+            clicked(mac, action, "the click taken", done)
+            # Long enough for a change of Space, which macOS animates.
+            time.sleep(3)
+            equal(mac.main_window(), None, "the main window after the click")
+            equal(mac.front(), "Neutral", "the app in front after the click")
+            if ready is full:
+                full_screen(mac, "Neutral")
+            return "nothing of ours came up"
+        return test
+
+    def put_back():
+        mac.end_session()
+        close("Neutral")
+        time.sleep(3)
+        bring_forward(mac)
+    for state, ready in (("the main window minimized", minimized), ("their app in full screen", full)):
+        for button, action, done in (
+                ("Back to my task", "dismiss-distraction", lambda: mac.text(".interrupt-alert h2", "overlay") is None),
+                ("Allow once", "allow-session", lambda: mac.session()["exceptions"])):
+            mac.check(f"a click on {button} with {state} brings nothing else up", click(ready, action, done), put_back)
+
+
 def card_reached(mac):
     """The card leaves the keyboard alone, and must still be there for somebody who goes to it."""
     def card():
@@ -1424,7 +1465,7 @@ def quits_clean(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached,
+    "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,

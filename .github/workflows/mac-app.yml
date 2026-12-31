@@ -83,9 +83,9 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean }
-          - { os: macos-15, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean }
-          - { os: macos-26, app: after, accessibility: granted, scenarios: launch first_moments card_buttons desktop_clicked quitting }
+          - { os: macos-26, app: card, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean }
+          - { os: macos-15, app: card, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean }
+          - { os: macos-26, app: after, accessibility: granted, scenarios: launch first_moments card_buttons card_leaves_all desktop_clicked quitting }
           - { os: macos-26, app: nofix, accessibility: granted, scenarios: launch first_moments }
           - { os: macos-26, app: timed, accessibility: granted, scenarios: launch card_over_full_screen }
     runs-on: ${{ matrix.os }}
@@ -136,10 +136,10 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean desktop_clicked quitting }
-          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: card_buttons card_reached desktop_clicked quitting }
-          - { os: macos-26-intel, app: card, accessibility: granted, scenarios: card_buttons card_reached corner_timer quits_clean }
-          - { os: macos-26-intel, app: after, accessibility: granted, scenarios: card_buttons card_reached }
+          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean desktop_clicked quitting }
+          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached desktop_clicked quitting }
+          - { os: macos-26-intel, app: card, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached corner_timer quits_clean }
+          - { os: macos-26-intel, app: after, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: *drive
