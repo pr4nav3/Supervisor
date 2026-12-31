@@ -48,7 +48,12 @@ globalThis.localStorage.getItem = (key) => (key === "review.lastOffered" ? "1" :
 
 /** The window's own key listeners, so a test can press Escape. */
 const keydown = [];
-globalThis.addEventListener = (type, listener) => type === "keydown" && keydown.push(listener);
+/** Everything the window listens for, by name, so a test can press and release. */
+const heard = {};
+globalThis.addEventListener = (type, listener) => {
+  (heard[type] ??= []).push(listener);
+  if (type === "keydown") keydown.push(listener);
+};
 
 /** The page's own click listeners, so a test can click a tab. */
 const clicked = [];
@@ -101,6 +106,76 @@ async function runSession(id) {
   await main.refreshSnapshotNow();
   backend.stop_session();
 }
+
+/** A session on screen; the next reading is `change` on top of it, and draws the page again. */
+async function reading(current) {
+  backend.get_session_snapshot = () => ({ current, settings, storage_notice: null });
+  await main.refreshSnapshotNow();
+  await settle();
+}
+const does = (type, event = {}) => heard[type].forEach((listener) => listener({ target: { closest: () => null }, ...event }));
+
+test("a button held while a reading changes the page is still there for its click", async () => {
+  state.setActiveTab("session");
+  const mouse = { button: 0 }, space = { key: " " };
+  try {
+    for (const [down, up] of [
+      [["pointerdown", mouse], ["pointerup", mouse]],
+      [["pointerdown", mouse], ["pointercancel"]],
+      [["pointerdown", mouse], ["blur"]],
+      [["keydown", space], ["keyup", space]],
+    ]) {
+      await reading(running(70));
+      dom.app.innerHTML = "the page pressed on";
+      does(...down);
+      await reading({ ...running(70), goal: "Read on" });
+      assert.equal(dom.app.innerHTML, "the page pressed on", `redrawn between ${down[0]} and ${up[0]}`);
+      does(...up);
+      assert.equal(dom.app.innerHTML, "the page pressed on", `redrawn at ${up[0]}, before the click`);
+      await wait(20);
+      assert.match(dom.app.innerHTML, /Read on/, `never redrawn after ${up[0]}`);
+    }
+  } finally {
+    backend.get_session_snapshot = snapshotNow;
+    await main.refreshSnapshotNow();
+  }
+});
+
+test("a press whose release is never seen doesn't keep the page from being redrawn", async () => {
+  state.setActiveTab("session");
+  await reading(running(70));
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    dom.app.innerHTML = "the page pressed on";
+    does("pointerdown", { button: 0 });
+    await reading({ ...running(70), goal: "Read on" });
+    assert.equal(dom.app.innerHTML, "the page pressed on");
+    mock.timers.tick(5000);
+    mock.timers.tick(1);
+    assert.match(dom.app.innerHTML, /Read on/);
+  } finally {
+    mock.timers.reset();
+    backend.get_session_snapshot = snapshotNow;
+    await main.refreshSnapshotNow();
+  }
+});
+
+test("the reading after a reminder, which changes nothing on the page, leaves it alone", async () => {
+  state.setActiveTab("session");
+  const distracted = (should_nudge) => ({
+    ...running(70), metrics: { focused_seconds: 5, nudges: 1 },
+    focus: { activity: { kind: "app", key: "chess", label: "Chess" }, markable: true, state: "distracted", distracting: true, matched_rule: { target: "app", value: "chess" }, seconds_on_current_window: 30, interrupt: true, should_nudge, next_nudge_in_seconds: null },
+  });
+  try {
+    await reading(distracted(true));
+    dom.app.innerHTML = "the page as it was";
+    await reading(distracted(false));
+    assert.equal(dom.app.innerHTML, "the page as it was");
+  } finally {
+    backend.get_session_snapshot = snapshotNow;
+    await main.refreshSnapshotNow();
+  }
+});
 
 test("the first session after the practice opens its report, though it has the practice's id", async () => {
   await runSession(2);
