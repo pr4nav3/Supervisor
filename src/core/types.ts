@@ -101,8 +101,6 @@ export interface SessionSettings {
 
 interface SessionMetrics {
   focused_seconds: number;
-  /** Time a phone or watch was seen out, counted as distracted. */
-  phone_seconds: number;
   nudges: number;
 }
 
@@ -161,7 +159,6 @@ interface SummarySegment {
 export interface ReportSpan {
   started_offset_seconds: number;
   seconds: number;
-  kind: ActivityKind;
   label: string;
   state: string;
   /** The session was paused, or on a break, just before this span. */
@@ -309,6 +306,8 @@ export interface VoiceModelStatus {
 
 interface VoiceRuntimeStatus {
   installed: boolean;
+  /** The program's size on disk, null until it is counted. */
+  installed_bytes: number | null;
 }
 
 interface VoiceSystemInfo {

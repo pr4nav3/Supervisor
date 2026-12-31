@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AppRule, CapturePermissions, CurrentSession, RuleTarget } from "../core/types";
-import { appView, errorText, escapeHtml, modal, toggle } from "../core/dom";
+import { errorText, escapeHtml, modal, showProblem, toggle } from "../core/dom";
 import {
   draft, history, knownHistoryIds, setActiveTab, setLastError,
   settings, snapshot,
@@ -151,9 +151,6 @@ function moveFirstRun(by: number): void {
   firstRunStep = next;
   setRuleEditor(null);
   stopClip();
-  if (next === "done") {
-    localStorage.setItem(FIRST_RUN_KEY, "1");
-  }
   paintFirstRun();
   // A repaint keeps the scroll; this is another step.
   const panel = document.querySelector(".first-run-panel");
@@ -190,7 +187,7 @@ function practiceVoiceName(): string | null {
 }
 
 export function renderFirstRun(): string {
-  if (!firstRunOpen || appView !== "main") {
+  if (!firstRunOpen) {
     return "";
   }
   const steps = firstRunSteps();
@@ -242,7 +239,7 @@ function renderFirstRunBody(step: FirstRunStep, back: string): string {
   }
   if (step === "list") {
     return `
-      <section class="panel settings-rules-panel first-run-block">
+      <section class="panel first-run-block">
         ${renderRuleManager("Distractions")}
       </section>
       <section class="panel first-run-block">
@@ -382,39 +379,23 @@ async function startPractice(): Promise<void> {
   render();
 }
 
-/** Stops the practice and removes it from History; once it caught something, on to the end. */
-async function endPractice(): Promise<void> {
-  const run = practice;
-  if (!run) {
-    return;
-  }
-  practice = null;
-  practiceIds.add(run.id);
-  practiceQuietUntil = Date.now() + 5000;
-  if (run.caught) {
-    firstRunStep = "done";
-    localStorage.setItem(FIRST_RUN_KEY, "1");
-  }
-  if (snapshot?.current?.id === run.id) {
-    await invokeSnapshot("stop_session", undefined, false);
-  }
-  await discardPractice(run.id);
-}
-
 export async function discardPractice(id: number): Promise<void> {
   practiceIds.add(id);
   knownHistoryIds.add(id);
   if (id > 0) {
     try {
       await invoke("delete_session", { id });
-    } catch {
-      // Already gone, or never saved.
+    } catch (error) {
+      // One already gone, or never saved, is no error: this one is still in History.
+      const problem = `Couldn't remove the practice from History: ${errorText(error)}`;
+      setLastError(problem); // the first run covers it
+      showProblem(problem);
     }
   }
   localStorage.removeItem(PRACTICE_KEY);
   try {
     await refreshHistory();
-    await refreshTrends(false);
+    await refreshTrends();
   } catch (error) {
     setLastError(errorText(error));
   }
@@ -447,18 +428,16 @@ export async function firstRunAction(action: string): Promise<void> {
   }
 
   if (action === "first-run-end-practice") {
-    await endPractice();
+    // applySnapshot sees the practice gone, and tidies up after it.
+    if (practice) {
+      await invokeSnapshot("stop_session", undefined, false);
+    }
     paintFirstRun();
     return;
   }
 
   if (action === "onboard-accessibility") {
-    try {
-      await invoke("open_accessibility_settings");
-    } catch (error) {
-      setLastError(errorText(error));
-      render();
-    }
+    await invoke("open_accessibility_settings");
     return;
   }
 }
