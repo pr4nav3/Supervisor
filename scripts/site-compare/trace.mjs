@@ -1,0 +1,26 @@
+// trace.mjs THEME: the same presses on both versions; prints what each did, and whether they match.
+import {serve,browser} from "./cdp.mjs";
+const theme=process.argv[2], dir=process.cwd()+"/prof-tr-"+theme+Date.now(), b=await browser(dir,9500+Math.floor(Math.random()*400)); const got={};
+await b.send("Page.addScriptToEvaluateOnNewDocument",{source:`window.LOG=[];for(const n of ["play","pause"]){const f=HTMLMediaElement.prototype[n];HTMLMediaElement.prototype[n]=function(){LOG.push(n+" "+this.src.split('/').pop());return f.call(this)};}`});
+for(const [name,root] of [["before","before"],["after","after"]]){const s=await serve(root), o=got[name]=[]; let n=0; const say=(w,v)=>o.push(w+": "+JSON.stringify(v));
+ const cards=`[...document.querySelectorAll('.fcard')].map(c=>c.className.replace(/\\b(fcard|cream|yellow|coral|green|in)\\b/g,'').trim())`;
+ for(const [w,h] of [[1440,900],[390,844]]) for(const motion of ["no-preference","reduce"]){ const at=`${w} ${motion} `;
+  await b.send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:motion},{name:"prefers-color-scheme",value:theme}]}); await b.size(w,h); await b.go(s.url+"?"+(++n));
+  say(at+"fan at load",await b.ev(cards)); say(at+"quotes",await b.ev(`[...document.querySelectorAll('.quote')].map(q=>[q.textContent,q.className])`));
+  // the hand's turn: each class change on the cards in order
+  say(at+"fan turns by itself",await b.ev(`(async()=>{const seen=[];const m=new MutationObserver(()=>{const v=JSON.stringify(${cards});if(seen.at(-1)!==v)seen.push(v)});document.querySelectorAll('.fcard').forEach(c=>m.observe(c,{attributes:true,attributeFilter:['class']}));await new Promise(r=>setTimeout(r,8300));return seen})()`));
+  await b.ev("LOG.length=0"); await b.ev("document.querySelector('.fcard.r2').click()"); await b.sleep(1500); say(at+"back card pressed",[await b.ev(cards),await b.ev("LOG")]);
+  say(at+"wave while speaking",await b.ev(`(()=>{const i=document.querySelector('.is-speaking .wave i:nth-child(5)');const c=getComputedStyle(i);return [c.animationName,c.animationDelay,c.opacity,c.backgroundColor]})()`));
+  await b.ev("document.querySelector('.fcard.r0').click()"); say(at+"pressed again: stops, bars settle",await b.ev(`(async()=>{const i=document.querySelector('.fcard.r0 .wave i:nth-child(5)');const t=[];for(let k=0;k<6;k++){await new Promise(requestAnimationFrame);t.push(getComputedStyle(i).transform)}return [t,LOG,document.querySelectorAll('.is-speaking').length]})()`));
+  await b.ev("document.querySelector('.fcard.r1').focus()"); await b.key("Enter"); await b.sleep(1300); say(at+"Enter on a card",[await b.ev(cards),await b.ev("LOG")]); await b.key("Space"); await b.sleep(200); say(at+"Space on it again",await b.ev("LOG"));
+  await b.ev("document.querySelectorAll('.vrow')[1].click()"); await b.sleep(1200); say(at+"Derek's row",[await b.ev("LOG"),await b.ev("document.querySelectorAll('.vrow.is-speaking').length")]);
+  for(const p of [0.35,0.6,0.9,0.1]){await b.ev(`(()=>{const e=document.getElementById('scene');scrollTo({top:e.offsetTop+(e.offsetHeight-innerHeight)*${p},behavior:'instant'})})()`); await b.sleep(900); if(p===0.35||p===0.6){await b.ev("document.getElementById('c-orb').click()"); await b.sleep(1200);} say(at+"demo step "+p,await b.ev(`[document.getElementById('card').className,document.getElementById('c-title').textContent,document.getElementById('c-line').textContent,document.getElementById('c-voice').className,document.getElementById('corner').className,document.querySelector('.slide.on').dataset.slide,LOG.slice()]`));}
+  await b.click(".tab.rd"); await b.sleep(2200); say(at+"Reddit tab",await b.ev(`[document.getElementById('c-title').textContent,LOG.slice(-1)]`)); await b.ev("document.getElementById('back').click()"); await b.sleep(500);
+  await b.ev("document.querySelector('.eye').scrollIntoView({block:'center',behavior:'instant'})"); await b.sleep(900);
+  for(const [x,y] of [[5,5],[w-5,h-5],[w/2+10,h/2]]){await b.send("Input.dispatchMouseEvent",{type:"mouseMoved",x,y}); await b.sleep(400); say(at+"eye looks to "+[x,y],await b.ev("document.querySelector('.look').style.transform"));}
+  await b.click(".eye"); const a=await b.ev("document.querySelector('.eye').className"); await b.sleep(600); say(at+"wink",[a,await b.ev("document.querySelector('.eye').className")]);
+  await b.ev("scrollTo({top:0,behavior:'instant'})"); await b.sleep(500); await b.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:5,y:5}); await b.sleep(300); say(at+"eye off screen stays",await b.ev("document.querySelector('.look').style.transform"));
+  await b.click("#theme"); say(at+"theme",await b.ev("[document.documentElement.dataset.theme||'light',getComputedStyle(document.querySelector('.fcard .orb-core')).backgroundColor]")); await b.click("#theme");
+ } s.close();}
+let bad=0; got.before.forEach((x,i)=>{const same=x===got.after[i]; if(!same){bad++; console.log("DIFFERENT\n  before",x,"\n  after ",got.after[i]);} else console.log("same",x.slice(0,230));});
+console.log(theme,"compared",got.before.length,"of",got.after.length,"different",bad,"page errors",b.errs); await b.kill(); process.exit(bad||b.errs.length||got.before.length!==got.after.length?1:0);

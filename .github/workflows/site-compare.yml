@@ -1,0 +1,53 @@
+# Testing branch only, never merged: the website before and after the clean-up, compared on GitHub's machines.
+name: site-compare
+on:
+  push:
+    branches: [test-site-pictures]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        theme: [light, dark]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: scripts/site-compare
+    env:
+      BROWSER: ${{ matrix.os == 'ubuntu-latest' && '/usr/bin/google-chrome' || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: pip install pillow || pip install --break-system-packages pillow
+      - name: Before is main, after is this branch, broken is after with two mistakes
+        run: |
+          (cd ../.. && git archive 739cf0a website) | tar x && mv website before
+          (cd ../.. && git archive HEAD website) | tar x && mv website after
+          cp -r after broken
+          sed -i 's/  \.vcard b { font-size: 1\.02rem;/  .vcard b { font-size: 1.03rem;/; s/\.btn:active, \.tab:active, \.vrow:active, /.btn:active, .tab:active, /' broken/styles.css
+          diff before/styles.css after/styles.css | grep -c '^[<>]'; diff after broken | grep -c '^[<>]'
+      - name: The comparison notices the two mistakes
+        run: if node cmp.mjs ${{ matrix.theme }} broken 390x844; then echo "missed them"; exit 1; fi
+      - name: Every element's style and place
+        if: ${{ !cancelled() }}
+        run: node cmp.mjs ${{ matrix.theme }} after 1440x900 1100x800 921x900 920x900 760x900 601x900 600x900 390x844 360x740 320x640 844x390 1440x900:r 390x844:r
+      - name: Presses, lines and the demo's steps
+        if: ${{ !cancelled() }}
+        run: node trace.mjs ${{ matrix.theme }}
+      - name: Pictures
+        if: ${{ !cancelled() }}
+        run: node pictures.mjs ${{ matrix.theme }}; python compare.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.os }}-${{ matrix.theme }}
+          path: scripts/site-compare/pictures/
