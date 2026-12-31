@@ -298,6 +298,8 @@ def bring(hwnd):
             return True  # Alt pressed over a window already in front opens its menu
         send(Input(1, Either(key=Key(vk=18))))
         u.SetForegroundWindow(hwnd)
+        for flags in (0, 2):  # a key that does nothing: Alt let go alone would open the window's menu
+            send(Input(1, Either(key=Key(vk=0xE8, flags=flags))))
         send(Input(1, Either(key=Key(vk=18, flags=2))))
         time.sleep(0.25)
         if u.GetForegroundWindow() == hwnd:

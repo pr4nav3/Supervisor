@@ -980,11 +980,67 @@ def round_ends_after_alt():
         time.sleep(1.5)
 
 
+@step
+def alt_tab():
+    """The everyday ways to the window that hold Alt: Alt+Tab, Alt+Esc, Alt+Space and Escape, and Alt+F4 cancelled."""
+    begin("Alt and Tab")
+    work()
+    held = []
+    for turn in range(10):
+        bring(window(MAIN))
+        time.sleep(0.4)
+        notepad()
+        time.sleep(0.4)
+        how = "tab" if turn < 8 else "esc"
+        send(Input(1, Either(key=Key(vk=18)))); time.sleep(0.05)
+        key(how, hold=[0.03, 0.3][turn % 2])
+        time.sleep([0.05, 0.4][turn // 2 % 2])
+        send(Input(1, Either(key=Key(vk=18, flags=2)))); time.sleep(0.9)
+        there_now = front()
+        still = frozen(3)
+        held.append((how, there_now, still))
+        if still[0] and "Supervisor" in there_now:
+            picture(f"still-after-alt-{how}-{turn}")
+            key("esc")
+    log("Alt+Tab and Alt+Esc (in front after it; timer still, main still, page answers):", held)
+    check("Alt+Tab and Alt+Esc to Supervisor leave it running", all(not (still[0] and still[1]) for _, _, still in held), held)
+    bring(window(MAIN))
+    time.sleep(0.5)
+    key("alt", "space"); time.sleep(0.6)
+    picture("alt-space")
+    log("the window's own menu open:", frozen(3))
+    key("esc"); time.sleep(0.6)
+    still = frozen(3)
+    log("the menu closed with Escape:", still)
+    if still[0]:
+        key("esc")
+    end_from("main")
+    report_of("Alt and Tab")
+
+
+@step
+def stands_still_for_long():
+    """Two minutes after Alt by itself, with a distraction list and nothing else touched: does it end by itself, and does the session add up?"""
+    at = begin("Two minutes still")
+    time.sleep(3)
+    bring(window(MAIN))
+    key("alt")
+    time.sleep(120)
+    still = frozen(3)
+    check("two minutes later the app runs again by itself", not still[0], still)
+    picture("two-minutes-after-alt")
+    key("esc")
+    time.sleep(2)
+    picture("two-minutes-after-escape")
+    end = end_from("main")
+    report_of("Two minutes still", end - at)
+
+
 def job_alt():
     open_app()
     skip_first_run()
-    alt_alone()
-    round_ends_after_alt()
+    alt_tab()
+    stands_still_for_long()
     quit_app("Alt")
 
 
