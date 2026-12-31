@@ -1,7 +1,7 @@
 # TESTING BRANCH ONLY, never for main. Shows that an update really installs: an older and a newer
 # version are built under a test name, signed with a key made in the run and gone with its machine,
 # and the older one is updated by pressing its button. Nothing is published and no secret is used.
-# A job runs only when the commit message holds [update windows], [update mac] or, for an update while the app is busy, [busy windows], so the scarce Macs wait for Windows.
+# A job runs only when the commit message holds [update windows], [update mac] or, for an update while the app is busy, [busy windows], or, from the published app's own updater, [update published windows], so the scarce Macs wait for Windows.
 name: update-test
 
 on:
@@ -13,9 +13,12 @@ permissions:
 
 jobs:
   windows:
-    if: contains(github.event.head_commit.message, '[update windows]') || contains(github.event.head_commit.message, '[busy windows]')
+    if: contains(github.event.head_commit.message, '[update windows]') || contains(github.event.head_commit.message, '[busy windows]') || contains(github.event.head_commit.message, '[update published windows]')
     runs-on: windows-latest
     timeout-minutes: 75
+    env: &env
+      # The commit the published Windows installer was built from.
+      OLD: ${{ contains(github.event.head_commit.message, '[update published windows]') && '07a1ae260a179e8063b16141e1c9addde8292ab4' || '' }}
     defaults:
       run:
         shell: bash
@@ -41,7 +44,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: update-built
-          key: update-built-${{ runner.os }}-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'scripts/update-test/build.py') }}
+          key: update-built-${{ runner.os }}-${{ env.OLD }}-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'scripts/update-test/build.py') }}
       - name: Build the older and the newer version
         if: steps.built.outputs.cache-hit != 'true'
         env:
@@ -71,6 +74,7 @@ jobs:
     if: contains(github.event.head_commit.message, '[update mac]')
     runs-on: macos-latest
     timeout-minutes: 75
+    env: *env
     defaults:
       run:
         shell: bash

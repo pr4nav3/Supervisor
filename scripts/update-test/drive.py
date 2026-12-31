@@ -14,6 +14,7 @@ if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
     sys.exit("only on a GitHub-hosted machine")
 WINDOWS = sys.platform == "win32"
 NAME, IDENTIFIER = "Supervisor Updater Test", "app.supervisor.updatertest"
+OLD = os.environ.get("OLD")  # the older copy is the published app (see build.py)
 built, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 hook = out / "hook"
 hook.mkdir(parents=True)
@@ -264,10 +265,11 @@ def main():
     if not check("it offers 1.0.1", offered):
         return
 
-    serve(damaged_signature(), package)
-    refused("damaged signature")
-    serve(entry["signature"], damaged_package())
-    refused("damaged file")
+    if not OLD:  # the published app says neither why nor where; its refusals are not looked at
+        serve(damaged_signature(), package)
+        refused("damaged signature")
+        serve(entry["signature"], damaged_package())
+        refused("damaged file")
 
     log("---- the good update")
     serve(entry["signature"], package)
@@ -329,4 +331,4 @@ finally:
     (out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
 failed = [result["check"] for result in results if not result["ok"]]
 log(f"{len(results) - len(failed)} of {len(results)} checks passed", failed or "")
-sys.exit(1 if failed or len(results) < 20 else 0)
+sys.exit(1 if failed or len(results) < (10 if OLD else 20) else 0)
