@@ -46,6 +46,10 @@ class Failed(Exception):
     """The behaviour is not there. Anything else that goes wrong is a fault of the driver."""
 
 
+class NotOnThisMac(Exception):
+    """The Mac itself does not do what the check needs, so the app was not judged."""
+
+
 def equal(got, wanted, what):
     if got != wanted:
         raise Failed(f"{what}: wanted {wanted!r}, got {got!r}")
@@ -193,6 +197,8 @@ class App:
             detail, verdict = test(), "passed"
         except Failed as error:
             detail, verdict = str(error), "failed"
+        except NotOnThisMac as error:
+            detail, verdict = f"not tested: {error}", "noted"
         except Exception:
             detail, verdict = traceback.format_exc(limit=4), "broken"
         self.record(name, verdict, detail, self.step(f"{verdict} {name}"))
@@ -714,7 +720,7 @@ def permission_changes(mac):
             mac.start()
             says(wanted)
             words = f"Supervisor saw the change only when started again; the bare app, running all along, says {bare}"
-            raise (Failed if bare["accessibility"] == (wanted == "granted") else RuntimeError)(words)
+            raise (Failed if bare["accessibility"] == (wanted == "granted") else NotOnThisMac)(words)
         return f"without a restart, within {time.time() - started:.1f} s"
 
     def taken_away():
@@ -1530,48 +1536,82 @@ def card_grows(mac):
     close("Neutral")
 
 
+def card_with_no_mouse(mac):
+    mac.start_session(STAGE)
+    open_stage(mac)
+    mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+    time.sleep(1)
+
+
+def card_gone(mac):
+    return mac.wait("the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None, 5)
+
+
+def by_keyboard(mac, settle=0, key=True):
+    """A click leaves the keyboard with the app in use, so somebody without a mouse goes to
+    Supervisor first (Cmd-Tab), from its window to the next one (Cmd-`), and to a button (Tab).
+    What is judged is that the button is reached and pressed. When the page heard that it has
+    the keyboard is kept beside it, by its own clock: one look a second later once called a slow
+    Mac's page deaf."""
+    def keyboard_in():
+        return {"window": (mac.look("read", mac.pid()) or {}).get("title"), "page": mac.js("return document.hasFocus()", "overlay")}
+    card_with_no_mouse(mac)
+    mac.js("if (!window.driveFocus) for (const kind of ['focus', 'blur']) window.addEventListener(kind, () => window.driveFocus.push([kind, Date.now()]));"
+           "if (!window.driveKeys) document.addEventListener('keydown', (event) => window.driveKeys.push(event.key), true);"
+           "window.driveFocus = []; window.driveKeys = [];", "overlay")
+    opened = time.time()
+    bring_forward(mac)
+    time.sleep(settle)
+    seen = {"before": keyboard_in()}
+    pressed = time.time()
+    seen["ms from Supervisor opened to the key"] = round((pressed - opened) * 1000)
+    if key:
+        mac.look("key", 50, "cmd")  # Cmd-`
+    until = pressed + 10
+    while time.time() < until and not mac.js("return document.hasFocus()", "overlay"):
+        time.sleep(0.1)
+    seen["after"] = keyboard_in()
+    seen["the page heard, ms after the key"] = [[kind, round(at - pressed * 1000)] for kind, at in mac.js("return window.driveFocus", "overlay")]
+    # Whatever the page said: a person would press Tab all the same.
+    seen["Tab went to"] = passed = []
+    for _ in range(8):
+        mac.look("key", 48)  # Tab, which wry lets go to buttons too
+        passed.append(mac.js("return document.activeElement?.dataset?.action ?? document.activeElement?.tagName", "overlay"))
+        if passed[-1] == "dismiss-distraction":
+            mac.look("key", 49)  # space
+            card_gone(mac)
+            return seen
+    seen["keys the page got"] = mac.js("return window.driveKeys", "overlay")
+    raise Failed(f"the keyboard never came to the button: {seen}")
+
+
+def keyboard_to_the_card(mac):
+    """Cmd-` twelve times, in turn as soon as Supervisor is in front and two seconds later; and
+    once without it, which must leave the card out of reach."""
+    for turn in range(1, 13):
+        settle = 0 if turn % 2 else 2
+        mac.check(f"the keyboard comes to the card {'2 s after' if settle else 'as soon as'} Supervisor is in front, {turn} of 12", lambda: by_keyboard(mac, settle))
+        mac.end_session()
+        close("Neutral")
+    mac.control("the keyboard stays with the main window without Cmd-`", lambda: by_keyboard(mac, 2, key=False), "never came to the button")
+    mac.end_session()
+    close("Neutral")
+
+
 def card_reached(mac):
     """The card leaves the keyboard alone, and must still be there for somebody who goes to it."""
-    def card():
-        mac.start_session(STAGE)
-        open_stage(mac)
-        mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
-        time.sleep(1)
-
-    def gone():
-        return mac.wait("the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None, 5)
-
     def by_voiceover():
-        card()
+        card_with_no_mouse(mac)
         # The page builds its tree when first asked for it, so ask again for a while.
         until = time.time() + 10
         while (got := mac.look("press", mac.pid(), "Back to my task")).get("error") != 0:
             if time.time() > until:
                 raise Failed(f"Accessibility did not press the button: {got}")
             time.sleep(1)
-        gone()
+        card_gone(mac)
         return equal(mac.front(), "Neutral", "the app in front after that press")
-
-    def by_keyboard():
-        card()
-        # A click leaves the keyboard with the app in use, so somebody without a mouse goes to
-        # Supervisor first (Cmd-Tab), and from its window to the next one.
-        bring_forward(mac)
-        mac.look("key", 50, "cmd")  # Cmd-`
-        time.sleep(1)
-        if not mac.js("return document.hasFocus()", "overlay"):
-            raise Failed(f"Cmd-` did not go from the main window to the card, whose page says {mac.text('.interrupt-alert h2', 'overlay')!r}")
-        passed = []
-        for _ in range(8):
-            mac.look("key", 48)  # Tab, which wry lets go to buttons too
-            passed.append(mac.js("return document.activeElement?.dataset?.action ?? document.activeElement?.tagName", "overlay"))
-            if passed[-1] == "dismiss-distraction":
-                mac.look("key", 49)  # space
-                gone()
-                return passed
-        raise Failed(f"the keyboard never came to the button: {passed}")
     for name, test in (("VoiceOver can press a button of the card", by_voiceover),
-                       ("the keyboard can go to a button of the card and press it", by_keyboard)):
+                       ("the keyboard can go to a button of the card and press it", lambda: by_keyboard(mac))):
         mac.check(name, test)
         mac.end_session()
         close("Neutral")
@@ -2066,7 +2106,7 @@ def quits_clean(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
+    "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "keyboard_to_the_card": keyboard_to_the_card, "card_grows": card_grows,
     "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "timer_switch": timer_switch, "held_clicks": held_clicks, "unseen_site": unseen_site, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
