@@ -355,11 +355,21 @@ function closeCard(): void {
   overlayMoreOpen = false;
 }
 
+/** Nothing carries into the next session: not the card, the open More menu, a Back to my task or
+ *  a Got it (without History every session has the id 0). Its window was taken down with the last
+ *  one, so it is asked for again. */
+export function forgetSession(): void {
+  overlayMoreOpen = false;
+  distractionDismissedFor = "";
+  momentKey = "";
+  momentDismissed = "";
+  lastOverlayFit = "";
+  clearLatch();
+}
+
 function updateDistractionLatch(current: CurrentSession | null): void {
   if (!current) {
-    // Nothing carries into the next session: not the open More menu, not a Back to my task.
-    overlayMoreOpen = false;
-    distractionDismissedFor = "";
+    forgetSession();
   }
   if (!current || current.status !== "active") {
     clearLatch();
