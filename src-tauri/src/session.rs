@@ -1212,8 +1212,6 @@ impl Session {
     ) {
         if self.is_recording() {
             self.account_current(now);
-        } else {
-            self.last_accounted_at = now;
         }
         // A phone span stays a phone span; the decision applies once it is put down.
         let on_phone = self.phone_active();
