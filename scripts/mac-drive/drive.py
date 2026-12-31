@@ -1024,7 +1024,13 @@ def safari_full_screen(mac):
             subprocess.run(["open", "-a", "Safari", f"http://{DISTRACTION}/"], check=True, timeout=60)
             mac.wait("Safari's window", lambda: any(w["app"] == "Safari" and w["w"] > 300 for w in mac.windows()), 40)
             time.sleep(pause)
-            mac.look("key", 3, "cmd", "ctrl")
+            # Safari comes back as it was left, so it may go to full screen by itself: the key then
+            # takes it out again. Pressed only while it is in a window, and more than once.
+            facts["presses"] = 0
+            while not fills(mac, "Safari") and facts["presses"] < 3:
+                mac.look("key", 3, "cmd", "ctrl")
+                facts["presses"] += 1
+                time.sleep(6)
             full_screen(mac, "Safari")
             time.sleep(2)
             facts["timer in Safari's space"] = bool(mac.timer_window())
@@ -1038,7 +1044,7 @@ def safari_full_screen(mac):
 
         def leave():
             seen.append(facts)
-            if any(w["app"] == "Safari" and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows()):
+            if fills(mac, "Safari"):
                 mac.look("key", 3, "cmd", "ctrl")
                 time.sleep(3)
             mac.end_session()
@@ -1182,14 +1188,17 @@ def card_reached(mac):
         close("Neutral")
 
 
+def fills(mac, app):
+    # A display with a notch keeps the strip beside it; hosted Macs have none.
+    return any(w["app"] == app and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows())
+
+
 def full_screen(mac, app):
     """Waits until `app` alone fills the screen. The hosted macOS 26 on Intel lists the window at
     full size and goes on showing the desktop, so the menu bar and our own window must be gone."""
     until = time.time() + 20
     while time.time() < until:
-        # A display with a notch keeps the strip beside it; hosted Macs have none.
-        if any(w["app"] == app and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows()) \
-                and not mac.main_window() and all(w["title"] != "Menubar" for w in mac.look("windows")):
+        if fills(mac, app) and not mac.main_window() and all(w["title"] != "Menubar" for w in mac.look("windows")):
             return
         time.sleep(1)
     raise RuntimeError(f"not tested: this Mac never showed {app} in full screen")
