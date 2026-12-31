@@ -32,6 +32,7 @@ const MAIN_WINDOW_LABEL: &str = "main";
 const OVERLAY_WINDOW_LABEL: &str = "overlay";
 const OVERLAY_WIDTH: f64 = 312.0;
 const OVERLAY_HEIGHT: f64 = 286.0;
+
 /// Session time: a monotonic clock that keeps running while the computer sleeps, so a closed
 /// lid shows up as a gap (lost time, an expired timer) instead of vanishing. `Instant` does
 /// that on Windows but not on macOS, where it stops during sleep.
