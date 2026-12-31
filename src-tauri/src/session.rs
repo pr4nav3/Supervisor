@@ -1017,7 +1017,7 @@ impl Session {
 
         // A phone in hand outranks the window in front until it is put down.
         if self.phone_active() {
-            self.account_phone(now);
+            self.account_nothing(now);
             self.checkpoint_open_span(now, storage);
             return;
         }
@@ -1034,7 +1034,7 @@ impl Session {
                 now
             };
             if self.open_span_is_capture_gap() {
-                self.account_open_gap(now);
+                self.account_nothing(now);
             } else if state == FocusState::Idle {
                 self.account(now, FocusState::Idle);
             } else {
@@ -1231,7 +1231,7 @@ impl Session {
 
     fn finish(&mut self, now: Duration, storage: Option<&SessionStorage>) {
         if self.open_span_is_capture_gap() {
-            self.account_open_gap(now);
+            self.account_nothing(now);
         } else if self.is_recording() {
             self.account_current(now);
         } else {
@@ -1271,7 +1271,7 @@ impl Session {
             self.last_accounted_at = self.last_accounted_at.max(from);
             self.camera.forget_view();
         }
-        self.account_open_gap(now);
+        self.account_nothing(now);
             // Time nobody saw doesn't count toward the reminder of the site left in front.
             self.engine.hold(from);
         self.checkpoint_open_span(now, storage);
@@ -1477,7 +1477,7 @@ impl Session {
     /// Credits time up to `now` to whatever was in front (or the phone in hand).
     fn account_current(&mut self, now: Duration) {
         if self.phone_active() {
-            self.account_phone(now);
+            self.account_nothing(now);
             return;
         }
         match self.supervisor_state {
@@ -1505,7 +1505,7 @@ impl Session {
 
     fn account_elapsed(&mut self, now: Duration, new_state: FocusState) {
         if self.open_span_is_capture_gap() {
-            self.account_open_gap(now);
+            self.account_nothing(now);
             return;
         }
         let delta = now.as_secs().saturating_sub(self.last_accounted_at.as_secs());
@@ -1526,20 +1526,9 @@ impl Session {
         self.last_accounted_at = now;
     }
 
-    /// Phone time is distracted time, and also counted on its own.
-    fn account_phone(&mut self, now: Duration) {
-        let delta = now.as_secs().saturating_sub(self.last_accounted_at.as_secs());
-        if delta == 0 {
-            return;
-        }
-        self.metrics.phone_seconds += delta;
-        self.last_accounted_at = now;
-    }
-
-    fn account_open_gap(&mut self, now: Duration) {
-        if now.as_secs() > self.last_accounted_at.as_secs() {
-            self.last_accounted_at = now;
-        }
+    /// Moves the clock on without crediting anything: only focused time is counted live.
+    fn account_nothing(&mut self, now: Duration) {
+        self.account(now, FocusState::Idle);
     }
 
     fn open_span_is_capture_gap(&self) -> bool {
@@ -1684,7 +1673,7 @@ impl Session {
     /// The phone gets a span of its own from the first frame that saw it.
     fn start_phone(&mut self, now: Duration, storage: Option<&SessionStorage>) {
         if self.open_span_is_capture_gap() {
-            self.account_open_gap(now);
+            self.account_nothing(now);
         } else {
             self.account_current(now);
         }
@@ -1705,7 +1694,7 @@ impl Session {
         let Some(since) = self.camera.phone_since else {
             return;
         };
-        self.account_phone(now);
+        self.account_nothing(now);
         if now.saturating_sub(self.camera.phone_seen_at) >= PHONE_CLEAR_AFTER {
             self.close_open_span(now, storage);
             self.camera.phone_since = None;
@@ -1956,7 +1945,6 @@ pub struct CameraStatus {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct SessionMetrics {
     pub focused_seconds: u64,
-    pub phone_seconds: u64,
     pub nudges: u64,
 }
 
@@ -2501,7 +2489,8 @@ mod tests {
         let current = manager.snapshot(seconds(6)).current.unwrap();
         assert!(current.camera.phone_distracted);
         assert_eq!(current.metrics.nudges, 1);
-        assert_eq!(current.metrics.phone_seconds, 5);
+        manager.stop(seconds(6));
+        assert_eq!(manager.session_report(current.id).unwrap().phone_seconds, 5);
     }
 
     #[test]
@@ -2515,7 +2504,8 @@ mod tests {
         let current = manager.snapshot(seconds(6)).current.unwrap();
         assert!(!current.camera.phone && !current.camera.phone_distracted);
         assert_eq!(current.metrics.nudges, 0);
-        assert_eq!(current.metrics.phone_seconds, 0);
+        manager.stop(seconds(6));
+        assert_eq!(manager.session_report(current.id).unwrap().phone_seconds, 0);
     }
 
     #[test]
