@@ -7,11 +7,14 @@ const out=(...a)=>console.log(a.map(x=>typeof x==="string"?x:JSON.stringify(x)).
 let motion="no-preference";
 const media=()=>b.send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:motion},{name:"prefers-color-scheme",value:theme}]});
 await b.send("Page.addScriptToEvaluateOnNewDocument",{source:`window.LOG=[];const _p=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){LOG.push(this.src.split('/').pop());return _p.call(this)};
- if(location.search.includes('still')){window.setInterval=()=>0;let n=7;Math.random=()=>(n=(n*9301+49297)%233280)/233280;}`});
+ let n=7;Math.random=()=>(n=(n*9301+49297)%233280)/233280;if(location.search.includes('still'))window.setInterval=()=>0;`});
 const seek=p=>`(()=>{const e=document.getElementById('scene');scrollTo({top:e.offsetTop+(e.offsetHeight-innerHeight)*${p},behavior:'instant'});return 0})()`;
 const st=`({popup:document.getElementById('corner').classList.contains('centered'),title:document.getElementById('c-title').textContent,front:document.querySelector('.tab.front').dataset.tab,speaking:document.getElementById('c-voice').classList.contains('is-speaking'),log:LOG})`;
 const rec=`[document.getElementById('rec-state').textContent,document.getElementById('rec-t').textContent,document.getElementById('tape').children.length]`;
 const shot=async f=>fs.writeFileSync("pictures/"+f+".png",Buffer.from((await b.send("Page.captureScreenshot")).result.data,"base64"));
+// where the page parks its cards, load after load: it is measured once, before or after the font has come
+const parks=`JSON.stringify([...document.querySelectorAll('.deal')].map(e=>e.style.getPropertyValue('--top')).concat(document.querySelector('footer').style.marginBottom))`;
+await b.size(1440,900); for(let k=0;k<5;k++) for(const [name,s] of Object.entries(sites)){await b.go(s.url+"?still-park"+k); const raw=await b.ev(parks); out("parks",name,"load",k+1,raw,"after a resize",await b.ev(`(dispatchEvent(new Event('resize')),${parks})`));}
 for(const [w,h] of [[1440,900],[1024,768],[390,844]]) for(const [name,s] of Object.entries(sites)){
  const id=`${theme}-${w}-${name}`, say=(c,v)=>out(c,name.padEnd(6),theme,`${w}x${h}`,v); let n=0; const go=q=>b.go(s.url+"?"+(++n)+q);
  await b.size(w,h);
@@ -30,7 +33,7 @@ for(const [w,h] of [[1440,900],[1024,768],[390,844]]) for(const [name,s] of Obje
  const fade=(from,to)=>`(async()=>{const f=document.getElementById('f-caught');const at=p=>{const e=document.getElementById('scene');scrollTo({top:e.offsetTop+(e.offsetHeight-innerHeight)*p,behavior:'instant'})};at(${from});await new Promise(r=>setTimeout(r,700));const seen=[];const t0=performance.now();at(${to});while(performance.now()-t0<320){await new Promise(requestAnimationFrame);const c=getComputedStyle(f);seen.push([Math.round(performance.now()-t0),c.visibility==='visible'?+(+c.opacity).toFixed(2):0]);}const near=ms=>seen.reduce((a,x)=>Math.abs(x[0]-ms)<Math.abs(a[0]-ms)?x:a);return [40,80,120,160,240].map(ms=>near(ms).join('ms:'))})()`;
  say("eee66fc how much of the reminder shows, leaving",await b.ev(fade(0.35,0.9))); say("eee66fc how much of the reminder shows, coming back",await b.ev(fade(0.9,0.35)));
  // at rest, motion on, clock and card rotation held so the two can be compared pixel by pixel
- await go("still"); await b.sleep(1000); await shot("rest-top-"+id);
+ await go("still"); await b.ev("document.fonts.ready.then(()=>{dispatchEvent(new Event('resize'))})"); await b.sleep(1000); await shot("rest-top-"+id);
  for(const p of [0.1,0.35,0.6,0.9]){await b.ev(seek(p)); await b.sleep(1400); await shot(`rest-demo${p*100}-`+id);}
  await b.ev("document.getElementById('voice-screen').scrollIntoView({behavior:'instant'})"); await b.sleep(8600); await shot("rest-voice-"+id);
  await b.ev("scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})"); await b.sleep(900); await shot("rest-end-"+id);

@@ -20,7 +20,7 @@ const s=await serve(root), dir=process.cwd()+"/prof-cmp-"+theme+Date.now(), b=aw
 const all={}; let checked=0,states=0;
 const note=async(what)=>{const r=await b.ev("compare()"); states++; if(r.count){all["ELEMENT COUNT"]=[1,r.count,what];return;} checked+=r.checked; for(const [k,[n,v]] of Object.entries(r.diff)){(all[k]??=[0,v,what])[0]+=n;}};
 const force=async(sels,pseudo)=>{await b.send("DOM.getDocument",{depth:0}); for(let f=0;f<2;f++){const n=await b.ev(`F[${f}].contentDocument.querySelectorAll(${JSON.stringify(sels)}).length`); for(let i=0;i<n;i++){const o=await b.send("Runtime.evaluate",{expression:`F[${f}].contentDocument.querySelectorAll(${JSON.stringify(sels)})[${i}]`}); const d=await b.send("DOM.requestNode",{objectId:o.result.result.objectId}); await b.send("CSS.forcePseudoState",{nodeId:d.result.nodeId,forcedPseudoClasses:pseudo});}}};
-await b.send("DOM.enable"); await b.send("CSS.enable"); await b.size(3000,1000);
+await b.send("DOM.enable"); await b.send("CSS.enable"); await b.size(3000,1000); await b.go(s.url);
 const press=".btn,.tab,.vrow,.vcard,.tile,.fcard,.eye,button.orb";
 const run=async(w,h,motion,full)=>{const at=`${w}x${h}${motion==="reduce"?" reduce":""} `;
  await b.send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:motion},{name:"prefers-color-scheme",value:theme}]});

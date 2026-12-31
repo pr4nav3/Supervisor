@@ -34,9 +34,12 @@ jobs:
           (cd ../.. && git archive HEAD website) | tar x && mv website after
           cp -r after broken
           sed -i 's/  \.vcard b { font-size: 1\.02rem;/  .vcard b { font-size: 1.03rem;/; s/\.btn:active, \.tab:active, \.vrow:active, /.btn:active, .tab:active, /' broken/styles.css
-          diff before/styles.css after/styles.css | grep -c '^[<>]'; diff after broken | grep -c '^[<>]'
+          diff before/styles.css after/styles.css | grep -c '^[<>]' || true
+          diff after/styles.css broken/styles.css && exit 1 || true
       - name: The comparison notices the two mistakes
-        run: if node cmp.mjs ${{ matrix.theme }} broken 390x844; then echo "missed them"; exit 1; fi
+        run: |
+          node cmp.mjs ${{ matrix.theme }} broken 390x844 | tee broken.txt || true
+          grep -q "vcard>b font-size" broken.txt && grep -q "vrow.* transform" broken.txt
       - name: Every element's style and place
         if: ${{ !cancelled() }}
         run: node cmp.mjs ${{ matrix.theme }} after 1440x900 1100x800 921x900 920x900 760x900 601x900 600x900 390x844 360x740 320x640 844x390 1440x900:r 390x844:r
