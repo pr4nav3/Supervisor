@@ -1790,7 +1790,7 @@ impl SessionStorage {
         // give an app a second key mid-session.
         tx.execute_batch(&format!(
             "DELETE FROM session WHERE ended_at IS NOT NULL;
-             DELETE FROM setting WHERE key IN ('{KNOWN_WORK_KEY}', '{RESET_KEY}');
+             DELETE FROM setting WHERE key IN ('{KNOWN_WORK_KEY}', '{KNOWN_WORK_KEY}.unreadable', '{RESET_KEY}');
              DELETE FROM app_name WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
                                     AND key NOT IN (SELECT activity_key FROM span);
              DELETE FROM app_identity WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
@@ -3704,6 +3704,8 @@ mod tests {
             assert_eq!(storage.known_work().unwrap(), vec!["spotify".to_string()]);
             assert_eq!(aside(&storage, KNOWN_WORK_KEY).as_deref(), Some("[\"code"), "nothing is thrown away");
         }
+        storage.delete_all_history(&[]).unwrap();
+        assert_eq!(aside(&storage, KNOWN_WORK_KEY), None, "but Delete all history means all of it");
     }
 
     #[test]
