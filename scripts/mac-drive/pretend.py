@@ -174,6 +174,7 @@ class Fake(drive.Mac):
         if 'first-run-end-practice' in body: self.end('stopped'); return
         if 'quit-confirm-title' in body: return 'End this session and quit?' if self.quitask else None
         if 'set_status_window_size' in body: return 0
+        if 'innerText' in body: return ''
         if 'hasFocus' in body: return getattr(self,'cardkey',False)
         if 'driveKeys = []' in body: self.keys=[]; return
         if 'driveKeys' in body: return self.keys

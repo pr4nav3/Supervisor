@@ -133,9 +133,10 @@ class App:
         if self.session():
             self.call("stop_session")
             # The timer's page drops what belongs to a session when it sees there is none; one
-            # started before it looked keeps the last one's dismissed card and hidden window.
+            # started before it looked keeps the last one's card and hidden window
+            # (`quick_restart`). A card has no Stop, so the card has to be gone too.
             self.wait("the timer's page without a session", lambda: self.js(
-                "return !document.querySelector('[data-action=\"stop\"]')", "overlay"), 10)
+                "return !document.querySelector('[data-action=\"stop\"], .interrupt-alert')", "overlay"), 10)
 
     def attend(self):
         """Somebody is at the machine. Nobody touches a hosted one, and the app would say Away."""
@@ -1229,6 +1230,31 @@ def comes_along(mac):
         time.sleep(3)
 
 
+def quick_restart(mac):
+    """A session ended while its card is up, and another started: at once, before the timer's page
+    has looked, or after it has. Noted, not judged."""
+    for turn in range(1, 5):
+        at_once = bool(turn % 2)
+
+        def up():
+            mac.start_session(STAGE)
+            open_stage(mac)
+            return card_up(mac, "Neutral")
+        if mac.check(f"a card up before its session ends, {turn} of 4", up):
+            if at_once:
+                mac.call("stop_session")
+            else:
+                mac.end_session()
+            mac.start_session(STAGE)
+            open_stage(mac)
+            time.sleep(8)
+            mac.note(f"the next session started {'at once' if at_once else 'after the page looked'}, {turn} of 4", {
+                "the timer or card on the screen": bool(mac.timer_window()), "in front": mac.front(),
+                "its page says": (mac.js("return document.body.innerText", "overlay") or "")[:120]})
+        mac.end_session()
+        close("Neutral")
+
+
 def card_leaves_all(mac):
     """A click on the card while the main window is minimized, or the user's app is in full screen:
     a window of ours that comes up then takes them out of their app altogether."""
@@ -1831,7 +1857,7 @@ def quits_clean(mac):
 
 SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
-    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "card_leaves_all": card_leaves_all,
+    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,
