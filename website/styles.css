@@ -388,7 +388,6 @@ button.orb:active .orb-core {
   .developing .w { animation: develop 260ms var(--ease-out) backwards; animation-delay: calc(var(--i) * 45ms); }
   @keyframes develop { from { opacity: 0; transform: translateY(5px); } }
   .panel { display: grid; gap: 10px; padding: 20px 22px 22px; border: var(--border); border-radius: 7px; background: var(--sv-panel); box-shadow: 4px 4px 0 var(--sv-shadow-color); }
-  .panel .eyebrow { margin: 0; }
   /* the small labels over the card titles (The reminder, The voice, Download) read at a size of their own */
   .slide .eyebrow, .intro .eyebrow, .get-grid .eyebrow { font-size: 0.92rem; }
   /* The page is a sequence of screens. The scroll rests on one at a time: the words, the four
@@ -455,7 +454,6 @@ button.orb:active .orb-core {
   .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 26px; }
   .fine { margin-top: 12px; }
 
-
   /* the fan: the four personalities as a hand of cards; the front one speaks, then goes to the back */
   .fan { position: relative; justify-self: end; width: min(520px, 100%); height: 430px; }
   .fcard { position: absolute; left: 40px; bottom: 36px; width: 270px; height: 330px; display: grid; grid-template-rows: auto 1fr auto; gap: 12px; padding: 18px 18px 14px; border: var(--border); border-radius: 7px; box-shadow: 4px 4px 0 var(--sv-shadow-color); color: #141410; cursor: pointer; transform-origin: 50% 120%; transform: rotate(var(--r, 0deg)) translate(var(--x, 0px), calc(var(--y, 0px) + var(--lift, 0px))); transition: transform 560ms var(--ease-out), box-shadow 120ms ease-out; will-change: transform; }
@@ -493,7 +491,6 @@ button.orb:active .orb-core {
   .slide.on { opacity: 1; transform: none; pointer-events: auto; transition-delay: 120ms; }
   .slide.out { transform: translateY(-8px); }
   .slide h2 { font-size: clamp(1.4rem, 2.3vw, 1.85rem); letter-spacing: -0.025em; line-height: 1.12; }
-  .slide p { margin: 0; font-size: 1rem; }
 
   /* the tabs are cards of their own; the screen is a card below them, with a gap between */
   /* tabs (36px) and gap (14px) above it, the bar's 90px, and 40px of air: it must fit on a short laptop screen */
@@ -675,7 +672,6 @@ button.orb:active .orb-core {
     .desk { height: max(300px, min(560px, calc(100svh - 330px))); min-height: 0; }
     .tab { padding: 0 10px; white-space: nowrap; }
     .corner { width: 180px; right: 12px; top: 60px; }
-    .corner.centered { width: min(300px, calc(100% - 24px)); }
     .cam { left: 10px; bottom: 10px; width: 132px; padding: 6px; }
     .cam .frame { height: 64px; margin-top: 4px; }
     .cam .head { top: 10px; } .cam .hand { top: 34px; } .cam .ph { top: 22px; } .cam .box { top: 16px; }
