@@ -299,7 +299,7 @@ impl SessionManager {
         if self.current.is_some() {
             return;
         }
-        let strictness = input.strictness.unwrap_or(self.settings.default_strictness);
+        let strictness = input.strictness;
         let pomodoro = input.pomodoro.map(|plan| Pomodoro {
             work_seconds: plan.work_minutes.clamp(5, 120) * 60,
             break_seconds: plan.break_minutes.clamp(1, 60) * 60,
@@ -1734,7 +1734,7 @@ impl Session {
 pub struct StartSessionInput {
     pub goal: String,
     pub duration_minutes: u64,
-    pub strictness: Option<Strictness>,
+    pub strictness: Strictness,
     /// Distractions allowed for this session.
     pub exceptions: Option<Vec<AppRule>>,
     /// Rounds of work with breaks between them; the session is the rounds' work time.
@@ -2288,7 +2288,7 @@ mod tests {
             StartSessionInput {
                 goal: "Research".to_string(),
                 duration_minutes: 25,
-                strictness: Some(Strictness::Strict),
+                strictness: Strictness::Strict,
                 exceptions: Some(vec![AppRule::website("youtube.com")]),
                 pomodoro: None,
                 source: None,
@@ -3408,7 +3408,7 @@ mod tests {
         StartSessionInput {
             goal: goal.to_string(),
             duration_minutes,
-            strictness: Some(strictness),
+            strictness,
             exceptions: None,
             pomodoro: None,
             source: None,
