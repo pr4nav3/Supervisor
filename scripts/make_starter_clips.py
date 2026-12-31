@@ -56,7 +56,7 @@ def generate(args, voice: str, lines_file: pathlib.Path, work: pathlib.Path) -> 
                 sys.executable, str(WORKER), "--model-dir", str(args.model_dir),
                 "--reference", str(VOICES / f"{voice}.wav"), "--phrases", str(lines_file),
                 "--out-dir", str(out), "--cache-dir", str(args.work / "cache"),
-                "--device", args.device, "--seed", str(seed),
+                "--seed", str(seed),
             ], check=True)
             shutil.copyfile(lines_file, made_from)
         for clip in json.loads((out / "worker_report.json").read_text(encoding="utf-8"))["clips"]:
@@ -70,7 +70,6 @@ def main() -> int:
     parser.add_argument("--work", type=pathlib.Path, required=True, help="scratch folder for the takes")
     parser.add_argument("--seeds", type=int, nargs="+", default=[11, 22, 23])
     parser.add_argument("--voices", nargs="+", default=["derek", "elise"])
-    parser.add_argument("--device", default="cpu")
     parser.add_argument("--ids", nargs="+", help="only these line ids; the other clips are kept")
     parser.add_argument("--intros", action="store_true", help="make each voice's hello instead of its lines")
     args = parser.parse_args()
@@ -97,8 +96,6 @@ def main() -> int:
     for voice in args.voices:
         takes = generate(args, voice, lines_file, args.work / voice)
         dest = VOICES / voice
-        if not args.ids:
-            shutil.rmtree(dest, ignore_errors=True)
         dest.mkdir(exist_ok=True)
         keep = {p["id"] for p in phrases}
         for stale in sorted(dest.glob("*.wav")):

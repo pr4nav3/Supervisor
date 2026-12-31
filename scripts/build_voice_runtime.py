@@ -14,13 +14,11 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import stat
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
-from typing import Sequence
 
 
 WORKER_NAME = "supervisor-voice-worker"
@@ -33,16 +31,9 @@ COPY_METADATA = [
 
 
 def runtime_target() -> str:
-    system = platform.system().lower()
-    machine = platform.machine().lower()
-    os_name = {"darwin": "macos", "windows": "windows"}.get(system, system)
-    arch = {
-        "arm64": "arm64",
-        "aarch64": "arm64",
-        "amd64": "x64",
-        "x86_64": "x64",
-    }.get(machine, machine)
-    return f"{os_name}-{arch}"
+    # The two targets build_voice_runtime_manifest.py takes; any other computer stops here.
+    targets = {("Darwin", "arm64"): "macos-arm64", ("Windows", "AMD64"): "windows-x64"}
+    return targets[platform.system(), platform.machine()]
 
 
 def zip_dir(source: Path, output: Path) -> None:
@@ -72,8 +63,6 @@ def build_runtime(output: Path) -> None:
     spec_dir = build_root / "spec"
     runtime_dir = dist_dir / WORKER_NAME
 
-    if runtime_dir.exists():
-        shutil.rmtree(runtime_dir)
     env = os.environ.copy()
     env.setdefault("PYINSTALLER_CONFIG_DIR", str(build_root / "config"))
     env.setdefault("MPLCONFIGDIR", str(build_root / "matplotlib"))
@@ -115,14 +104,13 @@ def build_runtime(output: Path) -> None:
     zip_dir(runtime_dir, output)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build a Supervisor voice runtime zip for this computer.")
-    parser.add_argument("--output", type=Path, help="Output zip path.")
-    args = parser.parse_args(argv)
+def main() -> int:
+    # No options, but --help or a mistyped one shouldn't start the long build.
+    argparse.ArgumentParser(description="Build a Supervisor voice runtime zip for this computer.").parse_args()
     # PyInstaller cannot cross-compile, so the zip is always for this host.
     target = runtime_target()
     repo = Path(__file__).resolve().parents[1]
-    output = args.output or (repo / "build" / "voice-runtime" / f"supervisor-voice-runtime-{target}.zip")
+    output = repo / "build" / "voice-runtime" / f"supervisor-voice-runtime-{target}.zip"
     build_runtime(output)
     with output.open("rb") as handle:
         sha256 = hashlib.file_digest(handle, "sha256").hexdigest()
