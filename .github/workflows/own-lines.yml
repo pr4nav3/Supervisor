@@ -32,3 +32,59 @@ jobs:
       - run: npm run check
       - run: cargo test
         working-directory: src-tauri
+
+  # The real app: 1.0 as it was on its first day, lines rewritten in it, then today's version over it.
+  update:
+    if: contains(github.event.head_commit.message, '[update]')
+    runs-on: windows-latest
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: python -m py_compile scripts/from-published/*.py
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: built
+        with:
+          path: built
+          key: own-lines-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'scripts/from-published/build_*.py') }}
+      - name: Install the published app, for its camera files
+        shell: powershell
+        run: irm https://raw.githubusercontent.com/pr4nav3/Supervisor/main/scripts/install-win.ps1 | iex
+      - name: Build 1.0 from its tag, and today's version
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          npm ci
+          python scripts/from-published/build_old.py built
+          python scripts/from-published/build_new.py built
+          git checkout -q -- src-tauri package.json package-lock.json
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: built
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      - name: Rewrite lines in 1.0
+        run: python scripts/from-published/use_old.py "$RUNNER_TEMP/out" built/old-setup.exe
+      - name: Install today's version over it
+        run: python scripts/from-published/check_new.py "$RUNNER_TEMP/out" built
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: own-lines
+          path: ${{ runner.temp }}/out
+          retention-days: 14
