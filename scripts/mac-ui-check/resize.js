@@ -57,6 +57,7 @@ const problems = (name, f) => {
 const picture = async (f, name) => {
   if (!snap) return;
   const w = f.contentWindow, vh = w.innerHeight, pages = Math.min(6, Math.ceil(f.contentDocument.documentElement.scrollHeight / vh));
+  f.contentDocument.activeElement?.blur();
   f.style.zIndex = 99999;
   for (let p = 0; p < pages; p++) { w.scrollTo(0, p * vh); await sleep(100); await snap.postMessage({ name: `${name}-p${p + 1}`, w: w.innerWidth, h: vh }); }
   w.scrollTo(0, 0); f.style.zIndex = 9999;
