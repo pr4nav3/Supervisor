@@ -4,14 +4,14 @@ const theme=process.argv[2], after=process.argv[3]; const root="cmp-"+process.pi
 fs.cpSync("before",root+"/before",{recursive:true}); fs.cpSync(after,root+"/after",{recursive:true});
 fs.writeFileSync(root+"/index.html",`<!doctype html><style>body{margin:0;display:flex}iframe{border:0;flex:none}</style><iframe id=before></iframe><iframe id=after></iframe><script>
 const F=["before","after"].map(i=>document.getElementById(i)), both=f=>F.map(x=>f(x.contentWindow,x.contentDocument));
-async function load(w,h){await Promise.all(F.map(f=>new Promise(r=>{f.style.width=w+"px";f.style.height=h+"px";f.onload=r;f.src=f.id+"/?still"+Math.random();})));both((W,D)=>{W.setInterval=()=>0;});await Promise.all(both((W,D)=>D.fonts.ready));}
+async function load(w,h){await Promise.all(F.map(f=>new Promise(r=>{f.style.width=w+"px";f.style.height=h+"px";f.onload=r;f.src=f.id+"/?still"+Math.random();})));await Promise.all(both((W,D)=>D.fonts.ready));}
 const settle=()=>both((W,D)=>{for(let k=0;k<3;k++)D.getAnimations().forEach(a=>{try{a.finish()}catch{a.cancel()}});});
 const name=(e,D)=>{let s=e.tagName.toLowerCase()+(e.classList[0]?"."+e.classList[0]:"");for(let p=e.parentElement,n=0;p&&p!==D.body&&n<2;p=p.parentElement,n++)s=(p.classList[0]||p.tagName.toLowerCase())+">"+s;return s;};
 function compare(){settle();both(W=>W.dispatchEvent(new W.Event("resize")));settle();const [A,B]=both((W,D)=>[...D.querySelectorAll("html,body,body *")].filter(e=>e.tagName!=="SCRIPT"));const out={},add=(k,v)=>{(out[k]??=[0,v])[0]++;};if(A.length!==B.length)return {count:[A.length,B.length]};
  const [WA,WB]=F.map(f=>f.contentWindow);let checked=0;
  A.forEach((a,i)=>{const b=B[i];if(a.tagName!==b.tagName)add("tag "+name(a,WA.document),[a.tagName,b.tagName]);const ra=a.getBoundingClientRect(),rb=b.getBoundingClientRect();for(const k of ["left","top","width","height"])if(Math.abs(ra[k]-rb[k])>0.01)add("BOX "+name(a,WA.document),[k,ra[k],rb[k]]);
   if((a.childElementCount?"":a.textContent)!==(b.childElementCount?"":b.textContent))add("TEXT "+name(a,WA.document),[a.textContent,b.textContent]);
-  for(const ps of [null,"::before","::after"]){const ca=WA.getComputedStyle(a,ps),cb=WB.getComputedStyle(b,ps);if(ps&&ca.content==="none"&&cb.content==="none")continue;for(let j=0;j<ca.length;j++){const p=ca[j],x=ca.getPropertyValue(p),y=cb.getPropertyValue(p);checked++;if(x!==y)add(name(a,WA.document)+(ps||"")+" "+p,[x,y]);}}});
+  for(const ps of [null,"::before","::after"]){const ca=WA.getComputedStyle(a,ps),cb=WB.getComputedStyle(b,ps);if(ps&&ca.content==="none"&&cb.content==="none")continue;for(let j=0;j<ca.length;j++){const p=ca[j]; if(p.startsWith("--"))continue; /* a name for a value: what it does shows in the real properties */ const x=ca.getPropertyValue(p),y=cb.getPropertyValue(p);checked++;if(x!==y)add(name(a,WA.document)+(ps||"")+" "+p,[x,y]);}}});
  return {elements:A.length,checked,diff:out};}
 const goto=p=>both((W,D)=>{const e=D.getElementById("scene");W.scrollTo({top:e.offsetTop+(e.offsetHeight-W.innerHeight)*p,behavior:"instant"});});
 const add=(sel,...c)=>both((W,D)=>D.querySelectorAll(sel).forEach(e=>e.classList.add(...c)));
@@ -20,7 +20,7 @@ const s=await serve(root), dir=process.cwd()+"/prof-cmp-"+theme+Date.now(), b=aw
 const all={}; let checked=0,states=0;
 const note=async(what)=>{const r=await b.ev("compare()"); states++; if(r.count){all["ELEMENT COUNT"]=[1,r.count,what];return;} checked+=r.checked; for(const [k,[n,v]] of Object.entries(r.diff)){(all[k]??=[0,v,what])[0]+=n;}};
 const force=async(sels,pseudo)=>{await b.send("DOM.getDocument",{depth:0}); for(let f=0;f<2;f++){const n=await b.ev(`F[${f}].contentDocument.querySelectorAll(${JSON.stringify(sels)}).length`); for(let i=0;i<n;i++){const o=await b.send("Runtime.evaluate",{expression:`F[${f}].contentDocument.querySelectorAll(${JSON.stringify(sels)})[${i}]`}); const d=await b.send("DOM.requestNode",{objectId:o.result.result.objectId}); await b.send("CSS.forcePseudoState",{nodeId:d.result.nodeId,forcedPseudoClasses:pseudo});}}};
-await b.send("DOM.enable"); await b.send("CSS.enable"); await b.size(3000,1000); await b.go(s.url);
+await b.send("DOM.enable"); await b.send("CSS.enable"); await b.send("Page.addScriptToEvaluateOnNewDocument",{source:"window.setInterval=()=>0;let n=7;Math.random=()=>(n=(n*9301+49297)%233280)/233280;"}); await b.size(3000,1000); await b.go(s.url);
 const press=".btn,.tab,.vrow,.vcard,.tile,.fcard,.eye,button.orb";
 const run=async(w,h,motion,full)=>{const at=`${w}x${h}${motion==="reduce"?" reduce":""} `;
  await b.send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:motion},{name:"prefers-color-scheme",value:theme}]});
