@@ -98,7 +98,7 @@
   /* ---- the fan: the front card says its line, then goes to the back of the hand ---- */
   var FANL = { Gentle: "Come on back, you were doing well.", Mom: "Close it, or you're grounded. Don't test me.", "Gen Z": "Bro, lock in.", Stern: "You're wasting your own time. Back to it." };
   var first = document.querySelector(".first");
-  var fcards = Array.from(document.querySelectorAll(".fcard")), fanOrder = [0, 1, 2, 3], fanTimer = null;
+  var fcards = Array.from(document.querySelectorAll(".fcard")), fanOrder = [0, 1, 2, 3], fanTimer = null, fanBox = $("fan"), held = false;
   fcards.forEach(function (c, i) {
     drawWave(c.querySelector(".wave"), c.dataset.tone);
     setWords(c.querySelector(".quote"), "\u201c" + FANL[c.dataset.tone] + "\u201d");
@@ -125,7 +125,7 @@
     }, 360);
   }
   function fanTo(i) { while (fanOrder[0] !== i) { fanOrder.push(fanOrder.shift()); } layoutFan(); sayFront(); runFan(); }
-  function runFan() { clearInterval(fanTimer); if (!reduce) fanTimer = setInterval(function () { if (!audio && first.classList.contains("in")) fanNext(); }, 3800); }
+  function runFan() { clearInterval(fanTimer); if (!reduce) fanTimer = setInterval(function () { if (!audio && !held && first.classList.contains("in")) fanNext(); }, 3800); }
   /* a hidden tab gets no frames, so the hand waits for it to come back */
   document.addEventListener("visibilitychange", function () { if (document.hidden) clearInterval(fanTimer); else runFan(); });
   /* a card that slips away between press and release, as the hand changes, still gets the click; Chrome puts a finger's click up to 15px from the finger */
@@ -135,6 +135,10 @@
     var p = pressed, c = p && p.target.closest(".fcard"); pressed = null;
     if (c && !c.contains(e.target) && Math.hypot(e.clientX - p.clientX, e.clientY - p.clientY) < 30) { e.stopPropagation(); c.click(); }
   }, true);
+  /* the hand holds still while a mouse is over it, and a press starts its count again */
+  fanBox.addEventListener("pointerenter", function (e) { held = e.pointerType === "mouse"; });
+  fanBox.addEventListener("pointerleave", function () { held = false; });
+  fanBox.addEventListener("pointerdown", runFan);
   layoutFan(); runFan();
 
   /* ---- 2 · the demo ---- */
@@ -296,7 +300,6 @@
   /* the hand leans to the right; if the lean would reach past the first screen's edge, the whole
      hand slides left by that much, so no card is ever cut off. The cards turn into place and take
      turns at the front, so an unseen one that is already in the last place is measured instead */
-  var fanBox = $("fan");
   function fitFan() {
     if (!fanBox || innerWidth <= 920) { if (fanBox) fanBox.style.transform = ""; return; }
     fanBox.style.transform = "";
