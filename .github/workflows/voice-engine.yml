@@ -1,7 +1,7 @@
 # TESTING BRANCH ONLY, never for main. The app with the real voice engine on GitHub's machines:
 # the engine and its model come from the public release, through the app's own page. A test
-# identifier, nothing published, no secret. A job runs only when the commit message names its
-# system, so the scarce Macs wait for Windows.
+# identifier, nothing published, no secret. A job runs only when the commit message names it, as
+# [run windows] or [run mac], so the scarce Macs wait for Windows. ("machines" holds "mac", hence the brackets.)
 name: voice-engine
 
 on:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   windows:
-    if: contains(github.event.head_commit.message, 'Windows')
+    if: contains(github.event.head_commit.message, '[run windows]')
     runs-on: windows-latest
     timeout-minutes: 75
     env:
@@ -74,7 +74,7 @@ jobs:
           retention-days: 14
 
   mac:
-    if: contains(github.event.head_commit.message, 'Mac')
+    if: contains(github.event.head_commit.message, '[run mac]')
     # The engine for the Mac is for Apple silicon only.
     runs-on: macos-26
     timeout-minutes: 60
