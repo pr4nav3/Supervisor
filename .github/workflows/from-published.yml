@@ -30,6 +30,41 @@ jobs:
       - run: python -m py_compile scripts/from-published/*.py
       - name: Install the published app and use it
         run: python scripts/from-published/use_old.py "$RUNNER_TEMP/out"
+      # Today's version is built only if its source changed since the last time.
+      - if: ${{ !contains(github.event.head_commit.message, '[use only]') }}
+        id: built
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: new-built
+          key: new-built-${{ runner.os }}-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'scripts/from-published/build_new.py') }}
+      - if: steps.built.outputs.cache-primary-key && steps.built.outputs.cache-hit != 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.built.outputs.cache-primary-key && steps.built.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - if: steps.built.outputs.cache-primary-key && steps.built.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - name: Build today's version
+        if: steps.built.outputs.cache-primary-key && steps.built.outputs.cache-hit != 'true'
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+        run: |
+          npm ci
+          python scripts/from-published/build_new.py new-built
+          git checkout -q -- src-tauri package.json package-lock.json
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.built.outputs.cache-primary-key && steps.built.outputs.cache-hit != 'true'
+        with:
+          path: new-built
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      - name: Install today's version over it
+        if: steps.built.outputs.cache-primary-key
+        run: python scripts/from-published/check_new.py "$RUNNER_TEMP/out" new-built
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

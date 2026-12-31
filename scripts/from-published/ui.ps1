@@ -24,8 +24,8 @@ if ($Verb -eq "tree") {
   }
   exit 0
 }
-$named = @($found | Where-Object { $_.Current.Name -eq $Name -and $_.Current.ControlType.ProgrammaticName -ne "ControlType.Text" })
-if (-not $named) { $named = @($found | Where-Object { $_.Current.Name -eq $Name }) }
+$control = "Button", "Edit", "CheckBox", "ComboBox", "RadioButton", "MenuItem", "ListItem"
+$named = @($found | Where-Object { $_.Current.Name -eq $Name -and $control -contains $_.Current.ControlType.ProgrammaticName.Replace("ControlType.", "") })
 if (-not $named) { Write-Output "no control named '$Name'"; exit 3 }
 $e = $named[-1]
 if ($Verb -eq "press") {
