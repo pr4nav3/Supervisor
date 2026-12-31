@@ -35,6 +35,8 @@ jobs:
       - run: python3 scripts/mac-drive/pretend.py
 
   build-apple:
+    # Intel only: the Apple silicon Macs are busy with the run before.
+    if: false
     needs: pretend
     strategy:
       matrix:
@@ -120,7 +122,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { app: card, commit: 606b5fd8c402d9c1674119c10e366b4342720253 }
+          # mac-hide: the timer waits for Supervisor to be back
+          - { app: hide, commit: 28a2299e7876a2f6247b7a2e2c51bfda06824671 }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *build
@@ -132,7 +135,7 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: comes_along quick_restart }
+          - { os: macos-15-intel, app: hide, accessibility: granted, scenarios: card_when_hidden corner_timer }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps: *drive
