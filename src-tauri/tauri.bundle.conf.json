@@ -2,7 +2,7 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": true,
-    "targets": ["nsis", "app", "dmg"],
+    "targets": ["nsis", "app"],
     "resources": {
       "../build/webcam/": "webcam/",
       "voices/": "voices/",

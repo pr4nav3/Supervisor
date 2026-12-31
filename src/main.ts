@@ -9,7 +9,7 @@ import { dayKey } from "./core/format";
 import { app, appView, composing, errorText, escapeHtml, showFeedback, showProblem } from "./core/dom";
 import {
   activeTab, clearLastError, draft, history, knownHistoryIds, lastError, setActiveTab, setAppNames,
-  setHistory, setLastError, setLastSessionId, setSettingsView, setSiteNames,
+  setHistory, setLastError, setLastSessionId, setSiteNames,
   setSnapshot, setTheme, settings, settingsView, snapshot, theme,
 } from "./core/state";
 import {
@@ -21,12 +21,11 @@ import { flippedStats } from "./screens/report";
 import { refreshTrends, trends, trendsAction } from "./screens/trends";
 import {
   applyWebcamFrame, cameraDown, paintWebcamDom, setWebcamCamera, setWebcamEnabled, setWebcamGpu,
-  stopWebcamPreview, webcamAction,
+  webcamAction,
 } from "./screens/webcam";
 import {
-  distractionDismissedFor, distractionIsActive, distractionLatchKey,
-  overlayAction, overlayMayDraw, overlayMoreOpen, overlayPlacement, overlayVoiceArrived,
-  renderOverlay, setOverlayMoreOpen, syncOverlayPlacement,
+  distractionDismissedFor, distractionIsActive, distractionLatchKey, overlayAction, overlayMayDraw,
+  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -37,37 +36,31 @@ import {
   handleRuleAction, paintRuleEditorHost, ruleEditor, ruleEditorInput, saveRuleForm, setPermanentRules,
   setRuleEditor, setRuleNames,
 } from "./screens/rules";
-import { bindPreflight, preflightAction, preflightOpen, setPreflightOpen } from "./screens/preflight";
+import { bindPreflight, preflightAction, preflightOpen } from "./screens/preflight";
 import {
-  offerAppUpdate, renderSettings, settingsAction, updateDefaultStrictness, updateStatusWindowEnabled,
+  leaveSettingsPage, offerAppUpdate, renderSettings, settingsAction, updateDefaultStrictness, updateStatusWindowEnabled,
 } from "./screens/settings";
 import {
-  bindClipsControls, bindPhraseEditor, clipQueue, closeToneForms, leaveVoiceScreen, linesAction,
-  newToneDraft, paintClipsPanel, phraseBank, phraseEditor, setCustomPhrases, setCustomPhraseSets,
-  setHiddenPhrases, setLinesUnread, setNewToneDraft, setPhraseEditor, setPhraseOverrides, toneDeleteArmed,
-  toneMenuOpen, toneRename,
+  bindClipsControls, bindPhraseEditor, clipQueue, linesAction, newToneDraft, phraseBank, phraseEditor,
+  setCustomPhrases, setCustomPhraseSets, setHiddenPhrases, setLinesUnread, setPhraseOverrides,
+  toneDeleteArmed, toneMenuOpen, toneRename,
 } from "./screens/lines";
 import {
-  announceNudge, bindVoicePreview, bindVoiceWaveforms, dismissDownloadModal,
-  dismissVoiceInfo, ensureSelectedVoice, fitVoiceCardNames, leaveRecording, modelDeleteOpen, normalizeStoredVoiceId,
-  nudgeAudio, paintPlayingClip, paintVoiceLayer, recordedVoice, recordingOpen, refreshVoiceDownload,
-  refreshVoiceStatus, renderVoiceDialogs, setModelDeleteOpen, setVoiceDeleteTargetId,
-  setVoiceDialog, stopClip, voiceAction, voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload,
-  voiceError, voiceInfoId,
+  announceNudge, bindVoicePreview, bindVoiceWaveforms, dismissDownloadModal, ensureSelectedVoice,
+  fitVoiceCardNames, modelDeleteOpen, normalizeStoredVoiceId, nudgeAudio, paintPlayingClip, recordedVoice,
+  recordingOpen, refreshVoiceDownload, refreshVoiceStatus, renderVoiceDialogs, stopClip, voiceAction,
+  voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload, voiceError, voiceInfoId,
 } from "./screens/voice";
 import {
   animateOnArrival, appEdit, appEditTitle, arriveAtWeek, closeWeekPicker, fitShareStats, historyAction,
   historyConfirm, historySearch, historyView, historyWeek, historyWeekStart, noteNewHistory,
-  openHistoryReport, paintModalLayer, paintWeekPicker, refreshHistoryWeek, renderHistory,
-  renderModalLayer, saveAppEdit, scheduleHistorySearch, sessionReport, setAppEdit,
-  setHistoryConfirm, setHistorySearch, setHistoryView, setSessionReport, setShareOpen, shareOpen,
-  weekPickerOpen, weekRecap,
+  openHistoryReport, paintModalLayer, paintWeekPicker, refreshHistoryWeek, renderHistory, renderModalLayer,
+  saveAppEdit, scheduleHistorySearch, sessionReport, setHistorySearch, shareOpen, weekPickerOpen, weekRecap,
 } from "./screens/history";
 import {
-  bindSessionReview, breakOverLine, liveTimer, paintReviewLayer, paintSessionRulesLayer, paintSoFar,
-  playMoment, playNudge, playSessionOver, quitConfirmOpen, renderSession, sessionAction,
-  sessionOver, sessionReview, sessionRulesOpen, setQuitConfirmOpen, setSessionOver,
-  setSessionReview, setSessionRulesOpen, stateClass, stateTitle, statusChip,
+  bindSessionReview, breakOverLine, liveTimer, paintSoFar, playMoment, playNudge, playSessionOver,
+  quitConfirmOpen, renderSession, sessionAction, sessionOver, sessionReview, sessionRulesOpen,
+  setQuitConfirmOpen, setSessionOver, setSessionRulesOpen, stateLook, statusChip,
 } from "./screens/session";
 import { dayCardKey, fitQuote, homeAction, homeTip, renderStreakChip } from "./screens/home";
 
@@ -80,7 +73,6 @@ window.addEventListener("storage", (event) => {
   setTheme(event.newValue === "dark" ? "dark" : "light");
   document.documentElement.dataset.theme = theme;
   windowPainted();
-  bindVoiceWaveforms();
 });
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
@@ -266,7 +258,7 @@ async function init(): Promise<void> {
     }
     // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
     // with its data. That is the first frame worth showing.
-    void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).catch(showFailure).then(() => {
+    void Promise.all([refreshTrends(), refreshVoiceStatus(false)]).catch(showFailure).then(() => {
       render();
       showOnceOnScreen();
     });
@@ -317,7 +309,6 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   }
   // The first snapshot brings the saved settings: the start screen begins from them.
   if (appView === "main" && !snapshot) {
-    draft.strictness = next.settings.default_strictness;
     draft.voiceId = normalizeStoredVoiceId(next.settings.voice_profile);
   }
   // SQLite can hand a deleted id (the practice's) to a new session, whose report must still open.
@@ -337,7 +328,8 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   if (!next.current) {
     setQuitConfirmOpen(false);
   }
-  // The practice ended without the first run ending it (End session, or it ran out).
+  // The practice ended: End practice, its reminder answered, End session, or it ran out. Once it
+  // caught something, on to the last step.
   if (practice && next.current?.id !== practice.id) {
     const run = practice;
     setPractice(null);
@@ -407,147 +399,66 @@ export async function refreshSnapshotNow(): Promise<void> {
   reconcilePolling();
 }
 
+/** Escape closes what is on top, by the action of its own button where that does the same. */
 function closeTopLayer(): void {
   clearLastError();
-  // Quit can be chosen from the tray over anything, so its question is on top (renderModalLayer).
-  if (quitConfirmOpen) {
-    setQuitConfirmOpen(false);
-    paintModalLayer();
-    return;
+  const inHistory = activeTab === "history";
+  const layers: [open: unknown, close: string | (() => void)][] = [
+    // Quit can be chosen from the tray over anything, so its question is on top (renderModalLayer).
+    [quitConfirmOpen, "cancel-quit"],
+    [voiceBusy === "download-model" && ["complete", "cancelling", "error"].includes(voiceDownload?.phase ?? ""), dismissDownloadModal],
+    // Its button opens the report as well.
+    [sessionOver, () => {
+      setSessionOver(null);
+      paintModalLayer();
+    }],
+    [shareOpen, "close-share"],
+    // The delete confirm sits over the engine popup: it closes first.
+    [modelDeleteOpen, "cancel-delete-model"],
+    [voiceDialog, `close-${voiceDialog}`],
+    [newToneDraft !== null, "cancel-new-tone"],
+    [toneMenuOpen || toneRename || toneDeleteArmed, "cancel-delete-tone"],
+    // A voice job under way: what is below stays.
+    [voiceBusy, () => {}],
+    [appEdit, "app-edit-cancel"],
+    [ruleEditor, () => {
+      setRuleEditor(null);
+      paintRuleEditorHost();
+    }],
+    [phraseEditor, "cancel-phrase-editor"],
+    [historyConfirm, "cancel-history-confirm"],
+    [voiceDeleteTargetId, "cancel-delete-voice"],
+    [voiceInfoId, "close-voice-info"],
+    [recordingOpen, "close-recording"],
+    [sessionRulesOpen, "close-session-rules"],
+    // Escape skips the first run, but never walks out on a practice that is running.
+    [firstRunOpen, () => practice || closeFirstRun()],
+    [preflightOpen, "close-preflight"],
+    // Both are kept for when History is opened again: Escape on another tab isn't about them.
+    [inHistory && sessionReview, "review-later"],
+    [inHistory && (historyView === "report" || historyView === "trends"), "close-report"],
+    [weekPickerOpen, "toggle-week-picker"],
+    [inHistory && historySearch, clearHistorySearch],
+    [overlayMoreOpen, "toggle-overlay-more"],
+    // The distraction card: Escape is Back to my task.
+    [appView === "overlay" && distractionIsActive(), "dismiss-distraction"],
+    [appView === "main" && activeTab === "settings" && settingsView !== "home", "back-settings"],
+  ];
+  const close = layers.find(([open]) => open)?.[1];
+  if (typeof close === "string") {
+    void runAction(close);
+  } else {
+    close?.();
   }
-  if (voiceBusy === "download-model" && ["complete", "cancelling", "error"].includes(voiceDownload?.phase ?? "")) {
-    dismissDownloadModal();
-    return;
+}
+
+function clearHistorySearch(): void {
+  setHistorySearch("");
+  const input = document.querySelector<HTMLInputElement>("#history-search");
+  if (input) {
+    input.value = "";
   }
-  if (sessionOver) {
-    setSessionOver(null);
-    paintModalLayer();
-    return;
-  }
-  if (shareOpen) {
-    setShareOpen(false);
-    paintModalLayer();
-    return;
-  }
-  // The delete confirm sits over the engine popup: it closes first.
-  if (modelDeleteOpen) {
-    setModelDeleteOpen(false);
-    paintVoiceLayer();
-    return;
-  }
-  if (voiceDialog) {
-    setVoiceDialog(null);
-    paintVoiceLayer();
-    return;
-  }
-  if (newToneDraft !== null) {
-    setNewToneDraft(null);
-    paintVoiceLayer();
-    return;
-  }
-  if (toneMenuOpen || toneRename || toneDeleteArmed) {
-    closeToneForms();
-    paintClipsPanel();
-    return;
-  }
-  if (voiceBusy) {
-    return;
-  }
-  if (appEdit) {
-    setAppEdit(null);
-    paintModalLayer();
-    return;
-  }
-  if (ruleEditor) {
-    setRuleEditor(null);
-    paintRuleEditorHost();
-    return;
-  }
-  if (phraseEditor) {
-    setPhraseEditor(null);
-    paintVoiceLayer();
-    return;
-  }
-  if (historyConfirm) {
-    setHistoryConfirm(null);
-    paintModalLayer();
-    return;
-  }
-  if (voiceDeleteTargetId) {
-    setVoiceDeleteTargetId(null);
-    paintVoiceLayer();
-    return;
-  }
-  if (voiceInfoId) {
-    dismissVoiceInfo();
-    paintVoiceLayer();
-    return;
-  }
-  if (recordingOpen) {
-    leaveRecording();
-    return;
-  }
-  if (sessionRulesOpen) {
-    setSessionRulesOpen(false);
-    setRuleEditor(null);
-    paintSessionRulesLayer();
-    return;
-  }
-  // Escape skips the first run, but never walks out on a practice that is running.
-  if (firstRunOpen) {
-    if (!practice) {
-      closeFirstRun();
-    }
-    return;
-  }
-  if (preflightOpen) {
-    setPreflightOpen(false);
-    setRuleEditor(null);
-    animateOnArrival("session");
-    render();
-    return;
-  }
-  // Both are kept for when History is opened again: Escape on another tab isn't about them.
-  if (activeTab === "history" && sessionReview) {
-    // Like Ask me later: nothing saved.
-    setSessionReview(null);
-    paintReviewLayer();
-    return;
-  }
-  if (activeTab === "history" && (historyView === "report" || historyView === "trends")) {
-    setHistoryView("list");
-    setSessionReport(null);
-    setHistoryConfirm(null);
-    void arriveAtWeek().catch(showFailure);
-    return;
-  }
-  if (weekPickerOpen) {
-    closeWeekPicker();
-    paintWeekPicker();
-    return;
-  }
-  if (activeTab === "history" && historySearch) {
-    setHistorySearch("");
-    const input = document.querySelector<HTMLInputElement>("#history-search");
-    if (input) {
-      input.value = "";
-    }
-    scheduleHistorySearch();
-    return;
-  }
-  if (overlayMoreOpen) {
-    setOverlayMoreOpen(false);
-    render();
-    return;
-  }
-  // The distraction card: Escape is Back to my task.
-  if (appView === "overlay" && distractionIsActive()) {
-    void runAction("dismiss-distraction");
-    return;
-  }
-  if (appView === "main" && activeTab === "settings" && settingsView !== "home") {
-    void runAction("back-settings");
-  }
+  scheduleHistorySearch();
 }
 
 export function editorIsOpen(): boolean {
@@ -590,7 +501,6 @@ function sessionViewKey(current: CurrentSession | null): string {
     return "";
   }
   const focus = current.focus;
-  const sample = focus?.sample;
   const rules = current.exceptions.map((rule) => `${rule.target}\t${rule.value}`).join("\n");
   return [
     current.id,
@@ -606,7 +516,6 @@ function sessionViewKey(current: CurrentSession | null): string {
     focus?.should_nudge ? 1 : 0,
     focus?.interrupt ? 1 : 0,
     focus?.matched_rule?.value ?? "",
-    sample?.app_name ?? "",
     focus?.activity.key ?? "",
     current.metrics.nudges,
     current.camera.phone ? 1 : 0,
@@ -663,10 +572,11 @@ function paintLive(current: CurrentSession | null): void {
   }
   const slab = document.querySelector<HTMLElement>(".active-state-card");
   if (slab) {
-    slab.className = `state-slab active-state-card ${stateClass(current)}`;
-    const title = slab.querySelector("h2");
-    if (title) {
-      title.textContent = stateTitle(current);
+    const { title, colour } = stateLook(current);
+    slab.className = `state-slab active-state-card ${colour}`;
+    const headline = slab.querySelector("h2");
+    if (headline) {
+      headline.textContent = title;
     }
   }
   const { label, percent } = liveTimer(current);
@@ -702,7 +612,7 @@ export function render(): void {
     }
     app.innerHTML = page;
     bindEvents();
-    syncOverlayPlacement(current);
+    syncOverlayPlacement();
     restoreUiState(ui);
     // This window has no banner: an error shows once as a toast.
     if (lastError !== toastedError) {
@@ -761,9 +671,7 @@ export function render(): void {
   fitShareStats();
   if (document.fonts.status !== "loaded") {
     void document.fonts.ready.then(() => {
-      if (document.querySelector(".voice-card")) {
-        fitVoiceCardNames();
-      }
+      fitVoiceCardNames();
       // The webfont changes the other cards' heights, and so the room the quote has.
       fitQuote();
       fitShareStats();
@@ -858,16 +766,9 @@ document.addEventListener("click", (event) => {
   if (next && next !== activeTab) {
     clearLastError();
     animateOnArrival(next);
-    const leavingWebcam = settingsView === "webcam";
-    if (voiceInfoId) {
-      dismissVoiceInfo();
-    }
     setActiveTab(next);
     if (next !== "settings") {
-      if (settingsView === "voice") {
-        leaveVoiceScreen();
-      }
-      setSettingsView("home");
+      leaveSettingsPage();
       setRuleEditor(null);
     }
     closeWeekPicker();
@@ -876,9 +777,6 @@ document.addEventListener("click", (event) => {
       void arriveAtWeek().catch(showFailure);
     } else {
       render();
-    }
-    if (leavingWebcam) {
-      void stopWebcamPreview();
     }
   }
   const button = target.closest<HTMLElement>("[data-action]");

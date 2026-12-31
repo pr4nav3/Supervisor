@@ -23,22 +23,20 @@ use std::sync::atomic::{AtomicU32, Ordering};
 #[cfg(not(target_os = "windows"))]
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// The window in front, as captured. It stays in the backend: the page gets the `Activity`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActivitySample {
     pub captured_at: String,
     pub app_name: String,
     pub app_label: String,
     /// Native identity (see `app_identity`): a packaged app's AUMID, a bundle id, or the
     /// program's maker and name. Kept apart from the label, which can change.
-    #[serde(skip)]
     pub app_identity: String,
     /// The history key `app_identity` was given. `None` until assigned; the stem stands in.
-    #[serde(skip)]
     pub app_key: Option<String>,
     pub process_path: String,
     pub process_id: u64,
-    /// Read for attribution only; never sent to the UI or stored.
-    #[serde(skip)]
+    /// Read for attribution only; never stored.
     pub window_title: Option<String>,
     pub window_id: String,
     pub bounds: Bounds,
@@ -47,7 +45,6 @@ pub struct ActivitySample {
     /// OS shell UI (Start, Search, Alt-Tab, taskbar...). Sessions keep the previous window.
     pub shell_surface: bool,
     /// Set only when a browser is in front.
-    #[serde(skip)]
     pub browser: Option<BrowserRead>,
 }
 
@@ -59,7 +56,7 @@ pub struct BrowserRead {
     pub editing: bool,
 }
 
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Bounds {
     pub x: f64,
     pub y: f64,

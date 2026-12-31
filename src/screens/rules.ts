@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppRule, RuleEditor, RulesSaved } from "../core/types";
+import type { AppRule, RuleEditor } from "../core/types";
 import { attr, errorText, escapeHtml, showFeedback, showProblem } from "../core/dom";
 import { appNames, displayName, setLastError, siteNames } from "../core/state";
 import { render } from "../core/shell";
@@ -293,9 +293,6 @@ export async function savePendingRule(): Promise<boolean> {
 
 export async function handleRuleAction(button: HTMLButtonElement): Promise<void> {
   const action = button.dataset.ruleAction;
-  if (!action) {
-    return;
-  }
 
   if (action === "add") {
     ruleEditor = editorFor(null);
@@ -490,8 +487,7 @@ async function saveRules(next: AppRule[]): Promise<string> {
     const after = new Set(next.map(ruleKey));
     const fresh = await invoke<AppRule[]>("get_rules");
     const concurrent = fresh.filter((rule) => !before.has(ruleKey(rule)) && !after.has(ruleKey(rule)));
-    const saved = await invoke<RulesSaved>("update_rules", { rules: [...concurrent, ...next] });
-    permanentRules = saved.rules;
+    permanentRules = await invoke<AppRule[]>("update_rules", { rules: [...concurrent, ...next] });
     setLastError("");
     return "";
   } catch (error) {
@@ -514,8 +510,4 @@ async function saveRuleNames(named: Record<string, string>): Promise<string> {
   } catch (error) {
     return errorText(error);
   }
-}
-
-export function cloneRules(rules: AppRule[]): AppRule[] {
-  return rules.map((rule) => ({ ...rule }));
 }

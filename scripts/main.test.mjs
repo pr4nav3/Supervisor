@@ -37,6 +37,8 @@ Object.assign(backend, {
     ...past(id), strictness: "normal", focus_percent: 100, focused_seconds: 5, nudge_count: 0, phone_seconds: 0, longest_stretch_seconds: 5, spans: [], events: [], apps: [],
   }),
   review_candidates: () => [],
+  stop_webcam_preview: () => null,
+  list_cameras: () => [],
   "plugin:event|listen": () => 0,
   window_painted: () => { asksToShow += 1; },
 });
@@ -47,6 +49,10 @@ globalThis.localStorage.getItem = (key) => (key === "review.lastOffered" ? "1" :
 /** The window's own key listeners, so a test can press Escape. */
 const keydown = [];
 globalThis.addEventListener = (type, listener) => type === "keydown" && keydown.push(listener);
+
+/** The page's own click listeners, so a test can click a tab. */
+const clicked = [];
+document.addEventListener = (type, listener) => type === "click" && clicked.push(listener);
 
 // The window starts out of sight, where WebKit runs no animation frames.
 const { requestAnimationFrame } = globalThis;
@@ -107,6 +113,29 @@ test("the first session after the practice opens its report, though it has the p
   await main.refreshSnapshotNow();
   await settle();
   assert.equal(history.sessionReport?.id, 2);
+});
+
+test("a practice that caught something ends on the last step, and leaves no session or report", async () => {
+  history.setSessionReport(null);
+  const saved = [];
+  const { setItem } = globalThis.localStorage;
+  globalThis.localStorage.setItem = (key, value) => saved.push(`${key}=${value}`);
+  for (const [id, caught] of [[60, false], [61, true]]) {
+    held.current = id;
+    await main.refreshSnapshotNow();
+    firstRun.setFirstRunStep("catch");
+    firstRun.setFirstRunOpen(true);
+    firstRun.setPractice({ id, caught });
+    await firstRun.firstRunAction("first-run-end-practice");
+    await settle();
+    assert.deepEqual([firstRun.practice, held.current, held.history.some((item) => item.id === id), history.sessionReport], [null, null, false, null]);
+    assert.ok(firstRun.practiceQuietUntil > Date.now() + 4000, "its closing line stays quiet");
+    assert.equal(firstRun.currentFirstRunStep(), caught ? "done" : "catch");
+    assert.equal(saved.includes("firstRun.done=1"), caught);
+  }
+  globalThis.localStorage.setItem = setItem;
+  firstRun.setFirstRunOpen(false);
+  firstRun.setFirstRunStep(null);
 });
 
 test("a session that ends while a dialog is open opens its report once the dialog closes", async () => {
@@ -287,7 +316,7 @@ test("a new distraction's name is never saved over names that couldn't be read",
     get_rule_names: locked,
     set_rule_names: ({ names }) => (saves.push(names), names),
     get_rules: () => [netflix],
-    update_rules: ({ rules: list }) => ({ rules: list }),
+    update_rules: ({ rules: list }) => list,
     resolve_app_input: () => ({ target: "app", value: "steam" }),
   });
   await rules.handleRuleAction({ dataset: { ruleAction: "add" } });
@@ -302,6 +331,34 @@ test("a new distraction's name is never saved over names that couldn't be read",
   assert.deepEqual(rules.distractions().map(({ name }) => name).sort(), ["Films", "Steam"]);
 });
 
+test("a practice that couldn't be removed from History says so, when it ends and at the next launch", async () => {
+  const refused = "Couldn't remove the practice from History: database is locked";
+  const { delete_session } = backend;
+  backend.delete_session = () => {
+    throw "database is locked";
+  };
+  held.current = 62;
+  await main.refreshSnapshotNow();
+  firstRun.setPractice({ id: 62, caught: false });
+  await firstRun.firstRunAction("first-run-end-practice");
+  await settle();
+  assert.equal(held.history[0].id, 62, "it is still there");
+  assert.deepEqual([toast(), state.lastError], [{ text: refused, problem: true }, refused]);
+
+  // Supervisor closed on a practice, and the next launch can't remove it either.
+  dom.showFeedback("");
+  const { getItem } = globalThis.localStorage;
+  globalThis.localStorage.getItem = (key) => (key === "practice.id" ? "62" : getItem(key));
+  const page = await launch({});
+  globalThis.localStorage.getItem = getItem;
+  assert.deepEqual([toast(), state.lastError], [{ text: refused, problem: true }, refused]);
+  assert.match(page, /id="last-error"[^>]*>Couldn&#039;t remove the practice from History: database is locked</);
+
+  backend.delete_session = delete_session;
+  held.history = held.history.filter((item) => item.id !== 62);
+  state.setLastError("");
+});
+
 test("Escape on the Quit question answers it, not the popup underneath", async () => {
   const voice = await import("../src/screens/voice.ts");
   const session = await import("../src/screens/session.ts");
@@ -310,7 +367,7 @@ test("Escape on the Quit question answers it, not the popup underneath", async (
   const popups = {
     "a distraction": [() => rules.handleRuleAction({ dataset: { ruleAction: "add" } }), () => rules.ruleEditor, () => rules.setRuleEditor(null)],
     "a line": [() => lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back" }), () => lines.phraseEditor, () => lines.setPhraseEditor(null)],
-    "a voice popup": [() => voice.setVoiceDialog("voice-help"), () => voice.voiceDialog, () => voice.setVoiceDialog(null)],
+    "a voice popup": [() => voice.voiceAction("open-voice-help"), () => voice.voiceDialog, () => voice.voiceAction("close-voice-help")],
     "an app": [() => history.setAppEdit(appEdit), () => history.appEdit, () => history.setAppEdit(null)],
     "a download": [
       () => {
@@ -386,6 +443,31 @@ test("a form left open on a Settings page doesn't outlive the page", async () =>
   assert.deepEqual(left, Object.fromEntries(Object.keys(ways).map((name) => [name, 0])));
 });
 
+test("every way off a Settings page switches the camera off and lets go of the voice engine", async () => {
+  const settingsPage = await import("../src/screens/settings.ts");
+  const voice = await import("../src/screens/voice.ts");
+  const calls = [];
+  backend.stop_webcam_preview = () => void calls.push("camera");
+  backend.release_voice_worker = () => void calls.push("engine");
+  const tab = (name) => clicked.forEach((listener) => listener({ target: { closest: (selector) => (selector === "[data-tab]" ? { dataset: { tab: name } } : null) } }));
+  const ways = { back: () => settingsPage.settingsAction("back-settings"), tab: () => tab("session"), report: () => history.openHistoryReport(1) };
+  const seen = {};
+  for (const [name, leave] of Object.entries(ways)) {
+    for (const page of ["webcam", "voice"]) {
+      state.setActiveTab("settings");
+      state.setSettingsView(page);
+      calls.length = 0;
+      await leave();
+      await settle();
+      seen[`${page}, ${name}`] = [calls.join(), state.settingsView, voice.voiceInfoId];
+    }
+  }
+  backend.stop_webcam_preview = () => null;
+  delete backend.release_voice_worker;
+  state.setActiveTab("session");
+  assert.deepEqual(seen, Object.fromEntries(Object.keys(ways).flatMap((name) => [[`webcam, ${name}`, ["camera", "home", null]], [`voice, ${name}`, ["engine", "home", null]]])));
+});
+
 test("a microphone that opens after the recording dialog closed is stopped, and reminders still play", async () => {
   const voice = await import("../src/screens/voice.ts");
   // What the backend holds: a start waits for the microphone question, and clear stops it.
@@ -444,4 +526,94 @@ test("a microphone that opens after the recording dialog closed is stopped, and 
   assert.match(voice.renderVoiceDialogs(), /data-action="stop-recording"/);
   await voice.voiceAction("discard-recording");
   assert.deepEqual([voice.recordingOpen, microphone], [false, false]);
+});
+
+test("Escape closes every popup, one at a time, from the top down", async () => {
+  const load = (name) => import(`../src/screens/${name}.ts`);
+  const [voice, session, preflight, overlay] = await Promise.all(["voice", "session", "preflight", "overlay"].map(load));
+  const escape = async () => {
+    keydown[0]({ key: "Escape" });
+    await settle();
+    assert.equal(state.lastError, ""); // where an action that threw is shown
+  };
+  const edit = { kind: "app", key: "code", label: "Code", name: "Code", address: "code", distraction: false, wasDistraction: false, sessionIds: [], listable: true, allowed: false, error: "" };
+  backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [] });
+  backend.get_voice_model_download = () => ({ phase: "cancelling", downloaded_bytes: 1, total_bytes: 9, model: {}, runtime: {} });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  backend.release_voice_worker = () => null;
+  backend.get_focus_days = () => [];
+  backend.set_status_window_size = () => 0;
+  backend.search_sessions = () => [];
+  held.current = 70;
+  await main.refreshSnapshotNow();
+  // From the top down: how each opens, and whether it is open.
+  const layers = {
+    "the Quit question": [() => session.setQuitConfirmOpen(true), () => session.quitConfirmOpen],
+    "a download that is stopping": [() => voice.refreshVoiceDownload(), () => voice.voiceBusy],
+    "Session done": [() => session.setSessionOver({ voice: { speaking: false, voice: "Elise", line: "Done.", moment: "sessionover", turn: 1 }, session: null }), () => session.sessionOver],
+    Share: [() => history.setShareOpen(true), () => history.shareOpen],
+    "deleting the voice engine": [() => voice.voiceAction("ask-delete-model"), () => voice.modelDeleteOpen],
+    "a voice popup": [() => voice.voiceAction("open-model-info"), () => voice.voiceDialog],
+    "a new personality": [() => lines.linesAction("new-tone"), () => lines.newToneDraft !== null],
+    "a personality's menu": [() => lines.linesAction("toggle-tone-menu"), () => lines.toneMenuOpen],
+    "an app": [() => history.setAppEdit(edit), () => history.appEdit],
+    "a distraction": [() => rules.handleRuleAction({ dataset: { ruleAction: "add" } }), () => rules.ruleEditor],
+    "a line": [() => lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back" }), () => lines.phraseEditor],
+    "deleting history": [() => history.setHistoryConfirm({ kind: "delete-all" }), () => history.historyConfirm],
+    "deleting a voice": [() => voice.voiceAction("confirm-delete-voice", { dataset: { profileId: "nan" } }), () => voice.voiceDeleteTargetId],
+    "a voice's settings": [() => voice.voiceAction("voice-info", { dataset: { voiceId: "starter-male" } }), () => voice.voiceInfoId],
+    "the recording dialog": [() => voice.voiceAction("record-voice"), () => voice.recordingOpen],
+    "Edit distractions": [() => session.sessionAction("open-session-rules"), () => session.sessionRulesOpen],
+    "Getting started": [() => firstRun.setFirstRunOpen(true), () => firstRun.firstRunOpen],
+    "the start screen": [() => preflight.preflightAction("open-preflight"), () => preflight.preflightOpen],
+    "the review": [() => session.setSessionReview({ id: 1, saving: false, items: [] }), () => session.sessionReview],
+    "a report": [() => history.openHistoryReport(1), () => history.historyView === "report"],
+    "the week picker": [() => history.historyAction("toggle-week-picker"), () => history.weekPickerOpen],
+    "a search": [() => history.setHistorySearch("Read"), () => history.historySearch],
+    "the timer window's More": [() => overlay.setOverlayMoreOpen(true), () => overlay.overlayMoreOpen],
+  };
+  const names = Object.keys(layers);
+  const open = () => names.filter((name) => layers[name][1]());
+  state.setActiveTab("history");
+  history.setHistoryView("list"); // an earlier test's report
+  history.setSessionReport(null);
+  assert.deepEqual(open(), []);
+  for (const name of names) {
+    await layers[name][0]();
+    assert.deepEqual(open(), [name]);
+    await escape();
+    assert.deepEqual(open(), [], `${name} closes`);
+  }
+  // All at once, though they never are: each press closes only the one on top. Opening some
+  // puts others away, so what is missing is opened again, and the download last. A new
+  // personality always puts a personality's menu away, so the menu sits this out.
+  const all = names.filter((name) => name !== "a personality's menu");
+  const [quit, download, ...rest] = all;
+  for (let round = 0; round < 4; round += 1) {
+    for (const name of [...rest].reverse()) {
+      if (!layers[name][1]()) await layers[name][0]();
+    }
+  }
+  await layers[download][0]();
+  await layers[quit][0]();
+  assert.deepEqual(open(), all);
+  const closed = [];
+  for (let press = 0; press < all.length; press += 1) {
+    const before = open();
+    await escape();
+    closed.push(before.filter((name) => !layers[name][1]()));
+  }
+  assert.deepEqual(closed, all.map((name) => [name]));
+
+  // A practice that is running is not walked out on.
+  firstRun.setPractice({ id: 70, caught: false });
+  firstRun.setFirstRunOpen(true);
+  await escape();
+  assert.equal(firstRun.firstRunOpen, true);
+  firstRun.setPractice(null);
+  firstRun.setFirstRunOpen(false);
+  state.setActiveTab("session");
+  backend.stop_session();
+  await main.refreshSnapshotNow();
+  await settle();
 });

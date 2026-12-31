@@ -38,7 +38,6 @@ pub struct WebcamFrame {
     pub phone_in_frame: bool,
     #[serde(default)]
     pub jpeg: String,
-    #[serde(default)]
     pub error: Option<String>,
     /// False on a preview picture sent between detections: the labels are the last detection's.
     #[serde(default = "yes")]
@@ -69,6 +68,7 @@ impl WebcamFrame {
 }
 
 /// One worker serves both the Settings preview and live sessions.
+#[derive(Default)]
 pub struct WebcamPreview {
     starting: Mutex<()>,
     stop: Mutex<Arc<AtomicBool>>,
@@ -86,25 +86,9 @@ pub struct WebcamPreview {
     gpu_failed: Arc<AtomicBool>,
 }
 
-impl Default for WebcamPreview {
-    fn default() -> Self {
-        Self {
-            starting: Mutex::new(()),
-            stop: Mutex::new(Arc::new(AtomicBool::new(false))),
-            child: Mutex::new(None),
-            preview: AtomicBool::new(false),
-            failed_at: Arc::new(Mutex::new(None)),
-            last_line_at: Arc::new(Mutex::new(None)),
-            spawned_at: Mutex::new(None),
-            lifetime: Mutex::new(None),
-            gpu_failed: Arc::new(AtomicBool::new(false)),
-        }
-    }
-}
-
-impl Drop for WebcamPreview {
-    fn drop(&mut self) {
-        stop_preview(self);
+fn mark_failed(failed_at: &Mutex<Option<Instant>>) {
+    if let Ok(mut at) = failed_at.lock() {
+        *at = Some(Instant::now());
     }
 }
 
@@ -150,33 +134,8 @@ impl WebcamPreview {
             .is_some_and(|at| at.elapsed() < RETRY_AFTER)
     }
 
-    fn mark_failed(&self) {
-        if let Ok(mut at) = self.failed_at.lock() {
-            *at = Some(Instant::now());
-        }
-    }
     fn take_child(&self) -> Option<Child> {
         self.child.lock().ok().and_then(|mut slot| slot.take())
-    }
-
-    fn store_child(&self, child: Child) -> Result<(), String> {
-        let mut slot = self
-            .child
-            .lock()
-            .map_err(|_| "Supervisor needs a restart before it can use the webcam again.".to_string())?;
-        *slot = Some(child);
-        Ok(())
-    }
-
-    fn replace_stop_flag(&self) -> Result<Arc<AtomicBool>, String> {
-        let mut slot = self
-            .stop
-            .lock()
-            .map_err(|_| "Supervisor needs a restart before it can use the webcam again.".to_string())?;
-        slot.store(true, Ordering::SeqCst);
-        let next = Arc::new(AtomicBool::new(false));
-        *slot = Arc::clone(&next);
-        Ok(next)
     }
 
     pub fn is_running(&self) -> bool {
@@ -217,7 +176,7 @@ pub fn start_worker(
     stop_preview(state);
     let started = spawn_worker(app, state, gpu, camera, preview);
     if started.is_err() {
-        state.mark_failed();
+        mark_failed(&state.failed_at);
     }
     started
 }
@@ -265,14 +224,19 @@ fn spawn_worker(
         .stdout
         .take()
         .ok_or_else(|| "Could not start the camera: it gave no output.".to_string())?;
-    let stop = state.replace_stop_flag()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut slot = state.stop.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        slot.store(true, Ordering::SeqCst);
+        *slot = Arc::clone(&stop);
+    }
     if let Ok(mut lifetime) = state.lifetime.lock() {
         *lifetime = Some(crate::voice::bind_worker_lifetime(&child));
     }
     if let Ok(mut at) = state.spawned_at.lock() {
         *at = Some(Instant::now());
     }
-    state.store_child(child)?;
+    *state.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
     state.preview.store(preview, Ordering::SeqCst);
     if let Ok(mut at) = state.failed_at.lock() {
         *at = None;
@@ -437,9 +401,7 @@ fn read_worker<R: std::io::Read>(
     }
     if !stop.load(Ordering::SeqCst) {
         if !gpu_broke {
-            if let Ok(mut at) = failed_at.lock() {
-                *at = Some(Instant::now());
-            }
+            mark_failed(&failed_at);
         }
         if !reported_error {
             let _ = app.emit(WORKER_EVENT, WebcamFrame::error_frame("The camera stopped."));

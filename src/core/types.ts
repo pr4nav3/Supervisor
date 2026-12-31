@@ -30,11 +30,6 @@ export interface CapturePermissions {
   accessibility: PermissionState;
 }
 
-/** The window in front; the backend sends more than the screens read. */
-interface ActivitySample {
-  app_name: string;
-}
-
 /** What is being supervised: an app, a website, or one of the browser's own rows. */
 interface Activity {
   kind: ActivityKind;
@@ -49,7 +44,6 @@ export interface AppRule {
 }
 
 interface FocusSnapshot {
-  sample: ActivitySample;
   activity: Activity;
   /** A website or a non-browser app: something a rule can name. */
   markable: boolean;
@@ -101,8 +95,6 @@ export interface SessionSettings {
 
 interface SessionMetrics {
   focused_seconds: number;
-  /** Time a phone or watch was seen out, counted as distracted. */
-  phone_seconds: number;
   nudges: number;
 }
 
@@ -161,7 +153,6 @@ interface SummarySegment {
 export interface ReportSpan {
   started_offset_seconds: number;
   seconds: number;
-  kind: ActivityKind;
   label: string;
   state: string;
   /** The session was paused, or on a break, just before this span. */
@@ -185,7 +176,6 @@ export interface SessionReport {
   phone_seconds: number;
   nudge_count: number;
   longest_stretch_seconds: number;
-  median_stretch_seconds: number;
   spans: ReportSpan[];
   apps: RecapApp[];
   events: ReportEvent[];
@@ -276,10 +266,6 @@ export interface SessionSnapshot {
   storage_notice: StorageNotice | null;
 }
 
-export interface RulesSaved {
-  rules: AppRule[];
-}
-
 /** The add and edit form: a name, and the website and the app it blocks. The name fills a box until
  *  the user types in it (`siteTouched`), and turns a part on or off until the user clicks it (`siteOnTouched`). */
 export interface RuleEditor {
@@ -309,6 +295,8 @@ export interface VoiceModelStatus {
 
 interface VoiceRuntimeStatus {
   installed: boolean;
+  /** The program's size on disk, null until it is counted. */
+  installed_bytes: number | null;
 }
 
 interface VoiceSystemInfo {

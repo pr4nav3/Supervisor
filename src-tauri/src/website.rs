@@ -207,8 +207,12 @@ pub fn site_label(key: &str) -> String {
 }
 
 /// The built-in names, for sites the user has not named.
-pub fn preset_names() -> impl Iterator<Item = (&'static str, &'static str)> {
+fn preset_names() -> impl Iterator<Item = (&'static str, &'static str)> {
     SITES.iter().chain(NAMES_ONLY).copied()
+}
+
+pub fn preset_name_map() -> std::collections::HashMap<String, String> {
+    preset_names().map(|(key, label)| (key.to_string(), label.to_string())).collect()
 }
 
 /// Fallback when the address cannot be read: one outer title segment must equal a verified

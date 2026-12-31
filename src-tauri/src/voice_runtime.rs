@@ -6,9 +6,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex,
 };
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use zip::ZipArchive;
 
 const WORKER_API_VERSION: u32 = 1;
@@ -41,11 +41,13 @@ const MANIFEST_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Clone, Debug, Serialize)]
 pub struct VoiceRuntimeStatus {
     pub installed: bool,
+    /// What the engine's program takes up unpacked; `None` until it is counted.
+    pub installed_bytes: Option<u64>,
     pub required_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
-pub struct VoiceRuntimeDownloadProgress {
+pub struct DownloadProgress {
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
     pub step: DownloadStep,
@@ -76,11 +78,13 @@ struct RuntimeAsset {
     url: String,
     sha256: String,
     bytes: u64,
-    executable: Option<String>,
+    executable: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RuntimeInstall {
+    /// Written for Supervisor 1.0, which can't read a record without it: going back to that
+    /// version would download the engine again. Nothing here reads it.
     version: String,
     target: String,
     worker_api: u32,
@@ -93,6 +97,7 @@ pub fn status(root: &Path) -> VoiceRuntimeStatus {
     if dev_worker_command().is_some() {
         return VoiceRuntimeStatus {
             installed: true,
+            installed_bytes: None,
             required_bytes: Some(0),
         };
     }
@@ -100,13 +105,54 @@ pub fn status(root: &Path) -> VoiceRuntimeStatus {
     match installed_runtime(root) {
         Ok(Some((install, _))) => VoiceRuntimeStatus {
             installed: true,
+            installed_bytes: unpacked_bytes(root),
             required_bytes: Some(install.archive_bytes),
         },
         _ => VoiceRuntimeStatus {
             installed: false,
+            installed_bytes: None,
             required_bytes: None,
         },
     }
+}
+
+/// Counted once per run and install, on a thread of its own: the program is 16,000 files, and a
+/// status must not wait for them. An install writes its record anew, so the record's time tells
+/// a new one, a repair with the same zip included.
+fn unpacked_bytes(root: &Path) -> Option<u64> {
+    type Install = (PathBuf, SystemTime);
+    static COUNTED: Mutex<Option<(Install, Option<u64>)>> = Mutex::new(None);
+
+    let record = runtime_root(root).join(INSTALL_FILE);
+    let written = fs::metadata(&record).and_then(|meta| meta.modified()).ok()?;
+    let install = (record, written);
+    let mut counted = COUNTED.lock().ok()?;
+    if let Some((of, bytes)) = counted.as_ref() {
+        if *of == install {
+            return *bytes;
+        }
+    }
+    *counted = Some((install.clone(), None));
+    let dir = current_runtime_dir(root);
+    std::thread::spawn(move || {
+        let bytes = crate::voice::dir_size(&dir).ok();
+        if let Ok(mut counted) = COUNTED.lock() {
+            // Not when another install came in between: that one has its own count.
+            if let Some((_, slot)) = counted.as_mut().filter(|(of, _)| *of == install) {
+                *slot = bytes;
+            }
+        }
+    });
+    None
+}
+
+/// The zips' `bytes` in the published engine list (DEFAULT_MANIFEST_URL), version 2026-11-05.2.
+/// Only for the size said before a download: the list is not fetched until then, and the download
+/// takes its size from there. scripts/build_voice_runtime_manifest.py says when these are old.
+const ENGINE_ZIP_BYTES: u64 = if cfg!(target_os = "macos") { 245_301_016 } else { 310_795_234 };
+
+pub(crate) fn missing_bytes(root: &Path) -> u64 {
+    if status(root).installed { 0 } else { ENGINE_ZIP_BYTES }
 }
 
 pub fn worker_command(root: &Path) -> Result<Command, String> {
@@ -125,7 +171,7 @@ pub fn install_runtime(
     root: &Path,
     rest_bytes: u64,
     cancel: Arc<AtomicBool>,
-    mut progress: impl FnMut(VoiceRuntimeDownloadProgress),
+    mut progress: impl FnMut(DownloadProgress),
 ) -> Result<VoiceRuntimeStatus, String> {
     let current = status(root);
     if dev_worker_command().is_some() {
@@ -155,20 +201,21 @@ pub fn install_runtime(
     // Named after the hash, so a partial of an asset since replaced at the same URL is never
     // resumed into the new one (old bytes + new bytes fail the hash). Older partials go.
     remove_other_partials(&runtime_root(root), &archive_path);
-    // The zip, then its unpacked copy (about twice the zip) beside it until the zip is removed.
-    // A part kept from an earlier attempt already has its share.
+    // The zip, then its unpacked copy (about three times the zip) beside it until the zip is
+    // removed; the margin `ensure_free_space` adds covers the zip. A part kept from an earlier
+    // attempt already has its share.
     let kept = file_bytes(&archive_path).min(asset.bytes);
     crate::voice::ensure_free_space(root, install_space(asset.bytes, rest_bytes) - kept)?;
     let client = download_client()?;
     // A failed attempt leaves the partial zip for the next one to resume; a cancel removes it.
     fetch_file(&client, &asset.url, &archive_path, asset.bytes, &cancel, |downloaded| {
-        progress(VoiceRuntimeDownloadProgress {
+        progress(DownloadProgress {
             downloaded_bytes: downloaded,
             total_bytes: asset.bytes,
             step: DownloadStep::Downloading,
         });
     })?;
-    progress(VoiceRuntimeDownloadProgress {
+    progress(DownloadProgress {
         downloaded_bytes: asset.bytes,
         total_bytes: asset.bytes,
         step: DownloadStep::Unpacking,
@@ -219,9 +266,9 @@ fn remove_other_partials(dir: &Path, keep: &Path) {
 
 fn report_installed(
     current: VoiceRuntimeStatus,
-    progress: &mut impl FnMut(VoiceRuntimeDownloadProgress),
+    progress: &mut impl FnMut(DownloadProgress),
 ) -> VoiceRuntimeStatus {
-    progress(VoiceRuntimeDownloadProgress {
+    progress(DownloadProgress {
         downloaded_bytes: current.required_bytes.unwrap_or(0),
         total_bytes: current.required_bytes.unwrap_or(0),
         step: DownloadStep::Checking,
@@ -358,7 +405,6 @@ pub(crate) fn fetch_file(
         downloaded += chunk.len() as u64;
         progress(downloaded);
     }
-    writer.flush().map_err(|error| crate::plain(NOT_SAVED, error))?;
 
     if cancel.load(Ordering::SeqCst) {
         let _ = fs::remove_file(path);
@@ -405,8 +451,7 @@ fn select_runtime_asset(
     if !asset.url.starts_with("https://") {
         return Err(crate::plain(ENGINE_LIST_DAMAGED, format!("{target} must use HTTPS")));
     }
-    let executable = asset.executable.clone().unwrap_or_else(default_executable);
-    if safe_relative_path(&executable).is_none() {
+    if safe_relative_path(&asset.executable).is_none() {
         return Err(crate::plain(ENGINE_LIST_DAMAGED, format!("{target} has an unsafe executable path")));
     }
 
@@ -447,56 +492,41 @@ fn install_archive(
 ) -> Result<(), String> {
     let staging = runtime_root(root).join(STAGING_DIR);
     let result = (|| {
-        let bytes = fs::metadata(archive_path)
-            .map_err(|error| error.to_string())?
-            .len();
-        if bytes != asset.bytes {
-            return Err("The voice engine download was incomplete. Try again.".to_string());
-        }
         if sha256_file(archive_path, cancel)? != asset.sha256 {
             return Err(DOWNLOAD_DAMAGED.to_string());
-        }
-        if cancel.load(Ordering::SeqCst) {
-            return Err(DOWNLOAD_CANCELLED.to_string());
         }
 
         if staging.exists() {
             fs::remove_dir_all(&staging).map_err(|error| error.to_string())?;
         }
         fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
-        if let Err(error) = extract_zip(archive_path, &staging, cancel) {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(error);
-        }
+        extract_zip(archive_path, &staging, cancel)?;
         if cancel.load(Ordering::SeqCst) {
-            let _ = fs::remove_dir_all(&staging);
             return Err(DOWNLOAD_CANCELLED.to_string());
         }
 
-        let executable = asset.executable.clone().unwrap_or_else(default_executable);
-        let executable_path = staging.join(&executable);
+        let executable_path = staging.join(&asset.executable);
         if !executable_path.is_file() {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(crate::plain("The voice engine download is incomplete. Try again.", executable));
+            return Err(crate::plain("The voice engine download is incomplete. Try again.", &asset.executable));
         }
         make_executable(&executable_path)?;
 
-        let had_previous = replace_runtime_dir(root, &staging)?;
+        replace_runtime_dir(root, &staging)?;
         if let Err(error) = write_json(
             &runtime_root(root).join(INSTALL_FILE),
             &RuntimeInstall {
                 version: version.to_string(),
                 target: target.to_string(),
                 worker_api: WORKER_API_VERSION,
-                executable,
+                executable: asset.executable.clone(),
                 archive_sha256: asset.sha256.clone(),
                 archive_bytes: asset.bytes,
             },
         ) {
-            restore_previous_runtime(root, had_previous);
+            restore_previous_runtime(root);
             return Err(error);
         }
-        remove_previous_runtime(root);
+        let _ = fs::remove_dir_all(runtime_root(root).join(PREVIOUS_DIR));
         Ok(())
     })();
 
@@ -507,40 +537,27 @@ fn install_archive(
     result
 }
 
-fn replace_runtime_dir(root: &Path, staging: &Path) -> Result<bool, String> {
+fn replace_runtime_dir(root: &Path, staging: &Path) -> Result<(), String> {
     let current = current_runtime_dir(root);
     let previous = runtime_root(root).join(PREVIOUS_DIR);
     if previous.exists() {
         fs::remove_dir_all(&previous).map_err(|error| crate::plain(NOT_REPLACED, error))?;
     }
-    let had_previous = current.exists();
-    if had_previous {
+    if current.exists() {
         fs::rename(&current, &previous).map_err(|error| crate::plain(NOT_REPLACED, error))?;
     }
 
     if let Err(error) = fs::rename(staging, &current) {
-        if previous.exists() {
-            let _ = fs::rename(&previous, &current);
-        }
+        let _ = fs::rename(&previous, &current);
         return Err(crate::plain(NOT_REPLACED, error));
     }
-    Ok(had_previous)
+    Ok(())
 }
 
-fn restore_previous_runtime(root: &Path, had_previous: bool) {
+fn restore_previous_runtime(root: &Path) {
     let current = current_runtime_dir(root);
-    let previous = runtime_root(root).join(PREVIOUS_DIR);
     let _ = fs::remove_dir_all(&current);
-    if had_previous {
-        let _ = fs::rename(previous, current);
-    }
-}
-
-fn remove_previous_runtime(root: &Path) {
-    let previous = runtime_root(root).join(PREVIOUS_DIR);
-    if previous.exists() {
-        let _ = fs::remove_dir_all(previous);
-    }
+    let _ = fs::rename(runtime_root(root).join(PREVIOUS_DIR), current);
 }
 
 fn installed_runtime(root: &Path) -> Result<Option<(RuntimeInstall, PathBuf)>, String> {
@@ -684,64 +701,18 @@ fn dev_worker_command() -> Option<Command> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    if let Some(worker) = std::env::var_os("SUPERVISOR_VOICE_WORKER").map(PathBuf::from) {
-        let python = std::env::var_os("SUPERVISOR_VOICE_PYTHON").map(PathBuf::from);
-        return worker_command_from_paths(worker, python);
-    }
-    let root = dev_repo_root()?;
+    repo_worker_command(&dev_repo_root()?)
+}
+
+/// `None` without the repo's Python for the engine: the installed engine is used then.
+fn repo_worker_command(root: &Path) -> Option<Command> {
     let worker = root.join("voice_worker").join("chatterbox_nano_worker.py");
-    worker_command_from_paths(worker, debug_worker_python(&root))
-}
-
-/// A script runs under a Python (given, or the venv beside it); anything else runs as is.
-fn worker_command_from_paths(worker: PathBuf, python: Option<PathBuf>) -> Option<Command> {
-    let worker = resolve_dev_path(worker)?;
-    let python = python
-        .and_then(resolve_dev_path)
-        .or_else(|| inferred_python_for_worker(&worker));
-    let is_python_script = worker
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("py"));
-    match (python, is_python_script) {
-        (Some(python), _) => {
-            let mut command = Command::new(python);
-            command.arg(worker);
-            Some(command)
-        }
-        (None, true) => None,
-        (None, false) => Some(Command::new(worker)),
+    if !worker.is_file() {
+        return None;
     }
-}
-
-fn resolve_dev_path(path: PathBuf) -> Option<PathBuf> {
-    let candidates = if path.is_absolute() {
-        vec![path]
-    } else {
-        let mut candidates = Vec::new();
-        if let Ok(cwd) = std::env::current_dir() {
-            candidates.push(cwd.join(&path));
-        }
-        if let Some(root) = dev_repo_root() {
-            candidates.push(root.join(path));
-        }
-        candidates
-    };
-
-    // Not canonicalized: a venv interpreter may be a symlink that must stay as written.
-    candidates.into_iter().find(|candidate| candidate.is_file())
-}
-
-fn inferred_python_for_worker(worker: &Path) -> Option<PathBuf> {
-    let dir = worker.parent()?;
-    let python = if cfg!(target_os = "windows") {
-        dir.join(".venv").join("Scripts").join("python.exe")
-    } else {
-        dir.join(".venv").join("bin").join("python")
-    };
-    // Never canonicalize a venv's python: on macOS and Linux `bin/python` is a symlink to the
-    // base interpreter, and resolving it runs that interpreter without the venv's packages.
-    python.is_file().then_some(python)
+    let mut command = Command::new(debug_worker_python(root)?);
+    command.arg(worker);
+    Some(command)
 }
 
 fn debug_worker_python(root: &Path) -> Option<PathBuf> {
@@ -756,24 +727,15 @@ fn debug_worker_python(root: &Path) -> Option<PathBuf> {
         PathBuf::from("bin").join("python")
     };
 
-    [root.join(platform_venv), root.join(".venv-voice-runtime")]
-        .into_iter()
-        .map(|venv| venv.join(&executable))
-        .find(|python| python.is_file())
+    // Never canonicalize a venv's python: on macOS and Linux `bin/python` is a symlink to the
+    // base interpreter, and resolving it runs that interpreter without the venv's packages.
+    Some(root.join(platform_venv).join(executable)).filter(|python| python.is_file())
 }
 
 fn dev_repo_root() -> Option<PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map(Path::to_path_buf)
-}
-
-fn default_executable() -> String {
-    if cfg!(target_os = "windows") {
-        "supervisor-voice-worker.exe".to_string()
-    } else {
-        "supervisor-voice-worker".to_string()
-    }
 }
 
 fn runtime_root(root: &Path) -> PathBuf {
@@ -817,8 +779,16 @@ pub(crate) fn sha256_file(path: &Path, cancel: &AtomicBool) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::UNIX_EPOCH;
     use zip::write::SimpleFileOptions;
+
+    fn default_executable() -> String {
+        if cfg!(target_os = "windows") {
+            "supervisor-voice-worker.exe".to_string()
+        } else {
+            "supervisor-voice-worker".to_string()
+        }
+    }
 
     #[test]
     fn target_uses_release_arch_names() {
@@ -858,7 +828,6 @@ mod tests {
             // Read the request first: a socket closed under an unsent request reads as no reply.
             let _ = std::io::Read::read(&mut stream, &mut [0u8; 4096]);
             stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-            let _ = stream.flush();
         });
         let error = fetch_file(&download_client().unwrap(), &url, &path, 10, &AtomicBool::new(false), |_| {}).unwrap_err();
         assert_eq!(error, SERVER_REFUSED);
@@ -942,7 +911,7 @@ new bytes!"
         assert_eq!(select_runtime_asset(&manifest, &target).unwrap_err(), ENGINE_LIST_DAMAGED);
 
         manifest.runtimes.pop();
-        manifest.runtimes[0].executable = Some("../worker".to_string());
+        manifest.runtimes[0].executable = "../worker".to_string();
         assert_eq!(select_runtime_asset(&manifest, &target).unwrap_err(), ENGINE_LIST_DAMAGED);
     }
 
@@ -985,6 +954,47 @@ new bytes!"
         asset.sha256 = "0".repeat(64);
         assert!(!same_engine(&install, &asset), "a new zip would never arrive");
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_unpacked_size_is_counted_again_after_an_install() {
+        let root = test_dir("unpacked-size");
+        fs::create_dir_all(&root).unwrap();
+        let archive = root.join("runtime.zip");
+        let install_and_count = |content: &[u8]| {
+            let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+            zip.start_file(default_executable(), SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"worker").unwrap();
+            zip.start_file("_internal/lib.bin", SimpleFileOptions::default()).unwrap();
+            zip.write_all(content).unwrap();
+            zip.finish().unwrap();
+            let asset = asset_for_archive(&archive);
+            install_archive(&root, &archive, "v", &runtime_target(), &asset, &AtomicBool::new(false)).unwrap();
+            assert_eq!(unpacked_bytes(&root), None, "nothing waits for the count");
+            for _ in 0..100 {
+                if let Some(bytes) = unpacked_bytes(&root) {
+                    return bytes;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            panic!("never counted");
+        };
+        assert_eq!(install_and_count(&[0; 1000]), 1006);
+        assert_eq!(install_and_count(&[0; 50]), 56, "the size of the engine before");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// The count on a real engine: `SUPERVISOR_TEST_VOICE_DIR=<a voice folder>
+    /// cargo test manual_count_real_engine -- --ignored --nocapture`
+    #[test]
+    #[ignore = "manual: needs an installed engine"]
+    fn manual_count_real_engine() {
+        let root = PathBuf::from(std::env::var("SUPERVISOR_TEST_VOICE_DIR").expect("set SUPERVISOR_TEST_VOICE_DIR"));
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let bytes = crate::voice::dir_size(&current_runtime_dir(&root)).unwrap();
+            println!("{bytes} bytes in {:?}", started.elapsed());
+        }
     }
 
     #[test]
@@ -1096,29 +1106,27 @@ new bytes!"
     }
 
     #[test]
-    fn python_worker_uses_resolved_sibling_venv() {
-        let root = test_dir("worker-launch");
-        let worker = root.join("worker.py");
-        let python = if cfg!(target_os = "windows") {
-            root.join(".venv").join("Scripts").join("python.exe")
+    fn missing_dev_worker_is_not_reported_available() {
+        let root = test_dir("missing");
+        let python = root.join(if cfg!(target_os = "windows") {
+            ".venv-voice-runtime-windows/Scripts/python.exe"
         } else {
-            root.join(".venv").join("bin").join("python")
-        };
+            ".venv-voice-runtime-macos/bin/python"
+        });
         fs::create_dir_all(python.parent().unwrap()).unwrap();
-        fs::write(&worker, b"print('ok')").unwrap();
         fs::write(&python, b"").unwrap();
+        assert!(repo_worker_command(&root).is_none());
 
-        let command = worker_command_from_paths(worker.clone(), None).unwrap();
-
-        assert_eq!(command.get_program(), python.as_os_str());
+        let worker = root.join("voice_worker").join("chatterbox_nano_worker.py");
+        fs::create_dir_all(worker.parent().unwrap()).unwrap();
+        fs::write(&worker, b"").unwrap();
+        let command = repo_worker_command(&root).unwrap();
+        assert_eq!(Path::new(command.get_program()), python);
         assert_eq!(command.get_args().collect::<Vec<_>>(), [worker.as_os_str()]);
 
+        fs::remove_file(&python).unwrap();
+        assert!(repo_worker_command(&root).is_none(), "without the Python the installed engine is used");
         let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn missing_dev_worker_is_not_reported_available() {
-        assert!(worker_command_from_paths(test_dir("missing").join("worker.py"), None).is_none());
     }
 
     fn manifest_for(target: &str) -> VoicePackManifest {
@@ -1130,7 +1138,7 @@ new bytes!"
                 url: "https://example.invalid/runtime.zip".to_string(),
                 sha256: "0".repeat(64),
                 bytes: 1,
-                executable: Some(default_executable()),
+                executable: default_executable(),
             }],
         }
     }
@@ -1141,7 +1149,7 @@ new bytes!"
             url: "https://example.invalid/runtime.zip".to_string(),
             sha256: sha256_file(path, &AtomicBool::new(false)).unwrap(),
             bytes: fs::metadata(path).unwrap().len(),
-            executable: Some(default_executable()),
+            executable: default_executable(),
         }
     }
 

@@ -53,6 +53,7 @@ class MakeStarterClips(unittest.TestCase):
 
     def test_takes_of_other_lines_or_an_older_text_are_not_used_again(self):
         self.make("--ids", "a")
+        (self.root / "src-tauri/voices/derek/gone.wav").write_bytes(b"")  # no longer a line
         run = self.make()
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.clips(), {"a": len("Lock in."), "b": len("Close it.")})

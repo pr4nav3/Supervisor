@@ -1,26 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  AppRule, DailyFocus, HistoryConfirm, HistoryView, HistoryWeek, MonthRecap, RecapApp, RulesSaved,
+  AppRule, DailyFocus, HistoryConfirm, HistoryView, HistoryWeek, MonthRecap, RecapApp,
   SessionReport, SessionSummary, Tab, TrendPeriod, WeekRecap,
 } from "../core/types";
 import {
-  addDaysKey, addMonthsKey, dayKey, formatBytes, formatHours, formatSpan,
-  formatWeekRange, formatWeekStart, mondayKey, monthKey, parseDayKey,
+  addDaysKey, addMonthsKey, counted, dayKey, formatBytes, formatHours, formatSpan,
+  formatWeekRange, formatWeekStart, mondayKey, monthKey, monthLabel, parseDayKey,
   smartBarHeight, thisMondayKey,
 } from "../core/format";
 import { attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
 import {
   activeTab, appNames, clearLastError, displayName, history, knownHistoryIds, lastError, setActiveTab,
-  setAppNames, setLastError, setReadError, setSettingsView, setSiteNames, settingsView,
+  setAppNames, setLastError, setReadError, setSiteNames,
 } from "../core/state";
-import { paintSlot, reconcilePolling, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
+import { paintSlot, refreshHistory, refreshSnapshotNow, render } from "../core/shell";
 import { copyCanvas, drawMonthCard, drawWeekCard } from "../core/cards";
 import { flippedStats, flipStat, renderSessionReport } from "./report";
 import { refreshTrendPeriods, refreshTrends, renderTrends, setTrendPage, trends } from "./trends";
-import { stopWebcamPreview } from "./webcam";
 import { practiceIds } from "./firstRun";
 import { permanentRules, setPermanentRules, setRuleEditor } from "./rules";
-import { leaveVoiceScreen } from "./lines";
+import { leaveSettingsPage } from "./settings";
 import { renderQuitConfirm, renderReviewLayer, renderSessionOver, setSessionReview } from "./session";
 import { setDayCardKey } from "./home";
 
@@ -136,7 +135,7 @@ function deleteAllCopy(bytes: number | null | undefined): string[] {
         ? "so it's about one burst"
         : `so it's about ${Math.round(1 / ratio)} bursts`;
   return [
-    `All of it takes up ${formatBytes(bytes)}. A quick burst of phone photos is around 30 MB, ${comparison}.`,
+    `All of it takes up ${formatBytes(bytes)}. A quick burst of phone photos is around ${formatBytes(PHOTO_BURST_BYTES)}, ${comparison}.`,
     cost,
   ];
 }
@@ -223,7 +222,7 @@ function renderHistoryBody(): string {
         <button type="button" class="${historyPane === "apps" ? "is-on" : ""}" aria-pressed="${historyPane === "apps"}" data-action="history-pane" data-pane="apps">Apps &amp; sites${unread ? "" : ` · ${recap?.apps.filter((app) => app.group !== "Away").length ?? 0}`}</button>
       </div>
     </div>
-    ${unread ? `<section class="panel history-list-panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
+    ${unread ? `<section class="panel"></section>` : historyPane === "apps" ? renderWeekAppsPane(recap) : renderSessionsPane(sessions, emptyWeek)}
   `;
 }
 
@@ -339,21 +338,21 @@ function renderHistoryToolbar(weekStart: string): string {
   `;
 }
 
-const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 const PICKER_GRID_DAYS = 42;
 
 /** A month of days, shaded by focused time, with the viewed week outlined; a click picks that
  * day's week. */
 function renderWeekPicker(weekStart: string, oldestMonday: string): string {
-  const month = pickerMonth || monthKey(weekStart);
+  const month = pickerMonth;
   const today = dayKey(new Date());
   const currentMonth = monthKey(today);
   const weekEnd = addDaysKey(weekStart, 6);
   const gridStart = mondayKey(month);
   const prevDisabled = month <= monthKey(oldestMonday);
   const nextDisabled = month >= currentMonth;
-  const title = parseDayKey(month).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const title = monthLabel(parseDayKey(month));
   const cells = Array.from({ length: PICKER_GRID_DAYS }, (_, index) => {
     const day = addDaysKey(gridStart, index);
     const inMonth = day.slice(0, 7) === month.slice(0, 7);
@@ -372,9 +371,8 @@ function renderWeekPicker(weekStart: string, oldestMonday: string): string {
       .filter(Boolean)
       .join(" ");
     const info = pickerDays[day];
-    const label = info
-      ? `${parseDayKey(day).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}, ${formatHours(info.focus_seconds)} focused`
-      : parseDayKey(day).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const when = parseDayKey(day).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const label = info ? `${when}, ${formatHours(info.focus_seconds)} focused` : when;
     return `<button type="button" class="${classes}" data-action="pick-week" data-day="${day}" ${future ? "disabled" : ""} aria-label="${attr(label)}" title="${attr(label)}">${Number(day.slice(8))}</button>`;
   });
   // Each week is one row, so hovering any of its days lights the whole week: the thing a click picks.
@@ -397,7 +395,7 @@ function renderWeekPicker(weekStart: string, oldestMonday: string): string {
 
 /** Loads the days with sessions for the month the picker shows. */
 async function loadPickerDays(): Promise<void> {
-  const month = pickerMonth || monthKey(historyWeekStart || thisMondayKey());
+  const month = pickerMonth;
   const start = mondayKey(month);
   const request = ++pickerRequest;
   try {
@@ -493,9 +491,9 @@ function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: b
   const current = weekStart === thisMondayKey();
   const todayIndex = (new Date().getDay() + 6) % 7;
   let value = "—";
-  let caption = "Nothing to compare";
+  let caption = "";
   if (!recap) {
-    caption = "";
+    // Still being read: a dash alone.
   } else if (weeks.length === 0 && !trends.has_earlier) {
     value = "No weeks yet";
     caption = "Finish a session and this week starts the chart.";
@@ -506,7 +504,7 @@ function renderTrendsDoor(weekStart: string, recap: WeekRecap | null, animate: b
   } else if (previous.session_count === 0 && recap.session_count === 0) {
     value = "Quiet";
     caption = current ? "no sessions this week or last" : "no sessions either week";
-  } else if (recap && previous && (previous.session_count > 0 || recap.session_count > 0)) {
+  } else {
     const before = current && todayIndex < 6 ? focusThrough(previousStart, todayIndex) : previous.focus_seconds;
     // A running week is measured against last week up to the same weekday; "so far" says so.
     const against = current ? "last week" : "the week before";
@@ -553,7 +551,7 @@ function renderDoorChart(shown: TrendPeriod[], weekStart: string, animate: boole
       ${shown
         .map((week, index) => {
           const classes = ["trend-spark-bar", week.start === weekStart ? "is-viewed" : "", week.start === running ? "is-running" : "", week.focus_seconds === 0 ? "is-empty" : ""].filter(Boolean).join(" ");
-          const sessions = week.session_count === 1 ? "1 session" : `${week.session_count} sessions`;
+          const sessions = counted(week.session_count, "session");
           const tip = `${formatWeekStart(week.start)} · ${formatHours(week.focus_seconds)}${week.start === running ? " so far" : ""}`;
           return `
             <button type="button" class="trend-spark-track" data-action="pick-week" data-day="${attr(week.start)}" aria-label="${attr(`${tip} · ${sessions}. Show this week`)}">
@@ -587,7 +585,7 @@ function focusThrough(weekStart: string, weekdayIndex: number): number {
 
 function renderSessionsPane(sessions: SessionSummary[], emptyText: string): string {
   return `
-    <section class="panel history-list-panel">
+    <section class="panel">
       <div class="history-list">
         ${
           sessions.length === 0
@@ -615,9 +613,9 @@ function renderSearchResults(): string {
   const query = historySearch.trim();
   const results = historySearchResults;
   if (results === null) {
-    return `<section class="panel history-list-panel"><p class="empty">Searching…</p></section>`;
+    return `<section class="panel"><p class="empty">Searching…</p></section>`;
   }
-  const count = results.length === 1 ? "1 session" : `${results.length} sessions`;
+  const count = counted(results.length, "session");
   return `
     <div class="history-search-head">
       <p class="eyebrow">${count} matching “${escapeHtml(query)}”</p>
@@ -632,12 +630,10 @@ const SEARCH_LIMIT = 100;
 
 function renderWeekAppsPane(recap: WeekRecap | null): string {
   if (!recap || recap.session_count === 0) {
-    return `<section class="panel history-list-panel"><p class="empty">No sessions ${shownWeekWords()}, so there are no apps and sites to show yet.</p></section>`;
+    return `<section class="panel"><p class="empty">No sessions ${shownWeekWords()}, so there are no apps and sites to show yet.</p></section>`;
   }
-  const work = recap.apps.filter((app) => app.group === "Work");
-  const distractions = recap.apps.filter((app) => app.group === "Distractions");
-  if (work.length + distractions.length === 0) {
-    return `<section class="panel history-list-panel"><p class="empty">Sessions ran, but Supervisor couldn't name any app or site. Time on the desktop or in a window it couldn't read isn't listed.</p></section>`;
+  if (!recap.apps.some((app) => app.group !== "Away")) {
+    return `<section class="panel"><p class="empty">Sessions ran, but Supervisor couldn't name any app or site. Time on the desktop or in a window it couldn't read isn't listed.</p></section>`;
   }
   return `<section class="panel week-apps">${renderAppColumns(recap.apps, null, "week")}</section>`;
 }
@@ -699,15 +695,13 @@ export function renderAppColumns(apps: RecapApp[], sessionId: number | null, per
       ${column("Work", work, noWork)}
       ${column("Distractions", distractions, period === "week" ? `Nothing from the distractions list came up ${shownWeekWords()}.` : "Nothing from the distractions list came up.")}
     </div>
-    ${awayLine || editable ? `<div class="week-app-foot">${awayLine ? `<span>${escapeHtml(awayLine)}</span>` : ""}${editable ? `<span>${APP_EDIT_HINT}</span>` : ""}</div>` : ""}
+    ${awayLine || editable ? `<div class="week-app-foot">${awayLine ? `<span>${escapeHtml(awayLine)}</span>` : ""}${editable ? `<span>Click a row to rename it or change how it counts.</span>` : ""}</div>` : ""}
   `;
 }
 
-const APP_EDIT_HINT = "Click a row to rename it or change how it counts.";
-
 /** One line per app or site: its name and its time. A real app or site is a quiet button that
  *  opens its popup (see AppEdit); `sessionId` is the report's session, or null for the week. */
-function renderAppRows(items: RecapApp[], sessionId: number | null, allowed = new Set<string>()): string {
+function renderAppRows(items: RecapApp[], sessionId: number | null, allowed: Set<string>): string {
   return items
     .map((app) => {
       const tone = app.group === "Distractions" ? "is-distraction" : "";
@@ -721,7 +715,7 @@ function renderAppRows(items: RecapApp[], sessionId: number | null, allowed = ne
         return `<div class="recap-app-row ${tone}">${cells}</div>`;
       }
       return `
-        <button type="button" class="recap-app-row is-editable ${tone}" data-action="edit-app" data-kind="${app.kind}" data-key="${attr(app.key)}" data-label="${attr(app.label)}" data-distraction="${app.group === "Distractions"}" data-allowed="${wasAllowed}" data-session-id="${sessionId ?? ""}" aria-label="${attr(`Edit ${app.label}`)}">
+        <button type="button" class="recap-app-row ${tone}" data-action="edit-app" data-kind="${app.kind}" data-key="${attr(app.key)}" data-label="${attr(app.label)}" data-distraction="${app.group === "Distractions"}" data-allowed="${wasAllowed}" data-session-id="${sessionId ?? ""}" aria-label="${attr(`Edit ${app.label}`)}">
           ${cells}
         </button>
       `;
@@ -873,7 +867,7 @@ export async function saveAppEdit(): Promise<void> {
       const others = permanentRules.filter((rule) => !named(rule, edit.key) && !named(rule, ruleValue) && !typedName(rule));
       const rules = keep ? [{ target, value: ruleValue }, ...others] : others;
       if (JSON.stringify(rules) !== JSON.stringify(permanentRules)) {
-        setPermanentRules((await invoke<RulesSaved>("update_rules", { rules })).rules);
+        setPermanentRules(await invoke<AppRule[]>("update_rules", { rules }));
       }
     }
     // Each reclassified session comes back as its report, already carrying the new name.
@@ -892,7 +886,7 @@ export async function saveAppEdit(): Promise<void> {
     setDayCardKey("");
     await refreshHistory();
     await refreshSnapshotNow();
-    await Promise.all([refreshHistoryWeek(false), refreshTrends(false)]);
+    await Promise.all([refreshHistoryWeek(false), refreshTrends()]);
   } catch (error) {
     edit.error = errorText(error);
     paintModalLayer();
@@ -912,7 +906,7 @@ export async function saveAppEdit(): Promise<void> {
 
 /** The report's bar in miniature: each run of a state at its real place and length, gaps left bare. */
 function renderMiniTimeline(item: SessionSummary): string {
-  const segments = item.segments ?? [];
+  const segments = item.segments;
   const end = segments.reduce((max, segment) => Math.max(max, segment.started_offset_seconds + segment.seconds), 0);
   const total = Math.max(item.duration_seconds, end, 1);
   return `
@@ -1052,14 +1046,7 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
   if (sessionReport?.id !== id) {
     flippedStats.clear();
   }
-  if (settingsView === "webcam") {
-    setSettingsView("home");
-    await stopWebcamPreview();
-  }
-  if (settingsView === "voice") {
-    leaveVoiceScreen();
-    setSettingsView("home");
-  }
+  leaveSettingsPage();
   try {
     sessionReport = await invoke<SessionReport>("get_session_report", { id });
     if (review) {
@@ -1084,9 +1071,8 @@ export async function openHistoryReport(id: number, review = false): Promise<voi
     historyView = "list";
     sessionReport = null;
   }
-  await refreshTrends(false);
+  await refreshTrends();
   render();
-  reconcilePolling();
 }
 
 async function confirmHistoryAction(): Promise<void> {
@@ -1124,22 +1110,17 @@ async function runHistoryCommand(
   message: string,
   forget: () => void,
 ): Promise<void> {
-  try {
-    await invoke(command, args ?? {});
-    forget();
-    historyView = "list";
-    sessionReport = null;
-    await refreshHistory();
-    history.forEach((item) => knownHistoryIds.add(item.id));
-    setLastError("");
-    await refreshTrends(false);
-    await refreshHistoryWeek();
-    showFeedback(message);
-  } catch (error) {
-    // The reason shows; a delete that failed leaves the report open.
-    setLastError(errorText(error));
-    render();
-  }
+  // One that fails throws here, which leaves the report open and says why (showFailure).
+  await invoke(command, args ?? {});
+  forget();
+  historyView = "list";
+  sessionReport = null;
+  await refreshHistory();
+  history.forEach((item) => knownHistoryIds.add(item.id));
+  setLastError("");
+  await refreshTrends();
+  await refreshHistoryWeek();
+  showFeedback(message);
 }
 
 /**
@@ -1174,7 +1155,7 @@ export async function arriveAtWeek(): Promise<void> {
   weekArriving = historyWeek?.week_start !== week || weekRecap?.start !== week;
   const before = drawnFrom();
   render();
-  await Promise.all([refreshTrends(false), refreshHistoryWeek(false)]);
+  await Promise.all([refreshTrends(), refreshHistoryWeek(false)]);
   if (arrival !== weekArrival) {
     return;
   }
@@ -1222,7 +1203,7 @@ function groupSessionsByDay(items: SessionSummary[]): { label: string; items: Se
 }
 
 function dayTotalLine(items: SessionSummary[]): string {
-  const sessions = items.length === 1 ? "1 session" : `${items.length} sessions`;
+  const sessions = counted(items.length, "session");
   const focused = items.reduce((sum, item) => sum + item.focus_seconds, 0);
   return `${formatHours(focused)} focused · ${sessions}`;
 }
@@ -1265,15 +1246,9 @@ export async function historyAction(action: string, source?: HTMLElement): Promi
     setTrendPage(0);
     pendingAnimations.add("trends");
     clearLastError();
-    await refreshTrends(false);
+    await refreshTrends();
     await refreshTrendPeriods();
     render();
-    return;
-  }
-
-  if (action === "close-recap") {
-    historyView = "list";
-    await arriveAtWeek();
     return;
   }
 

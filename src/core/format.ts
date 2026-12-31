@@ -54,8 +54,13 @@ export function medianOf(values: number[]): number | null {
   return sorted.length % 2 === 0 ? Math.floor((sorted[mid - 1] + sorted[mid]) / 2) : sorted[mid];
 }
 
+/** "1 session", "2 sessions". */
+export function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 export function streakLabel(days: number): string {
-  return `${days} day${days === 1 ? "" : "s"}`;
+  return counted(days, "day");
 }
 
 export function dayKey(date: Date): string {
@@ -175,7 +180,7 @@ export function pollsSnapshot(snapshot: { current: unknown } | null): boolean {
 
 /** Whether a round-over line stays silent: reminders are muted. The round's end pauses the
  *  session first, so the status reads paused; the mute's end time outlives the pause. */
-export function roundOverMuted(current: { status: string; snoozed_until_seconds: number | null } | null | undefined): boolean {
+export function roundOverMuted(current: { snoozed_until_seconds: number | null } | null | undefined): boolean {
   return current?.snoozed_until_seconds != null;
 }
 
@@ -185,7 +190,6 @@ export function roundOverMuted(current: { status: string; snoozed_until_seconds:
  *  plays a line unless reminders are muted; a break running out plays nothing. */
 export function cardLineComing(
   current: {
-    status: string;
     snoozed_until_seconds: number | null;
     focus?: { should_nudge: boolean } | null;
     camera: { phone: boolean };

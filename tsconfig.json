@@ -6,7 +6,6 @@
     "skipLibCheck": true,
     "strict": true,
     "moduleResolution": "Bundler",
-    "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true
   },

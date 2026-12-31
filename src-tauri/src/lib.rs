@@ -32,10 +32,6 @@ const MAIN_WINDOW_LABEL: &str = "main";
 const OVERLAY_WINDOW_LABEL: &str = "overlay";
 const OVERLAY_WIDTH: f64 = 312.0;
 const OVERLAY_HEIGHT: f64 = 286.0;
-/// The main window's opening size and its smallest, as the page is laid out (tauri.conf.json
-/// says the same; text_scale grows both when Windows' Text size is above 100%).
-const MAIN_SIZE: (f64, f64) = (920.0, 760.0);
-const MAIN_MIN_SIZE: (f64, f64) = (920.0, 600.0);
 
 /// Session time: a monotonic clock that keeps running while the computer sleeps, so a closed
 /// lid shows up as a gap (lost time, an expired timer) instead of vanishing. `Instant` does
@@ -110,10 +106,10 @@ async fn start_session(
 }
 
 #[tauri::command]
-fn get_session_snapshot(state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+fn get_session_snapshot(state: State<'_, AppState>) -> SessionSnapshot {
     let sessions = sessions(&state);
     let now = state.started_at.elapsed();
-    Ok(sessions.snapshot(now))
+    sessions.snapshot(now)
 }
 
 #[tauri::command]
@@ -187,8 +183,8 @@ async fn allow_current_for_session(rule: Option<focus::AppRule>, state: State<'_
 }
 
 #[tauri::command]
-fn get_history(state: State<'_, AppState>) -> Result<Vec<SessionSummary>, String> {
-    Ok(sessions(&state).history())
+fn get_history(state: State<'_, AppState>) -> Vec<SessionSummary> {
+    sessions(&state).history()
 }
 
 #[tauri::command]
@@ -385,25 +381,20 @@ fn system_line_from(os: &str, version: &str, arch: &str) -> String {
 /// emulation). Windows names them AMD64, ARM64, x86; Rust x86_64, aarch64, x86.
 fn arch_line(build: &str, machine: &str) -> String {
     let machine = machine.to_ascii_lowercase();
-    let build_as_windows = match build {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        other => other,
+    let (build_as_windows, short) = match build {
+        "x86_64" => ("amd64", "x64"),
+        "aarch64" => ("arm64", "arm64"),
+        other => (other, other),
     };
     if machine.is_empty() || machine == build_as_windows {
         return build.to_string();
     }
-    let build = match build {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    };
-    format!("{machine} (running the {build} build)")
+    format!("{machine} (running the {short} build)")
 }
 
 #[tauri::command]
-fn get_rules(state: State<'_, AppState>) -> Result<Vec<focus::AppRule>, String> {
-    Ok(sessions(&state).rules())
+fn get_rules(state: State<'_, AppState>) -> Vec<focus::AppRule> {
+    sessions(&state).rules()
 }
 
 /// Turns what the user typed into a website or app rule, or says why it can't be one.
@@ -472,7 +463,7 @@ async fn review_session(
     distractions: Vec<focus::AppRule>,
     work: Vec<String>,
     state: State<'_, AppState>,
-) -> Result<session::RulesSaved, String> {
+) -> Result<Vec<focus::AppRule>, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     sessions.review_session(id, distractions, work, now)
@@ -510,7 +501,7 @@ async fn update_rules(
     rules: Vec<focus::AppRule>,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<session::RulesSaved, String> {
+) -> Result<Vec<focus::AppRule>, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     let saved = sessions.update_rules(rules, now);
@@ -540,7 +531,7 @@ async fn update_settings(
 ) -> Result<SessionSettings, String> {
     let mut sessions = sessions(&state);
     let before = sessions.settings();
-    let settings = sessions.update_settings(update);
+    let settings = sessions.update_settings(update)?;
     drop(sessions);
     // A new camera or device reaches a running session's worker by restarting it: the next
     // tick's sync starts one with the new settings. The Settings preview is the page's own.
@@ -675,10 +666,9 @@ async fn stop_voice_recording(
 
 #[tauri::command]
 async fn clear_voice_recording(
-    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<voice::VoiceRecordingSnapshot, String> {
-    voice::clear_recording(&app, &state.voice_recording)
+    voice::clear_recording(&state.voice_recording)
 }
 
 #[tauri::command]
@@ -798,11 +788,9 @@ fn sync_session_webcam(app: &AppHandle) {
         let sessions = sessions(&state);
         (sessions.wants_webcam(), sessions.settings())
     };
-    let gpu = settings.webcam_gpu;
-    let camera = settings.webcam_camera;
     let webcam = &state.webcam;
     // GPU mode that failed once this run would fail again every 30 s; CPU always works.
-    let gpu = gpu && !webcam.gpu_failed();
+    let gpu = settings.webcam_gpu && !webcam.gpu_failed();
     if wants && webcam.is_stalled() {
         // Frozen, not crashed: kill it so the next tick starts a fresh one.
         eprintln!("webcam: worker sent nothing for a while; restarting it");
@@ -814,7 +802,7 @@ fn sync_session_webcam(app: &AppHandle) {
             let app = app.clone();
             std::thread::spawn(move || {
                 let state = app.state::<AppState>();
-                if let Err(error) = webcam::start_worker(app.clone(), &state.webcam, gpu, camera, false) {
+                if let Err(error) = webcam::start_worker(app.clone(), &state.webcam, gpu, settings.webcam_camera, false) {
                     eprintln!("webcam: {error}");
                     webcam::report_error(&app, error);
                 }
@@ -966,7 +954,10 @@ pub fn run() {
                     let _ = main.set_skip_taskbar(true);
                 }
             }
-            text_scale::watch(app.handle(), MAIN_SIZE, MAIN_MIN_SIZE);
+            // Grows both when Windows' Text size is above 100%.
+            let main = &app.config().app.windows[0];
+            let smallest = (main.min_width.unwrap_or(main.width), main.min_height.unwrap_or(main.height));
+            text_scale::watch(app.handle(), (main.width, main.height), smallest);
             // The Mac install script (an update) sends TERM and waits ten seconds. Nothing
             // in Tauri or tao handles the signal, so the default would kill the process and
             // lose the running session's last seconds; the ticker turns it into a quit.
@@ -1247,13 +1238,8 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
 
 /// Debug builds only, for the automation hook: clicks the tray's Quit, its only item.
 #[tauri::command]
-async fn automation_tray(id: String, app: AppHandle) -> Result<(), String> {
-    if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
-        return Err("automation is off".to_string());
-    }
-    if id != "quit" {
-        return Err(format!("no tray item {id}"));
-    }
+async fn automation_tray(app: AppHandle) -> Result<(), String> {
+    automation_dir()?;
     quit(&app);
     Ok(())
 }
@@ -1272,9 +1258,7 @@ fn automation_input(
     y: Option<f64>,
     hold_ms: Option<u64>,
 ) -> Result<(), String> {
-    if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
-        return Err("automation is off".to_string());
-    }
+    automation_dir()?;
     #[cfg(target_os = "macos")]
     {
         use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton};
@@ -1307,9 +1291,9 @@ fn automation_input(
             }
             other => return Err(format!("unknown input kind {other}")),
         }
-        return Ok(());
+        Ok(())
     }
-    #[allow(unreachable_code)]
+    #[cfg(not(target_os = "macos"))]
     {
         let _ = (kind, key, cmd, ctrl, alt, x, y, hold_ms);
         Err("only on macOS".to_string())
@@ -1320,9 +1304,7 @@ fn automation_input(
 /// webview to a TIFF at `path` (no Screen Recording grant needed). `sips` turns it into PNG.
 #[tauri::command]
 fn automation_snapshot(label: String, path: String, height: Option<f64>, app: AppHandle) -> Result<(), String> {
-    if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
-        return Err("automation is off".to_string());
-    }
+    automation_dir()?;
     let window = app.get_webview_window(&label).ok_or("no such window")?;
     window
         .with_webview(move |webview| {
@@ -1404,7 +1386,7 @@ fn show_animation(window: &tauri::WebviewWindow, on: bool) {
         let disabled = i32::from(!on);
         unsafe {
             let _ = DwmSetWindowAttribute(
-                windows::Win32::Foundation::HWND(handle.0 as *mut _),
+                handle,
                 DWMWA_TRANSITIONS_FORCEDISABLED,
                 &disabled as *const i32 as *const _,
                 std::mem::size_of::<i32>() as u32,
@@ -1614,7 +1596,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
                 return Ok(request);
             }
         }
-        place_status_window(&app, size, center)?;
+        place_status_window(&window, size, center)?;
         return Ok(0);
     }
     // Show desktop (Win+D) can still minimize it, and on a Mac Hide (Cmd-H) or another app's
@@ -1635,7 +1617,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         }
         // Shown (still cloaked) before it is placed: the frame's border is measured on screen.
         let _ = window.show();
-        place_status_window(&app, size, center)?;
+        place_status_window(&window, size, center)?;
         finish_status_window_later(request, window);
         Ok(request)
     }
@@ -1648,7 +1630,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         if center {
             let _ = window.hide();
         }
-        place_status_window(&app, size, center)?;
+        place_status_window(&window, size, center)?;
         let _ = window.show();
         #[cfg(target_os = "macos")]
         {
@@ -1705,7 +1687,7 @@ fn reveal_status_window(request: u64, window: tauri::WebviewWindow) {
     match done {
         Some((_, Some(size))) => {
             let center = STATUS_WINDOW_CENTRED.load(std::sync::atomic::Ordering::SeqCst);
-            if let Err(error) = place_status_window(window.app_handle(), size, center) {
+            if let Err(error) = place_status_window(&window, size, center) {
                 eprintln!("Could not size the timer window: {error}");
             }
         }
@@ -1733,7 +1715,7 @@ fn cloak(window: &tauri::WebviewWindow, on: bool) {
         let value = i32::from(on);
         unsafe {
             let _ = DwmSetWindowAttribute(
-                windows::Win32::Foundation::HWND(handle.0 as *mut _),
+                handle,
                 DWMWA_CLOAK,
                 &value as *const i32 as *const _,
                 std::mem::size_of::<i32>() as u32,
@@ -1749,17 +1731,15 @@ fn cloak(window: &tauri::WebviewWindow, on: bool) {
 /// would cover the card: it is put on top again, without taking activation.
 #[cfg(windows)]
 fn bring_card_forward(window: &tauri::WebviewWindow) {
-    use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
     use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     };
 
-    let Ok(handle) = window.hwnd() else {
+    let Ok(hwnd) = window.hwnd() else {
         return;
     };
-    let hwnd = HWND(handle.0 as *mut _);
     unsafe {
         if let Ok(manager) = CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) {
             let here = manager.IsWindowOnCurrentVirtualDesktop(hwnd).map(|on| on.as_bool()).unwrap_or(true);
@@ -1819,17 +1799,19 @@ fn mac_work_area_under_pointer(app: &AppHandle) -> Option<crate::macos::ScreenAr
     receiver.recv_timeout(Duration::from_secs(2)).ok().flatten()
 }
 
-fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: bool) -> Result<(), String> {
-    let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-        return Ok(());
-    };
+fn place_status_window(
+    window: &tauri::WebviewWindow,
+    (width, height): (f64, f64),
+    center: bool,
+) -> Result<(), String> {
+    let app = window.app_handle();
     // On a Mac the display the pointer is on, in points: the user is looking there, and two
     // displays at different scales (a Retina laptop beside an external screen) would otherwise
     // mix pixel sizes, landing the card on the wrong screen or off it.
     #[cfg(target_os = "macos")]
     if let Some(area) = mac_work_area_under_pointer(app) {
         // The size first: the window keeps the one it was built with until told otherwise.
-        let height = height + titlebar_inset(&window);
+        let height = height + titlebar_inset(window);
         window
             .set_size(tauri::LogicalSize::new(width, height))
             .map_err(|error| error.to_string())?;
@@ -1863,10 +1845,10 @@ fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: boo
     // is set where it is (in its own scale) and the move follows.
     #[cfg(windows)]
     if window.scale_factor().ok() == Some(scale) {
-        return move_and_resize(&window, area, size, center);
+        return move_and_resize(window, area, size, center);
     }
     window
-        .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(&window)))
+        .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(window)))
         .map_err(|error| error.to_string())?;
     let min_x = area.position.x;
     let max_x = area.position.x + area.size.width as i32 - size.width as i32;
@@ -1888,7 +1870,7 @@ fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: boo
     // The size above is the page's, not the frame's, and on Windows the frame's reported size
     // counts an invisible border too. Measure where the frame really ended up and shift it
     // the rest of the way, so its visible edges touch the corner.
-    if let (Ok(at), Some(frame)) = (window.outer_position(), visible_frame(&window)) {
+    if let (Ok(at), Some(frame)) = (window.outer_position(), visible_frame(window)) {
         let dx = area.position.x + area.size.width as i32 - frame.right;
         let dy = area.position.y - frame.top;
         if dx != 0 || dy != 0 {
@@ -1908,9 +1890,9 @@ fn move_and_resize(
     page: tauri::PhysicalSize<u32>,
     center: bool,
 ) -> Result<(), String> {
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
-    let hwnd = HWND(window.hwnd().map_err(|error| error.to_string())?.0 as *mut _);
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     let mut rect = RECT::default();
     unsafe { GetWindowRect(hwnd, &mut rect) }.map_err(|error| error.to_string())?;
     let inner = window.inner_size().map_err(|error| error.to_string())?;
@@ -1953,9 +1935,9 @@ fn visible_frame(window: &tauri::WebviewWindow) -> Option<FrameEdges> {
     }
     #[cfg(windows)]
     {
-        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::Foundation::RECT;
         use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
-        let hwnd = HWND(window.hwnd().ok()?.0 as *mut _);
+        let hwnd = window.hwnd().ok()?;
         let mut rect = RECT::default();
         let dwm = unsafe {
             DwmGetWindowAttribute(
@@ -2089,13 +2071,18 @@ fn start_automation(app: AppHandle) {
     });
 }
 
+/// The automation hook's folder, or an error in a release build or without the variable.
+fn automation_dir() -> Result<PathBuf, String> {
+    std::env::var_os("SUPERVISOR_AUTOMATION")
+        .filter(|_| cfg!(debug_assertions))
+        .map(PathBuf::from)
+        .ok_or_else(|| "automation is off".to_string())
+}
+
 /// The receiving end of `start_automation`; inert in release builds and without the variable.
 #[tauri::command]
 fn automation_result(text: String) -> Result<(), String> {
-    if !cfg!(debug_assertions) {
-        return Err("automation is off".to_string());
-    }
-    let dir = std::env::var_os("SUPERVISOR_AUTOMATION").map(PathBuf::from).ok_or("automation is off")?;
+    let dir = automation_dir()?;
     let tmp = dir.join("result.json.part");
     std::fs::write(&tmp, text).map_err(|error| error.to_string())?;
     std::fs::rename(&tmp, dir.join("result.json")).map_err(|error| error.to_string())
@@ -2173,11 +2160,10 @@ fn start_session_ticker(app: AppHandle) {
 
             let ended = {
                 let state = app.state::<AppState>();
-                let identity = state.identity.clone();
                 let mut sessions = sessions(&state);
                 let now = state.started_at.elapsed();
                 let was_polling = sessions.should_poll_activity();
-                let beat = sessions.record_sample(sample, now, &identity);
+                let beat = sessions.record_sample(sample, now, &state.identity);
                 // A slow capture (a hung Accessibility read) is not the machine sleeping.
                 last_loop = now;
                 announce(&app, beat.as_ref(), &mut nudges_seen, &mut moments_seen);

@@ -2,8 +2,8 @@
 
     python scripts/bump_version.py 1.0.1
 
-Edits tauri.conf.json, Cargo.toml, Cargo.lock, package.json and package-lock.json in place and
-prints what changed. Run cargo or a build afterwards as usual; this never does.
+Edits tauri.conf.json, Cargo.toml and Cargo.lock in place and prints what changed. Run cargo
+or a build afterwards as usual; this never does.
 """
 import pathlib
 import re
@@ -13,9 +13,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # (file, pattern whose first group is the old version)
 TARGETS = [
     (ROOT / "src-tauri" / "tauri.conf.json", r'^  "version": "([^"]+)"'),
-    (ROOT / "package.json", r'^  "version": "([^"]+)"'),
-    (ROOT / "package-lock.json", r'^  "version": "([^"]+)"'),
-    (ROOT / "package-lock.json", r'^    "": \{\r?\n      "name": "supervisor",\r?\n      "version": "([^"]+)"'),
     (ROOT / "src-tauri" / "Cargo.toml", r'^\[package\]\r?\nname = "supervisor"\r?\nversion = "([^"]+)"'),
     (ROOT / "src-tauri" / "Cargo.lock", r'^name = "supervisor"\r?\nversion = "([^"]+)"'),
 ]
