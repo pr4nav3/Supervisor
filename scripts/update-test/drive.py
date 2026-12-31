@@ -154,16 +154,18 @@ def click(name):
     if WINDOWS:
         command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ui / "ui.ps1"), pid, "click", name]
     else:
+        # The page says where the button is: its webview shows Accessibility no controls here.
         tool = out.parent / "ui"
         subprocess.run(["clang", "-O", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices", "-o", str(tool), str(ui / "ui.m")], check=True)
-        command = [str(tool), pid, "click", name]
-    for _ in range(12):  # a Mac's webview has no controls to show until it has been asked for them once
-        answer = subprocess.run(command, capture_output=True, text=True, timeout=60)
-        if answer.returncode != 3:
-            break
-        time.sleep(1)
+        at = js("const b = [...document.querySelectorAll('button')].find((b) => b.innerText.trim().toLowerCase() === " + json.dumps(name.lower()) + ");"
+                " b.scrollIntoView({ block: 'center' }); await new Promise((done) => setTimeout(done, 500)); const r = b.getBoundingClientRect();"
+                " return [window.screenX + r.x + r.width / 2, window.screenY + window.outerHeight - window.innerHeight + r.y + r.height / 2, window.screenX, window.screenY, window.outerHeight, window.innerHeight]")
+        log("the button is at", at)
+        command = [str(tool), pid, "at", str(round(at[0])), str(round(at[1]))]
+    answer = subprocess.run(command, capture_output=True, text=True, timeout=60)
     log("click", name, "->", answer.stdout.strip(), answer.stderr.strip()[:300])
     return answer.returncode == 0
+
 
 started = []
 
@@ -337,6 +339,8 @@ def rounds(count):
             subprocess.run([str(installer), "/S"], check=True, timeout=300)
         else:
             old, = (built / "old").glob("*.app")
+            subprocess.run(["pkill", "-TERM", "-f", str(EXE)])  # an earlier run that stopped halfway
+            wait("closed", lambda: not running(), 30)
             shutil.rmtree(APP, ignore_errors=True)
             subprocess.run(["ditto", str(old), str(APP)], check=True)
         launch()

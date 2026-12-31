@@ -49,6 +49,19 @@ int main(int count, char **arguments) {
         pid_t pid = atoi(arguments[1]);
         NSString *verb = @(arguments[2]), *name = count > 3 ? @(arguments[3]) : @"", *text = count > 4 ? @(arguments[4]) : @"";
         if (!AXIsProcessTrusted()) { printf("not trusted for Accessibility\n"); return 6; }
+        if ([verb isEqual:@"at"]) {  // ui PID at X Y: the mouse, at a place the page gave
+            CGPoint at = CGPointMake(name.doubleValue, text.doubleValue);
+            CGEventType steps[] = {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp};
+            for (int step = 0; step < 3; step++) {
+                CGEventRef event = CGEventCreateMouseEvent(NULL, steps[step], at, kCGMouseButtonLeft);
+                if (step) CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
+                CGEventPost(kCGHIDEventTap, event);
+                CFRelease(event);
+                usleep(80000);
+            }
+            printf("clicked at %.0f, %.0f\n", at.x, at.y);
+            return 0;
+        }
         AXUIElementRef app = AXUIElementCreateApplication(pid);
         AXUIElementSetMessagingTimeout(app, 5);
         NSMutableArray *stack = [NSMutableArray arrayWithArray:[[get((__bridge id)app, @"AXWindows") ?: @[] reverseObjectEnumerator] allObjects]];
