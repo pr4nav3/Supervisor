@@ -142,9 +142,6 @@ const snap = window.webkit?.messageHandlers?.snap;
 const results = [];
 // mock.html#only=a,b lays out just those states.
 const ONLY = new URLSearchParams(location.hash.slice(1)).get("only")?.split(",");
-// This page runs the app too, and whichever starts first is offered the newest session's report.
-// Wait for it here, or the first state opens on that report.
-for (let i = 0; i < 100 && !localStorage.getItem("review.lastOffered"); i++) await sleep(100);
 for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.includes(n))) {
   if (ALL_DARK || url.includes("dark=1")) localStorage.setItem("supervisor-theme", "dark"); else localStorage.removeItem("supervisor-theme");
   const frame = document.createElement("iframe");
