@@ -76,7 +76,7 @@ for version in ("1.0.0", "1.0.1"):
         prepare(root)  # its number is 1.0.0 already
     else:
         run(sys.executable, "scripts/bump_version.py", version)
-    if os.environ.get("FRONT") and version == "1.0.1":
+    if os.environ.get("FRONT") and version == "1.0.0":  # in both, as from the next release on
         run("git", "apply", ROOT / "scripts/update-test/raise.patch")  # the change of branch raise-after-update
     (root / "build/webcam/version.txt").write_text(version)
     run(npx, "tauri", "build", "--bundles", bundle, "--config", "src-tauri/tauri.bundle.conf.json", cwd=root, env=signing)

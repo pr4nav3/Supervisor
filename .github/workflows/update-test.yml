@@ -20,7 +20,7 @@ jobs:
       # The commit the published Windows installer was built from.
       OLD: ${{ contains(github.event.head_commit.message, '[update published windows]') && '07a1ae260a179e8063b16141e1c9addde8292ab4' || '' }}
       ROUNDS: ${{ contains(github.event.head_commit.message, '[ten rounds]') && '10' || '' }}
-      # 1.0.1 with the change of branch raise-after-update.
+      # Both versions with the change of branch raise-after-update.
       FRONT: ${{ contains(github.event.head_commit.message, '[with the change]') && '1' || '' }}
     defaults:
       run:
