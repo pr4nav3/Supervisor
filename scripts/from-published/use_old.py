@@ -75,6 +75,9 @@ try:
     log(line, "\n", installed.stdout[-600:], installed.stderr[-600:])
     check("the published app installs with the users' line", installed.returncode == 0)
     wait("the app", pid, 30)
+    if not WINDOWS:
+        built = run("clang", "-O", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices", "-o", OUT / "ui", HERE / "ui.m")
+        check("the tool that uses the app is built", built.returncode == 0, built.stderr[-300:])
     log("listed:", listed(), "shortcuts:", shortcuts())
     (OUT / "files-published.txt").write_text("\n".join(files(INSTALLED)), encoding="utf-8")
     time.sleep(8)

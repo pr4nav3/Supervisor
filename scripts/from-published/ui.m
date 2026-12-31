@@ -1,0 +1,88 @@
+// Uses an app the way VoiceOver does: its controls by name, through Accessibility. The published
+// build has no automation hook, and a Mac's webview has no debugging port.
+//   ui PID tree
+//   ui PID press NAME        the last control of that name (a dialog's comes after the page's)
+//   ui PID type NAME TEXT    focuses it, selects what is there, types
+#import <Cocoa/Cocoa.h>
+#import <ApplicationServices/ApplicationServices.h>
+
+static id get(id element, NSString *name) {
+    CFTypeRef value = NULL;
+    return AXUIElementCopyAttributeValue((__bridge AXUIElementRef)element, (__bridge CFStringRef)name, &value) == kAXErrorSuccess ? CFBridgingRelease(value) : nil;
+}
+
+static NSString *words(id element) {
+    for (NSString *key in @[@"AXTitle", @"AXDescription"]) {
+        id said = get(element, key);
+        if ([said isKindOfClass:NSString.class] && [said length]) return said;
+    }
+    id label = get(element, @"AXTitleUIElement");
+    if (label) {
+        id said = get(label, @"AXValue") ?: get(label, @"AXTitle");
+        if ([said isKindOfClass:NSString.class] && [said length]) return said;
+        for (id child in get(label, @"AXChildren") ?: @[]) {
+            said = get(child, @"AXValue");
+            if ([said isKindOfClass:NSString.class] && [said length]) return said;
+        }
+    }
+    return @"";
+}
+
+static void key(CGKeyCode code, CGEventFlags flags, NSString *text) {
+    for (int down = 1; down >= 0; down--) {
+        CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down);
+        CGEventSetFlags(event, flags);
+        if (text) {
+            UniChar letter = [text characterAtIndex:0];
+            CGEventKeyboardSetUnicodeString(event, 1, &letter);
+        }
+        CGEventPost(kCGHIDEventTap, event);
+        CFRelease(event);
+        usleep(15000);
+    }
+}
+
+int main(int count, char **arguments) {
+    @autoreleasepool {
+        if (count < 3) return 2;
+        pid_t pid = atoi(arguments[1]);
+        NSString *verb = @(arguments[2]), *name = count > 3 ? @(arguments[3]) : @"", *text = count > 4 ? @(arguments[4]) : @"";
+        if (!AXIsProcessTrusted()) { printf("not trusted for Accessibility\n"); return 6; }
+        AXUIElementRef app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 5);
+        NSMutableArray *stack = [NSMutableArray arrayWithArray:[[get((__bridge id)app, @"AXWindows") ?: @[] reverseObjectEnumerator] allObjects]];
+        NSArray *controls = @[@"AXButton", @"AXCheckBox", @"AXTextField", @"AXTextArea", @"AXPopUpButton", @"AXRadioButton", @"AXLink"];
+        id last = nil;
+        for (int seen = 0; stack.count && seen < 6000; seen++) {  // in the page's order
+            id element = stack.lastObject;
+            [stack removeLastObject];
+            NSString *role = get(element, @"AXRole") ?: @"", *said = words(element);
+            id value = get(element, @"AXValue");
+            if ([verb isEqual:@"tree"]) {
+                if (said.length || value) printf("%s: %s%s%s\n", role.UTF8String, said.UTF8String, value ? " = " : "", value ? [[value description] UTF8String] : "");
+            } else if ([controls containsObject:role] && [said caseInsensitiveCompare:name] == NSOrderedSame) {
+                last = element;
+            }
+            NSArray *children = get(element, @"AXChildren");
+            if ([children isKindOfClass:NSArray.class]) [stack addObjectsFromArray:children.reverseObjectEnumerator.allObjects];
+        }
+        if ([verb isEqual:@"tree"]) return 0;
+        if (!last) { printf("no control named '%s'\n", name.UTF8String); return 3; }
+        AXUIElementRef found = (__bridge AXUIElementRef)last;
+        if ([verb isEqual:@"press"]) {
+            AXError error = AXUIElementPerformAction(found, kAXPressAction);
+            printf("pressed, %d\n", error);
+            return error ? 4 : 0;
+        }
+        [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:0];
+        usleep(300000);
+        AXUIElementSetAttributeValue(found, kAXFocusedAttribute, kCFBooleanTrue);
+        usleep(300000);
+        key(0, kCGEventFlagMaskCommand, nil);  // Cmd-A
+        for (NSUInteger at = 0; at < text.length; at++) key(49, 0, [text substringWithRange:NSMakeRange(at, 1)]);
+        usleep(300000);
+        id now = get(last, @"AXValue");
+        printf("now '%s'\n", [[now description] UTF8String]);
+        return [now isEqual:text] ? 0 : 5;
+    }
+}
