@@ -738,7 +738,14 @@ fn prepare_voice_folder(root: &Path, app: Option<&AppHandle>) {
     static PREPARED: std::sync::Once = std::sync::Once::new();
     PREPARED.call_once(|| {
         remove_generation_leftovers(root);
-        seed_starter_profiles(root, app, Some(&BTreeSet::new()));
+        let rewritten = match app {
+            Some(app) => crate::sessions(&app.state::<crate::AppState>())
+                .storage()
+                .ok()
+                .and_then(|storage| storage.rewritten_lines()),
+            None => Some(BTreeSet::new()),
+        };
+        seed_starter_profiles(root, app, rewritten.as_ref());
         // The asset scope was built at launch; on a first launch this folder did not exist
         // yet, and its lines were refused (403) until a restart.
         if let Some(app) = app {
@@ -2393,7 +2400,9 @@ const STARTER_RECORDING_MARKER: &str = "starter-recording";
 /// voice already speaks. Each is offered once; a clip the profile already has for it is kept,
 /// unless the voice changed (`replace`): then every bundled line still in the folder is made
 /// from the new recording. A line the user deleted stays deleted, their own lines stay theirs.
-fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandle>) {
+/// A bundled line in `rewritten` is one of those: it keeps the audio the user made, and the
+/// bundled take, which says the old words, is taken out and never put in.
+fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandle>, rewritten: &BTreeSet<String>) {
     let Some(entries) = starter_resource(id, app).and_then(|src| fs::read_dir(src).ok()) else {
         return;
     };
@@ -2412,8 +2421,15 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
     let mut existing: Vec<PathBuf> = fs::read_dir(&clips)
         .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
         .unwrap_or_default();
+    // A take that came with the app is named after its line; one the user made has a number in front.
+    for phrase in rewritten {
+        let _ = fs::remove_file(clips.join(format!("{phrase}.wav")));
+    }
     if replace {
         for phrase in bundled.iter().filter_map(|path| path.file_stem().and_then(|value| value.to_str())) {
+            if rewritten.contains(phrase) {
+                continue;
+            }
             let (stale, kept): (Vec<PathBuf>, Vec<PathBuf>) =
                 existing.into_iter().partition(|clip| clip_path_matches(clip, phrase));
             existing = kept;
@@ -2430,7 +2446,7 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
         ) else {
             continue;
         };
-        if offered.contains(phrase) {
+        if offered.contains(phrase) || rewritten.contains(phrase) {
             continue;
         }
         let have = existing.iter().any(|clip| clip_path_matches(clip, phrase));
@@ -2446,14 +2462,17 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
     }
 }
 
-fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>, _rewritten: Option<&BTreeSet<String>>) {
+/// `rewritten`: the bundled lines whose words the user changed. `None` when that can't be read: any
+/// audio could then be the user's, so a voice already here is left for the next start.
+fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>, rewritten: Option<&BTreeSet<String>>) {
+    let nothing = BTreeSet::new();
     for (id, name, file) in STARTER_PROFILES {
         let Some(src) = starter_resource(file, app) else {
             continue;
         };
         let dir = profile_dir(root, id);
         let dest = dir.join("reference.wav");
-        if fs::create_dir_all(&dir).is_err() {
+        if (rewritten.is_none() && dest.exists()) || fs::create_dir_all(&dir).is_err() {
             continue;
         }
         let length = |path: &Path| fs::metadata(path).map(|meta| meta.len()).ok();
@@ -2479,7 +2498,7 @@ fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>, _rewritten: Optio
                 let _ = copy_whole(&intro, &dest);
             }
         }
-        seed_starter_clips(&dir, id, re_recorded, app);
+        seed_starter_clips(&dir, id, re_recorded, app, rewritten.unwrap_or(&nothing));
         if let Some(bundled) = bundled.filter(|_| fresh || !marker.exists()) {
             let _ = fs::write(&marker, bundled.to_string());
         }
