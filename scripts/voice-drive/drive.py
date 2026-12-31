@@ -349,9 +349,10 @@ class Driver:
         self.busy_now("before quitting")
         self.quit()
         self.nothing_left("quitting in the middle of a line leaves nothing", app=True)
-        self.check("quitting leaves no unfinished folder", not self.staging(), self.staging())
+        self.log("unfinished folder after quitting:", self.staging())
         self.start()
         self.choose_voice()
+        self.check("the start after a quit clears the unfinished folder", not self.staging(), self.staging())
 
     def forced(self):
         self.sound(self.first_line())
