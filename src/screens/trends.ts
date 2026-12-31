@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TrendPeriod, TrendsData, TrendUnit } from "../core/types";
 import {
-  addDaysKey, averageOf, dayKey, formatHours, formatMinutes, formatSpan, formatWeekStart,
-  medianOf, parseDayKey, smartBarHeight,
+  addDaysKey, averageOf, counted, dayKey, formatHours, formatMinutes, formatSpan, formatWeekStart,
+  medianOf, monthLabel, parseDayKey, smartBarHeight,
 } from "../core/format";
 import { appView, attr, errorText, escapeHtml } from "../core/dom";
 import { activeTab, setReadError } from "../core/state";
@@ -34,9 +34,9 @@ export function renderTrends(): string {
   // Completed weeks with a session, across all of history; the last week is still running.
   const full = weeks.slice(0, -1).filter((week) => week.session_count > 0).length;
   return `
-    <section class="history-page recap-page">
+    <section class="history-page">
       <div class="subpage-head recap-head">
-        <button type="button" data-action="close-recap">Back</button>
+        <button type="button" data-action="close-report">Back</button>
         <div>
           <p class="eyebrow">History</p>
           <h2>Trends</h2>
@@ -47,10 +47,9 @@ export function renderTrends(): string {
   `;
 }
 
-function renderTrendsLocked(full: number): string {
-  const have = Math.min(full, TRENDS_UNLOCK_WEEKS);
+function renderTrendsLocked(have: number): string {
   return `
-    <section class="panel span-card trends-slab trends-locked">
+    <section class="panel span-card trends-locked">
       <p class="eyebrow">Trends</p>
       <p class="span-value">Unlocks after two full weeks</p>
       <p class="span-caption">Lines for focused time, attention span, and recovery need a couple of complete weeks before they mean anything.</p>
@@ -70,10 +69,6 @@ function trendWindow(list: TrendPeriod[], page: number): TrendPeriod[] {
 
 function trendPageCount(list: TrendPeriod[]): number {
   return Math.max(1, Math.ceil(list.length / TREND_WINDOW));
-}
-
-function trendUnitWord(count: number): string {
-  return `${count} ${trendUnit}${count === 1 ? "" : "s"}`;
 }
 
 /** The last day of the period that starts on `start`. */
@@ -103,7 +98,7 @@ function formatTrendRange(startKey: string, endKey: string): string {
 function trendPeriodName(start: string): string {
   return trendUnit === "week"
     ? `Week of ${formatWeekStart(start)}`
-    : parseDayKey(start).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    : monthLabel(parseDayKey(start));
 }
 
 /** Axis labels: a week's month once ("Aug 10", "17", "24"), a month's year when it turns. With
@@ -158,9 +153,6 @@ function renderTrendsBody(): string {
   const list = trendPeriods?.[trendUnit] ?? [];
   trendPage = Math.min(trendPage, trendPageCount(list) - 1);
   const shown = trendWindow(list, trendPage);
-  if (!shown.length) {
-    return "";
-  }
   const before = trendWindow(list, trendPage + 1);
   // The period in progress is drawn paler and left out of every average.
   const running = list[list.length - 1].start;
@@ -191,7 +183,7 @@ function renderTrendsBody(): string {
     <div class="panel history-toolbar trends-toolbar">
       <div class="history-week-nav">
         <button type="button" class="history-week-arrow" data-action="trend-older" ${atFirst ? "disabled" : ""} aria-label="Earlier ${trendUnit}s">‹</button>
-        <h2>${escapeHtml(formatTrendRange(shown[0].start, trendPeriodEnd(shown[shown.length - 1].start)))}<span>${atFirst ? "From your first session" : trendUnitWord(shown.length)}</span></h2>
+        <h2>${escapeHtml(formatTrendRange(shown[0].start, trendPeriodEnd(shown[shown.length - 1].start)))}<span>${atFirst ? "From your first session" : counted(shown.length, trendUnit)}</span></h2>
         <button type="button" class="history-week-arrow" data-action="trend-newer" ${trendPage === 0 ? "disabled" : ""} aria-label="Later ${trendUnit}s">›</button>
       </div>
       <div class="history-seg" role="group" aria-label="Bars show">
@@ -206,7 +198,7 @@ function renderTrendsBody(): string {
         value: focusNow == null ? formatHours(shown[shown.length - 1].focus_seconds) : formatHours(focusNow),
         suffix: focusNow == null ? "so far" : `a ${trendUnit}`,
         pill: trendPill(focusNow, focusBefore, before.length, 60, formatHours, false),
-        line: `${formatHours(total)} total · ${sessions === 1 ? "1 session" : `${sessions} sessions`}`,
+        line: `${formatHours(total)} total · ${counted(sessions, "session")}`,
         plot: renderTrendBars(shown, running, focusNow, ticks, animate),
       })}
       ${renderTrendCard({
@@ -281,12 +273,12 @@ function renderTrendBars(shown: TrendPeriod[], running: string, average: number 
   const columns = `grid-template-columns: repeat(${shown.length}, minmax(0, 1fr))`;
   // Bars widen when there are few and slim down as the window fills: 116px for one, the full
   // column at twelve (never wider than their column).
-  const barWidth = Math.round(Math.max(64, 120 - shown.length * 4.5));
+  const barWidth = Math.round(120 - shown.length * 4.5);
   const bars = shown
     .map((period, index) => {
       const on = period.focus_seconds > 0;
       const now = period.start === running;
-      const sessions = period.session_count === 1 ? "1 session" : `${period.session_count} sessions`;
+      const sessions = counted(period.session_count, "session");
       const tip = on ? `${formatHours(period.focus_seconds)}${now ? " so far" : ""} · ${sessions}` : "No sessions";
       return `
         <button type="button" class="recap-bar-col" aria-label="${attr(`${trendPeriodName(period.start)}: ${tip}`)}">
@@ -339,7 +331,7 @@ function renderTrendLine(
       const now = point.start === running;
       const tip = `${point.label}${now ? " so far" : ""}`;
       return `
-        <span class="trend-point ${now ? "is-now" : ""}" tabindex="0" role="img" aria-label="${attr(`${trendPeriodName(point.start)}: ${tip}`)}" style="left: ${((x(point.index) / W) * 100).toFixed(2)}%; top: ${((y(point.value) / H) * 100).toFixed(2)}%">
+        <span class="trend-point" tabindex="0" role="img" aria-label="${attr(`${trendPeriodName(point.start)}: ${tip}`)}" style="left: ${((x(point.index) / W) * 100).toFixed(2)}%; top: ${((y(point.value) / H) * 100).toFixed(2)}%">
           <span class="week-tip">${escapeHtml(tip)}</span>
         </span>
       `;
@@ -372,7 +364,7 @@ export async function refreshTrendPeriods(): Promise<void> {
   }
 }
 
-export async function refreshTrends(shouldRender = true): Promise<void> {
+export async function refreshTrends(): Promise<void> {
   setReadError("trends", "");
   try {
     trends = await invoke<TrendsData>("get_trends");
@@ -383,9 +375,6 @@ export async function refreshTrends(shouldRender = true): Promise<void> {
   // A finished session changes the open Trends page too.
   if (appView === "main" && activeTab === "history" && historyView === "trends") {
     await refreshTrendPeriods();
-  }
-  if (shouldRender) {
-    render();
   }
 }
 
@@ -399,8 +388,7 @@ export async function trendsAction(action: string, source?: HTMLElement): Promis
       trendUnit = unit;
       trendPage = 0;
     } else {
-      const pages = trendPageCount(trendPeriods?.[trendUnit] ?? []);
-      trendPage = Math.max(0, Math.min(pages - 1, trendPage + (action === "trend-older" ? 1 : -1)));
+      trendPage += action === "trend-older" ? 1 : -1; // the arrows are off at either end
     }
     // New numbers rise in, as a new week does in History.
     pendingAnimations.add("trends");

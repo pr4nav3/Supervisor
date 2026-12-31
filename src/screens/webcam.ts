@@ -115,11 +115,7 @@ function cameraOptions(): string {
 const HIDDEN_CAMERAS = new Set(["Phone Link"]);
 
 async function refreshCameras(): Promise<void> {
-  try {
-    webcamCameras = await invoke<string[]>("list_cameras");
-  } catch {
-    webcamCameras = [];
-  }
+  webcamCameras = await invoke<string[]>("list_cameras");
   const select = document.getElementById("webcam-camera");
   if (select) {
     select.innerHTML = cameraOptions();
@@ -237,11 +233,7 @@ async function startWebcamPreview(): Promise<void> {
 export async function stopWebcamPreview(): Promise<void> {
   webcamPreviewStarted = false;
   webcamHitStreak = 0;
-  try {
-    await invoke("stop_webcam_preview");
-  } catch {
-    // Worker may already be gone.
-  }
+  await invoke("stop_webcam_preview");
   webcamFrame = null; // the next preview must not open on this one's last picture
 }
 
@@ -252,30 +244,27 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
       showProblem(GPU_FALLBACK_COPY, 5000);
     }
     webcamError = frame.error.includes("GPU mode") ? GPU_FALLBACK_COPY : frame.error;
-    if (!frame.jpeg) {
-      if (frame.error.includes("GPU mode") && webcamPreviewStarted) {
-        // That worker has exited; the next one starts on the processor.
-        void stopWebcamPreview().then(startWebcamPreview);
-      }
-      webcamHitStreak = 0;
-      // The last picture is stale now; the stage says what happened instead.
-      webcamFrame = null;
-      const onWebcamPage = settingsView === "webcam" && activeTab === "settings";
-      if (onWebcamPage) {
-        paintWebcamDom();
-      } else if (snapshot?.current && webcamError !== lastWebcamToast && !frame.error.includes("stopped") && !frame.error.includes("GPU mode")) {
-        // A session wanted the camera and it isn't working: say so once, wherever the user is.
-        // A stopped worker restarts by itself and a GPU failure has its own toast.
-        // The worker's message already names the camera; the toast stays as long as it takes to read.
-        lastWebcamToast = webcamError;
-        showProblem(/camera|webcam/i.test(webcamError) ? webcamError : `Webcam: ${webcamError}`);
-      }
-      return;
+    if (frame.error.includes("GPU mode") && webcamPreviewStarted) {
+      // That worker has exited; the next one starts on the processor.
+      void stopWebcamPreview().then(startWebcamPreview);
     }
-  } else {
-    webcamError = "";
-    lastWebcamToast = "";
+    webcamHitStreak = 0;
+    // The last picture is stale now; the stage says what happened instead.
+    webcamFrame = null;
+    const onWebcamPage = settingsView === "webcam" && activeTab === "settings";
+    if (onWebcamPage) {
+      paintWebcamDom();
+    } else if (snapshot?.current && webcamError !== lastWebcamToast && !frame.error.includes("stopped") && !frame.error.includes("GPU mode")) {
+      // A session wanted the camera and it isn't working: say so once, wherever the user is.
+      // A stopped worker restarts by itself and a GPU failure has its own toast.
+      // The worker's message already names the camera; the toast stays as long as it takes to read.
+      lastWebcamToast = webcamError;
+      showProblem(/camera|webcam/i.test(webcamError) ? webcamError : `Webcam: ${webcamError}`);
+    }
+    return;
   }
+  webcamError = "";
+  lastWebcamToast = "";
   webcamFrame = frame;
   const alerting = webcamWouldAlert(frame);
   if (frame.detected !== false) {
@@ -283,7 +272,7 @@ export function applyWebcamFrame(frame: WebcamFrame): void {
   }
   // During a session the session nudges, through the same voice and popup as everything else.
   if (webcamHitStreak >= 8 && !snapshot?.current) {
-    void fireWebcamAlert();
+    fireWebcamAlert();
   }
   if (settingsView === "webcam" && activeTab === "settings") {
     // Pictures come at the camera's rate; the words change only when a detection lands.
@@ -396,7 +385,7 @@ function webcamCopy(frame: WebcamFrame | null, alerting: boolean): string {
   return frame.face_in_frame ? "You're in view, no phone or watch seen." : "Sit in view of the webcam.";
 }
 
-async function fireWebcamAlert(): Promise<void> {
+function fireWebcamAlert(): void {
   const now = Date.now();
   if (now - webcamAlarmAtMs < 8000) {
     return;

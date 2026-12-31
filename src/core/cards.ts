@@ -271,7 +271,7 @@ export function drawWeekCard(recap: WeekRecap, framed = false): HTMLCanvasElemen
     const day = addDaysKey(recap.start, index);
     const future = day > today;
     const on = bucket.focus_seconds > 0;
-    const h = on ? Math.max(14, (barsH * smartBarHeight(bucket.focus_seconds, max, 14)) / 100) : 10;
+    const h = on ? (barsH * smartBarHeight(bucket.focus_seconds, max, 14)) / 100 : 10;
     const y = barsTop + barsH - h;
     if (on) {
       ctx.fillStyle = palette.shadow;

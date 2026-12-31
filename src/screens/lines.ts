@@ -4,13 +4,13 @@ import type {
   ClipQueue, PhraseDefinition, PhraseEditor, PhraseLibraryState, PhraseMoment, VoiceOption,
   VoiceProfileSummary, VoiceTone,
 } from "../core/types";
-import { formatQueueTime } from "../core/format";
-import { afterPointer, appView, attr, composing, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
+import { counted, formatQueueTime } from "../core/format";
+import { afterPointer, appView, attr, composing, errorText, escapeHtml, modal, modalHead, showFeedback, showProblem } from "../core/dom";
 import { activeTab, draft, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
-  bumpClipAsset, canEditPhrases, cleanSlug, clipBelongsToPhrase, clipForPhrase, clipForPhraseId,
-  clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, isCustomTone, MINI_ORB, momentPhrases,
+  bumpClipAsset, canEditPhrases, cleanSlug, clipForPhrase, clipForPhraseId,
+  clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, freeId, isCustomTone, MINI_ORB, momentPhrases,
   paintVoiceLayer, pickVoice, pickWhenReady, ramLockMessage, refreshVoiceStatus,
   releaseAudio, releaseVoiceWorker, renameVoice, renderVoiceGapNotice, runVoiceBusy, sameTone, setPickWhenReady,
   setVoiceError, stopClip, stopVoicePreview, tonePhrases, upsertProfile, voiceBackend, voiceBusy,
@@ -57,9 +57,6 @@ export function setLinesUnread(value: boolean): void {
 export let toneRename: { from: VoiceTone; value: string } | null = null;
 export let toneDeleteArmed: VoiceTone | null = null;
 export let newToneDraft: string | null = null;
-export function setNewToneDraft(value: string | null): void {
-  newToneDraft = value;
-}
 /** The ⋯ menu on your own personality's card: Rename and Delete. */
 export let toneMenuOpen = false;
 export let clipQueue: ClipQueue | null = null;
@@ -77,15 +74,12 @@ export const NEXT_CLIP_SECONDS = 15;
 
 /** How long `count` clips take when `started` of the queue are already done. */
 function clipQueueSeconds(count: number, started = 0): number {
-  if (count <= 0) {
-    return 0;
-  }
   return started === 0 ? FIRST_CLIP_SECONDS + (count - 1) * NEXT_CLIP_SECONDS : count * NEXT_CLIP_SECONDS;
 }
 
 /** Redraws the personality and lines panels alone, so the voices, the tiles and the page scroll
  *  stay put. */
-export function paintClipsPanel(): void {
+function paintClipsPanel(): void {
   if (!paintSlot("voice-lines", renderVoiceLinesArea())) {
     render();
   }
@@ -190,7 +184,7 @@ export function renderVoiceLinesArea(): string {
 function renderPersonalityPanel(): string {
   const voice = clipsVoice();
   const speaks = voiceTone(voice);
-  const locked = !voice.profile || voiceBusy !== null || clipQueue?.phase === "working";
+  const locked = !voice.profile || voiceBusy !== null;
   const cards = phraseToneOrder()
     .map((tone) => {
       const on = sameTone(tone, speaks);
@@ -224,7 +218,7 @@ function renderPersonalityPanel(): string {
     const count = tonePhrases(toneDeleteArmed).length;
     form = `
       <div class="personality-form">
-        <span>Delete ${escapeHtml(toneLabel(toneDeleteArmed))}${count ? ` and its ${count === 1 ? "1 line" : `${count} lines`}` : ""}? Voices that speak like it go back to ${escapeHtml(toneLabel(toneOrder[0]))}.</span>
+        <span>Delete ${escapeHtml(toneLabel(toneDeleteArmed))}${count ? ` and its ${counted(count, "line")}` : ""}? Voices that speak like it go back to ${escapeHtml(toneLabel(toneOrder[0]))}.</span>
         <button class="small-button danger" type="button" data-action="delete-tone" data-tone="${attr(toneDeleteArmed)}">Delete</button>
         <button class="small-button" type="button" data-action="cancel-delete-tone">Cancel</button>
       </div>`;
@@ -304,7 +298,7 @@ function renderMomentCard(voice: VoiceOption, tone: VoiceTone, moment: (typeof M
     <div class="clips-card moment-card">
       <div class="moment-head">
         <p class="eyebrow">${escapeHtml(moment.label)}</p>
-        <span>${count === 1 ? "1 line" : `${count} lines`}</span>
+        <span>${counted(count, "line")}</span>
         <span class="moment-when">${escapeHtml(moment.when)}</span>
       </div>
       ${count ? `<div class="line-list">${phrases.map((phrase) => renderLineRow(voice, phrase)).join("")}</div>` : `<p class="empty">No lines yet. ${escapeHtml(quiet[moment.id])}</p>`}
@@ -323,7 +317,7 @@ function renderLineRow(voice: VoiceOption, phrase: PhraseDefinition): string {
   const busy = Boolean(job && position === job.index && job.phase === "working");
   const failed = Boolean(job && position === job.index && job.phase === "error");
   const queued = Boolean(job && job.phase === "working" && position > job.index);
-  const edit = `<button class="small-button" type="button" data-action="open-phrase-editor" data-phrase-id="${attr(phrase.id)}" ${!busy && canEditPhrases() ? "" : "disabled"}>Edit</button>`;
+  const edit = `<button class="small-button" type="button" data-action="open-phrase-editor" data-phrase-id="${attr(phrase.id)}" ${canEditPhrases() ? "" : "disabled"}>Edit</button>`;
   const play = clip
     ? `<button class="voice-play" type="button" data-action="play-clip" data-clip-path="${attr(clip.path)}" aria-label="Play">
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.2v9.6L11 6z" fill="currentColor"/></svg>${MINI_ORB}
@@ -342,7 +336,7 @@ function renderLineRow(voice: VoiceOption, phrase: PhraseDefinition): string {
     trail = `<span class="line-state">Not generated</span>${edit}`;
   }
   return `
-    <div class="line-row ${clip ? "" : "is-missing"} ${busy ? "is-busy" : ""}">
+    <div class="line-row ${busy ? "is-busy" : ""}">
       <span class="line-dot ${clip ? "is-ready" : ""}" aria-hidden="true"></span>
       <span class="line-text">${escapeHtml(phrase.text)}</span>
       <span class="line-actions">${trail}</span>
@@ -430,13 +424,7 @@ export function renderLinePopup(): string {
       </div>`
     : "";
   return modal("voice-popup line-popup", "line-popup-title", `
-        <div class="voice-info-head">
-          <div>
-            <p class="eyebrow">${escapeHtml(toneLabel(editor.tone))} · ${escapeHtml(voice.name)}</p>
-            <h2 id="line-popup-title">${existing ? "Edit line" : "New line"}</h2>
-          </div>
-          <button class="small-button" type="button" data-action="cancel-phrase-editor">Close</button>
-        </div>
+        ${modalHead("voice-info-head", "line-popup-title", `${escapeHtml(toneLabel(editor.tone))} · ${escapeHtml(voice.name)}`, existing ? "Edit line" : "New line", "cancel-phrase-editor")}
         <form class="phrase-editor" id="phrase-editor">
           <label>
             <textarea id="phrase-editor-text" aria-label="Line" name="text" rows="1" maxlength="140" placeholder="Back to the task." autocomplete="off" autofocus>${escapeHtml(editor.text)}</textarea>
@@ -504,7 +492,7 @@ async function editLibrary(mutate: () => void): Promise<boolean> {
     return false;
   }
   const backup = {
-    customPhrases: customPhrases.map((phrase) => ({ ...phrase })),
+    customPhrases: [...customPhrases],
     customPhraseSets: [...customPhraseSets],
     phraseOverrides: { ...phraseOverrides },
     hiddenPhrases: new Set(hiddenPhrases),
@@ -541,8 +529,7 @@ async function saveLine(regenerate: boolean): Promise<void> {
     return;
   }
   const text = editor.text.replace(/\s+/g, " ").trim();
-  const tone = phraseToneOrder().find((item) => sameTone(item, editor.tone)) ?? editor.tone;
-  const moment = editor.moment;
+  const { tone, moment } = editor;
   if (!text) {
     showProblem("The line needs words");
     return;
@@ -551,9 +538,6 @@ async function saveLine(regenerate: boolean): Promise<void> {
   let id = "";
   savingLine = true;
   const saved = await editLibrary(() => {
-    if (!phraseToneOrder().some((item) => sameTone(item, tone))) {
-      customPhraseSets.push(tone);
-    }
     if (existing) {
       id = existing.id;
       const index = customPhrases.findIndex((phrase) => phrase.id === existing.id);
@@ -594,8 +578,8 @@ async function saveLine(regenerate: boolean): Promise<void> {
  *  play them under the new words on the card. Dropping it makes the row say Not generated, and
  *  a voice left without lines is warned about like any quiet voice. */
 async function dropLineAudio(phraseId: string): Promise<void> {
-  for (const profile of [...(voiceBackend?.profiles ?? [])]) {
-    for (const clip of profile.clips.filter((item) => clipBelongsToPhrase(item, phraseId))) {
+  for (const profile of voiceBackend?.profiles ?? []) {
+    for (const clip of profile.clips.filter((item) => item.phrase_id === phraseId)) {
       try {
         upsertProfile(await invoke<VoiceProfileSummary>("delete_voice_clip", { input: { profile_id: profile.profile_id, clip_id: clip.clip_id } }));
       } catch (error) {
@@ -674,7 +658,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
   const reference = profile?.reference_path;
   const lock = clipGenerateLockTitle(voice);
   if (lock || !profile || !reference) {
-    showProblem(lock || "Pick one of your recorded voices first.");
+    showProblem(lock);
     return false;
   }
   dismissVoiceInfo();
@@ -684,7 +668,7 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
   clipQueueCancelled = false;
   clipQueueTicker = window.setInterval(paintClipQueue, 1000);
   await runVoiceBusy("generate-clips", async () => {
-    while (clipQueue && clipQueue.phase === "working" && clipQueue.index < clipQueue.phraseIds.length) {
+    while (clipQueue && clipQueue.index < clipQueue.phraseIds.length) {
       const phraseId = clipQueue.phraseIds[clipQueue.index];
       const phrase = effectivePhrases().find((item) => item.id === phraseId);
       if (!phrase) {
@@ -712,13 +696,8 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
           showFeedback("Stopped");
           break;
         }
-        if (clipQueue) {
-          clipQueue = { ...clipQueue, phase: "error", error: errorText(error) };
-        }
+        clipQueue = { ...clipQueue, phase: "error", error: errorText(error) };
         paintClipsPanel();
-        break;
-      }
-      if (!clipQueue) {
         break;
       }
       // Cancelled just as the line finished: it is kept, and the rest are not made.
@@ -739,7 +718,8 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
     clipQueue = null;
   }
   await refreshVoiceStatus(false);
-  if (finished && finished.phase === "working" && finished.index >= finished.phraseIds.length) {
+  const done = finished && finished.phase === "working" && finished.index >= finished.phraseIds.length;
+  if (done) {
     const now = clipsVoice();
     if (now.selectable && pickWhenReady === now.id) {
       setPickWhenReady(null);
@@ -756,7 +736,6 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
   }
   const reopen = reopenLineAfterQueue;
   reopenLineAfterQueue = null;
-  const done = finished && finished.phase === "working" && finished.index >= finished.phraseIds.length;
   const onPage = appView === "main" && activeTab === "settings" && settingsView === "voice";
   const phrase = reopen ? effectivePhrases().find((item) => item.id === reopen) : null;
   if (done && onPage && phrase && !editorIsOpen() && clipForPhrase(clipsVoice(), phrase)) {
@@ -812,11 +791,6 @@ async function renameTone(): Promise<void> {
   const saved = await editLibrary(() => {
     customPhraseSets = customPhraseSets.map((tone) => (sameTone(tone, edit.from) ? next : tone));
     customPhrases = customPhrases.map((phrase) => (sameTone(phrase.tone, edit.from) ? { ...phrase, tone: next } : phrase));
-    for (const [id, phrase] of Object.entries(phraseOverrides)) {
-      if (sameTone(phrase.tone, edit.from)) {
-        phraseOverrides[id] = { ...phrase, tone: next };
-      }
-    }
   });
   if (!saved) {
     return;
@@ -845,12 +819,6 @@ async function deleteTone(tone: VoiceTone): Promise<void> {
   const saved = await editLibrary(() => {
     customPhraseSets = customPhraseSets.filter((item) => !sameTone(item, tone));
     customPhrases = customPhrases.filter((phrase) => !sameTone(phrase.tone, tone));
-    for (const [id, phrase] of Object.entries(phraseOverrides)) {
-      if (sameTone(phrase.tone, tone)) {
-        delete phraseOverrides[id];
-        hiddenPhrases.add(id);
-      }
-    }
   });
   if (!saved) {
     return;
@@ -871,14 +839,9 @@ function openPhraseEditor(phraseId: string | null, tone: VoiceTone, moment: Phra
 }
 export function phraseToneOrder(): VoiceTone[] {
   const tones: VoiceTone[] = [...toneOrder];
-  for (const tone of customPhraseSets) {
-    if (!tones.some((item) => item.toLowerCase() === tone.toLowerCase())) {
+  for (const tone of [...customPhraseSets, ...effectivePhrases().map((phrase) => phrase.tone)]) {
+    if (!tones.some((item) => sameTone(item, tone))) {
       tones.push(tone);
-    }
-  }
-  for (const phrase of effectivePhrases()) {
-    if (!tones.some((tone) => tone.toLowerCase() === phrase.tone.toLowerCase())) {
-      tones.push(phrase.tone);
     }
   }
   return tones;
@@ -896,17 +859,10 @@ export function effectivePhrases(): PhraseDefinition[] {
  *  used again, or the new line would speak the old words. */
 function uniqueCustomPhraseId(text: string): string {
   const base = cleanSlug(cleanSlug(text).slice(0, 48)) || "phrase";
-  const existing = new Set([
+  return freeId(`custom_${base}`, new Set([
     ...effectivePhrases().map((phrase) => phrase.id),
     ...(voiceBackend?.profiles ?? []).flatMap((profile) => profile.clips.map((clip) => clip.phrase_id)),
-  ]);
-  let candidate = `custom_${base}`;
-  let suffix = 2;
-  while (existing.has(candidate)) {
-    candidate = `custom_${base}_${suffix}`;
-    suffix += 1;
-  }
-  return candidate;
+  ]));
 }
 
 export function toneLabel(tone: VoiceTone): string {
@@ -1060,7 +1016,6 @@ export async function linesAction(action: string, source?: HTMLElement): Promise
   if (action === "generate-clip") {
     const phraseId = source?.dataset.phraseId;
     if (phraseId) {
-      clearFailedQueue();
       await runClipQueue([phraseId]);
     }
     return;
