@@ -326,6 +326,83 @@ fn media_access(kind: &objc2_av_foundation::AVMediaType, denied: &str) -> Result
     }
 }
 
+static NEXT_IS_PANEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The next window tao makes is a panel that leaves its app alone, for the timer window: an
+/// ordinary window of an app with a Dock icon isn't let into another app's full screen, and a
+/// click on it brings its app to the front. It has to be made as one: an ordinary window turned
+/// into a panel later still brings its app along. tao has no option for it, so its window
+/// class's `init` is answered here, once.
+pub fn make_next_window_a_panel() {
+    use objc2::{ffi, runtime::{AnyClass, AnyObject, Bool, Imp, Sel}, sel};
+    use objc2_app_kit::NSWindowStyleMask;
+    use objc2_core_foundation::CGRect;
+
+    type Init = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, CGRect, NSWindowStyleMask, usize, Bool) -> *mut AnyObject;
+    static ANSWERED: std::sync::Once = std::sync::Once::new();
+    ANSWERED.call_once(|| {
+        let init = sel!(initWithContentRect:styleMask:backing:defer:);
+        let Some(class) = AnyClass::get(c"TaoWindow") else { return };
+        let Some(inherited) = class.instance_method(init) else { return };
+        // SAFETY: the same signature as the method it stands in front of, whose types it is given.
+        unsafe {
+            let answer = std::mem::transmute::<Init, Imp>(init_window);
+            ffi::class_addMethod((class as *const AnyClass).cast_mut(), init, answer, ffi::method_getTypeEncoding(inherited));
+        }
+    });
+    NEXT_IS_PANEL.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+unsafe extern "C-unwind" fn init_window(
+    this: *mut objc2::runtime::AnyObject,
+    _: objc2::runtime::Sel,
+    content: objc2_core_foundation::CGRect,
+    style: objc2_app_kit::NSWindowStyleMask,
+    backing: usize,
+    defer: objc2::runtime::Bool,
+) -> *mut objc2::runtime::AnyObject {
+    use objc2::{class, msg_send, runtime::AnyObject};
+
+    if !NEXT_IS_PANEL.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return msg_send![super(this, class!(NSWindow)), initWithContentRect: content, styleMask: style, backing: backing, defer: defer];
+    }
+    // `this` was never set up and is left as it is: one a run, for this one window.
+    let style = style | objc2_app_kit::NSWindowStyleMask::NonactivatingPanel;
+    let panel: *mut AnyObject = msg_send![panel_class(), alloc];
+    let panel: *mut AnyObject = msg_send![panel, initWithContentRect: content, styleMask: style, backing: backing, defer: defer];
+    // A panel goes away with its app's other windows unless told not to.
+    let _: () = msg_send![panel, setHidesOnDeactivate: objc2::runtime::Bool::NO];
+    panel
+}
+
+fn panel_class() -> &'static objc2::runtime::AnyClass {
+    use objc2::{class, msg_send, runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel}, sel};
+
+    // tao shows a window with this. The card must not take the keyboard from the app in front.
+    extern "C-unwind" fn order_front(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+        unsafe { msg_send![this, orderFrontRegardless] }
+    }
+    // Nor does a click on it: its buttons work without. Given back afterwards, the keyboard would
+    // go by our main window first, which macOS then puts over the app the user is in.
+    extern "C-unwind" fn can_become_key(_: &AnyObject, _: Sel) -> Bool {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            msg_send![app, isActive]
+        }
+    }
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let mut class = ClassBuilder::new(c"SupervisorTimerPanel", class!(NSPanel)).expect("made once");
+        // tao writes this into every window it makes.
+        class.add_ivar::<Bool>(c"focusable");
+        unsafe {
+            class.add_method(sel!(makeKeyAndOrderFront:), order_front as extern "C-unwind" fn(_, _, _));
+            class.add_method(sel!(canBecomeKeyWindow), can_become_key as extern "C-unwind" fn(_, _) -> _);
+        }
+        class.register()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
