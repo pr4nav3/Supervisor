@@ -32,11 +32,6 @@ const MAIN_WINDOW_LABEL: &str = "main";
 const OVERLAY_WINDOW_LABEL: &str = "overlay";
 const OVERLAY_WIDTH: f64 = 312.0;
 const OVERLAY_HEIGHT: f64 = 286.0;
-/// The main window's opening size and its smallest, as the page is laid out (tauri.conf.json
-/// says the same; text_scale grows both when Windows' Text size is above 100%).
-const MAIN_SIZE: (f64, f64) = (920.0, 760.0);
-const MAIN_MIN_SIZE: (f64, f64) = (920.0, 600.0);
-
 /// Session time: a monotonic clock that keeps running while the computer sleeps, so a closed
 /// lid shows up as a gap (lost time, an expired timer) instead of vanishing. `Instant` does
 /// that on Windows but not on macOS, where it stops during sleep.
@@ -959,7 +954,10 @@ pub fn run() {
                     let _ = main.set_skip_taskbar(true);
                 }
             }
-            text_scale::watch(app.handle(), MAIN_SIZE, MAIN_MIN_SIZE);
+            // Grows both when Windows' Text size is above 100%.
+            let main = &app.config().app.windows[0];
+            let smallest = (main.min_width.unwrap_or(main.width), main.min_height.unwrap_or(main.height));
+            text_scale::watch(app.handle(), (main.width, main.height), smallest);
             // The Mac install script (an update) sends TERM and waits ten seconds. Nothing
             // in Tauri or tao handles the signal, so the default would kill the process and
             // lose the running session's last seconds; the ticker turns it into a quit.
