@@ -111,7 +111,7 @@ for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.incl
   try {
     if (setup) await setup(d);
     await sleep(900);
-    // The live bar fills on the second tick after launch: wait for it, so no picture shows it empty.
+    // The live bar fills once the session's report is in: wait for it, so no picture shows it empty.
     if (name.startsWith("live")) {
       for (let i = 0; !d.querySelector(".live-strip i"); i++) { if (i === 25) throw new Error("the live bar is empty"); await sleep(200); }
     }

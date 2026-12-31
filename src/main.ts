@@ -58,7 +58,7 @@ import {
   saveAppEdit, scheduleHistorySearch, sessionReport, setHistorySearch, shareOpen, weekPickerOpen, weekRecap,
 } from "./screens/history";
 import {
-  bindSessionReview, breakOverLine, liveTimer, paintSoFar, playMoment, playNudge, playSessionOver,
+  bindSessionReview, breakOverLine, forgetLiveReport, liveTimer, paintSoFar, playMoment, playNudge, playSessionOver,
   quitConfirmOpen, renderSession, sessionAction, sessionOver, sessionReview, sessionRulesOpen,
   setQuitConfirmOpen, setSessionOver, setSessionRulesOpen, stateLook, statusChip,
 } from "./screens/session";
@@ -315,6 +315,7 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
   if (next.current && snapshot && next.current.id !== snapshot.current?.id) {
     knownHistoryIds.delete(next.current.id);
     practiceIds.delete(next.current.id);
+    forgetLiveReport();
   }
   setSnapshot(next);
   if (next.current) {
@@ -681,6 +682,9 @@ export function render(): void {
   focusNewDialog();
   if (activeTab === "settings" && settingsView === "webcam") {
     paintWebcamDom();
+  }
+  if (current) {
+    paintSoFar(current);
   }
   paintedViewKey = viewKey();
   reconcilePolling();
