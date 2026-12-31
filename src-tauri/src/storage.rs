@@ -1471,9 +1471,7 @@ impl SessionStorage {
     /// Focused time per local day for `start` ≤ day < `end_exclusive` (both `YYYY-MM-DD`); days
     /// without a finished session are left out. Feeds the History week picker.
     pub fn get_focus_days(&self, start: &str, end_exclusive: &str) -> Result<Vec<DailyFocus>, String> {
-        parse_day(start)?;
-        parse_day(end_exclusive)?;
-        Ok(daily_focus(&self.recap_sessions(Some(start), Some(end_exclusive))?))
+        Ok(daily_focus(&self.recap_sessions(Some(parse_day(start)?), Some(parse_day(end_exclusive)?))?))
     }
 
     pub fn get_trends(&self) -> Result<TrendsData, String> {
@@ -1499,8 +1497,9 @@ impl SessionStorage {
 
     pub fn get_history_week(&self, week_start: &str) -> Result<HistoryWeek, String> {
         let monday = monday_on_or_before(parse_day(week_start)?);
-        let (start, end) = (format_day(monday), format_day(monday.saturating_add(time::Duration::days(7))));
-        let (from, to) = padded_day_bounds(&start, &end);
+        let next_monday = monday.saturating_add(time::Duration::days(7));
+        let (from, to) = padded_day_bounds(monday, next_monday);
+        let (start, end) = (format_day(monday), format_day(next_monday));
         let sessions = self.summaries(
             "AND substr(started_at, 1, 10) >= ?1 AND substr(started_at, 1, 10) < ?2 ORDER BY started_at DESC",
             params![from, to],
@@ -1523,7 +1522,7 @@ impl SessionStorage {
         self.refresh_native_app_names()?;
         let start = monday_on_or_before(parse_day(day)?);
         let end_exclusive = start.saturating_add(time::Duration::days(7));
-        let sessions = self.recap_sessions(Some(&format_day(start)), Some(&format_day(end_exclusive)))?;
+        let sessions = self.recap_sessions(Some(start), Some(end_exclusive))?;
         let by_day = day_totals(&sessions);
         let mut stats = SpanStats::default();
         let mut all_spans = Vec::new();
@@ -1547,7 +1546,7 @@ impl SessionStorage {
     pub fn get_month_recap(&self, day: &str) -> Result<MonthRecap, String> {
         let start = TrendUnit::Month.start_of(parse_day(day)?);
         let end_exclusive = TrendUnit::Month.next(start);
-        let sessions = self.recap_sessions(Some(&format_day(start)), Some(&format_day(end_exclusive)))?;
+        let sessions = self.recap_sessions(Some(start), Some(end_exclusive))?;
         let by_day = day_totals(&sessions);
         let mut days = Vec::new();
         let mut cursor = start;
@@ -1570,9 +1569,10 @@ impl SessionStorage {
 
     /// Finished sessions whose local day is in `start_day` ≤ day < `end_day`, oldest first. A
     /// `None` bound leaves that end open.
-    fn recap_sessions(&self, start_day: Option<&str>, end_day: Option<&str>) -> Result<Vec<RecapSession>, String> {
+    fn recap_sessions(&self, start_day: Option<time::Date>, end_day: Option<time::Date>) -> Result<Vec<RecapSession>, String> {
         let from = start_day.map(|day| padded_day_bounds(day, day).0).unwrap_or_default();
         let to = end_day.map(|day| padded_day_bounds(day, day).1);
+        let (start_day, end_day) = (start_day.map(format_day), end_day.map(format_day));
         let mut stmt = self
             .conn
             .prepare(
@@ -1597,8 +1597,8 @@ impl SessionStorage {
         let mut sessions = Vec::new();
         for row in rows {
             let session = row.map_err(|error| error.to_string())?;
-            if start_day.is_none_or(|start| session.day.as_str() >= start)
-                && end_day.is_none_or(|end| session.day.as_str() < end)
+            if start_day.as_ref().is_none_or(|start| session.day >= *start)
+                && end_day.as_ref().is_none_or(|end| session.day < *end)
             {
                 sessions.push(session);
             }
@@ -1667,7 +1667,7 @@ impl SessionStorage {
         since: Option<time::Date>,
     ) -> Result<Vec<TrendPeriod>, String> {
         let mut buckets = std::collections::BTreeMap::<time::Date, (u64, u64, SpanStats)>::new();
-        for session in self.recap_sessions(since.map(format_day).as_deref(), None)? {
+        for session in self.recap_sessions(since, None)? {
             let Ok(day) = parse_day(&session.day) else {
                 continue;
             };
@@ -2190,14 +2190,9 @@ fn local_day_in(started_at: &str, start: &str, end_exclusive: &str) -> bool {
 }
 
 // ponytail: ±1 UTC day covers every real zone. Widen this if a zone ever exceeds 24 hours.
-fn padded_day_bounds(start: &str, end_exclusive: &str) -> (String, String) {
-    let from = parse_day(start)
-        .map(|day| format_day(day.saturating_sub(time::Duration::days(1))))
-        .unwrap_or_else(|_| start.to_string());
-    let to = parse_day(end_exclusive)
-        .map(|day| format_day(day.saturating_add(time::Duration::days(1))))
-        .unwrap_or_else(|_| end_exclusive.to_string());
-    (from, to)
+fn padded_day_bounds(start: time::Date, end_exclusive: time::Date) -> (String, String) {
+    let day = time::Duration::days(1);
+    (format_day(start.saturating_sub(day)), format_day(end_exclusive.saturating_add(day)))
 }
 
 fn median(values: &[u64]) -> u64 {
