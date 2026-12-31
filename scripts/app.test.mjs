@@ -420,6 +420,28 @@ test("nothing plays into a new recording", async () => {
   delete backend["plugin:event|emit"];
 });
 
+test("a line still loading when the microphone is turned on stays out of the recording", async () => {
+  const playing = slowAudio(0);
+  const cards = [];
+  backend["plugin:event|emit"] = ({ payload }) => void cards.push(payload);
+  backend.start_voice_recording = () => ({ phase: "recording", elapsed_seconds: 0 });
+  backend.stop_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  await voice.voiceAction("record-voice");
+  const line = voice.playLine({ clip_id: "1", phrase_id: "x", path: "line.wav" }, "nudge");
+  await voice.voiceAction("start-recording");
+  const played = await line;
+  await wait(5);
+  const heard = playing.size;
+  voice.nudgeAudio.pause();
+  await voice.voiceAction("discard-recording");
+  await wait(5);
+  delete backend["plugin:event|emit"];
+  assert.deepEqual([played, heard], [false, 0]);
+  assert.equal(cards.at(-1).pending, undefined); // its card isn't left waiting for it
+});
+
 test("a voice's card follows its lines as they are added and deleted", async () => {
   const parts = { applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, runAction: nothing };
   await voicePage();

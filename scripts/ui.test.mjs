@@ -112,6 +112,17 @@ test("the brand eye paints after the page, so its animations leave the page in o
   assert.match(eye, /z-index:\s*[1-9]/);
 });
 
+test("the Quit question is over every other popup, a download's too", () => {
+  const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+  const raised = readdirSync(new URL("../src/styles/", import.meta.url))
+    .flatMap((name) => [...read(`styles/${name}`).matchAll(/([^{}]*backdrop[^{}]*)\{[^}]*z-index/g)])
+    .map((rule) => rule[1].trim());
+  assert.deepEqual(raised, [".modal-backdrop"]); // so the last drawn is on top
+  const main = read("main.ts");
+  assert.ok(main.indexOf('id="voice-layer"') < main.indexOf('id="modal-layer"'));
+  assert.match(read("screens/history.ts"), /renderQuitConfirm\(\);\r?\n}/);
+});
+
 test("a window asks for the session every second only while one runs", () => {
   // Before the first answer there is nothing to go on: keep asking.
   assert.equal(f.pollsSnapshot(null), true);
