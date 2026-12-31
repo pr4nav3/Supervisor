@@ -2,6 +2,7 @@ use crate::voice_runtime::{self, sha256_file, write_json, DownloadProgress, Down
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -737,7 +738,7 @@ fn prepare_voice_folder(root: &Path, app: Option<&AppHandle>) {
     static PREPARED: std::sync::Once = std::sync::Once::new();
     PREPARED.call_once(|| {
         remove_generation_leftovers(root);
-        seed_starter_profiles(root, app);
+        seed_starter_profiles(root, app, Some(&BTreeSet::new()));
         // The asset scope was built at launch; on a first launch this folder did not exist
         // yet, and its lines were refused (403) until a restart.
         if let Some(app) = app {
@@ -2398,7 +2399,7 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
     };
     let bundled: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     let marker = dir.join(STARTER_CLIPS_MARKER);
-    let mut offered: std::collections::BTreeSet<String> = fs::read_to_string(&marker)
+    let mut offered: BTreeSet<String> = fs::read_to_string(&marker)
         .unwrap_or_default()
         .lines()
         .map(str::to_string)
@@ -2445,7 +2446,7 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
     }
 }
 
-fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>) {
+fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>, _rewritten: Option<&BTreeSet<String>>) {
     for (id, name, file) in STARTER_PROFILES {
         let Some(src) = starter_resource(file, app) else {
             continue;
@@ -3246,7 +3247,7 @@ mod tests {
         )
         .unwrap();
 
-        seed_starter_profiles(&root, None);
+        seed(&root);
         let summary = profile_summary(&dir, "derek").unwrap();
         assert_eq!(summary.tone.as_deref(), Some("stern"));
         assert_eq!(summary.display_name, "Starter Male");
@@ -3261,19 +3262,80 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// The starter voices for somebody who rewrote no line.
+    fn seed(root: &Path) {
+        seed_starter_profiles(root, None, Some(&BTreeSet::new()));
+    }
+
+    #[test]
+    fn a_rewritten_starter_line_never_speaks_the_words_it_came_with() {
+        let root = test_dir("starter-rewritten");
+        let dir = profile_dir(&root, "elise");
+        let clips = dir.join("clips");
+        let old_voice = || {
+            fs::create_dir_all(&clips).unwrap();
+            let _ = fs::remove_file(dir.join(STARTER_RECORDING_MARKER));
+            fs::write(dir.join("reference.wav"), vec![1u8; 4000]).unwrap();
+        };
+        old_voice();
+        // Rewritten: one the user generated, one that still has the audio it came with, one without
+        // audio, and one this voice was never given. The last line here was not rewritten.
+        fs::write(clips.join("01_gentle_come_on_back.wav"), vec![2u8; 100]).unwrap();
+        fs::write(clips.join("gentle_itll_keep.wav"), vec![3u8; 100]).unwrap();
+        fs::write(clips.join("01_gentle_thats_enough.wav"), vec![4u8; 100]).unwrap();
+        let offered = "gentle_come_on_back\ngentle_itll_keep\ngentle_thats_enough\nstern_not_the_work";
+        fs::write(dir.join(STARTER_CLIPS_MARKER), offered).unwrap();
+        let rewritten: BTreeSet<String> =
+            ["gentle_come_on_back", "gentle_itll_keep", "stern_not_the_work", "gentle_finish_the_work"]
+                .map(str::to_string).into();
+        let audio = |voice: &str, line: &str| -> Vec<String> {
+            let entries = fs::read_dir(profile_dir(&root, voice).join("clips")).unwrap();
+            entries.flatten().filter(|entry| clip_path_matches(&entry.path(), line))
+                .map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()
+        };
+
+        // The voice's new recording, then the next start.
+        for _ in 0..2 {
+            seed_starter_profiles(&root, None, Some(&rewritten));
+            assert_eq!(audio("elise", "gentle_come_on_back"), ["01_gentle_come_on_back.wav"], "the user's audio stays");
+            assert_eq!(fs::read(clips.join("01_gentle_come_on_back.wav")).unwrap(), vec![2u8; 100]);
+            for line in ["gentle_itll_keep", "stern_not_the_work", "gentle_finish_the_work"] {
+                assert!(audio("elise", line).is_empty(), "{line} speaks words the user replaced");
+            }
+            assert_eq!(audio("elise", "gentle_thats_enough"), ["gentle_thats_enough.wav"], "a line not rewritten gets the new voice");
+        }
+        // A starter voice that arrives after the lines were rewritten.
+        for line in &rewritten {
+            assert!(audio("derek", line).is_empty(), "{line} speaks words the user replaced");
+        }
+        assert!(!audio("derek", "gentle_thats_enough").is_empty());
+
+        // The saved lines can't be read: nobody knows whose audio this is, so all of it stays.
+        old_voice();
+        let before = clip_summaries(&clips).unwrap().len();
+        seed_starter_profiles(&root, None, None);
+        assert_eq!(audio("elise", "gentle_come_on_back"), ["01_gentle_come_on_back.wav"]);
+        assert_eq!(clip_summaries(&clips).unwrap().len(), before);
+        assert_eq!(dir.join("reference.wav").metadata().unwrap().len(), 4000, "tried again at the next start");
+        let _ = fs::remove_dir_all(&root);
+        seed_starter_profiles(&root, None, None);
+        assert!(!audio("elise", "gentle_thats_enough").is_empty(), "a new install still gets its voices");
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[test]
     fn seed_starter_profiles_copies_derek_and_elise_references() {
         let root = test_dir("starter-seed");
-        seed_starter_profiles(&root, None);
+        seed(&root);
         let derek = profile_dir(&root, "derek").join("reference.wav");
         let elise = profile_dir(&root, "elise").join("reference.wav");
         assert!(derek.is_file(), "missing {derek:?}");
         assert!(elise.is_file(), "missing {elise:?}");
         assert!(derek.metadata().unwrap().len() > MIN_CLIP_BYTES);
         assert!(elise.metadata().unwrap().len() > MIN_CLIP_BYTES);
-        seed_starter_profiles(&root, None);
+        seed(&root);
         let first = derek.metadata().unwrap().len();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert_eq!(derek.metadata().unwrap().len(), first);
         let _ = fs::remove_dir_all(root);
     }
@@ -3286,7 +3348,7 @@ mod tests {
         fs::create_dir_all(&clips).unwrap();
         // The user already regenerated one bundled line before this version.
         fs::write(clips.join("03_gentle_come_on_back.wav"), vec![9u8; 100]).unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
 
         let bundled = fs::read_dir(starter_resource("derek", None).unwrap()).unwrap().count();
         assert!(bundled >= 20, "the starter voice ships its phrase clips ({bundled})");
@@ -3297,7 +3359,7 @@ mod tests {
 
         // A clip deleted afterwards stays deleted.
         fs::remove_file(clips.join("stern_not_the_work.wav")).unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert!(!clips.join("stern_not_the_work.wav").exists());
 
         // A line bundled by a later version still arrives.
@@ -3307,7 +3369,7 @@ mod tests {
         fs::write(&marker, without.join("
 ")).unwrap();
         fs::remove_file(clips.join("gentle_phone_face_down.wav")).unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert!(clips.join("gentle_phone_face_down.wav").exists());
         let _ = fs::remove_dir_all(root);
     }
@@ -3327,7 +3389,7 @@ mod tests {
         let offered = "gentle_come_on_back\ngentle_itll_keep\nstern_not_the_work";
         fs::write(dir.join(STARTER_CLIPS_MARKER), offered).unwrap();
 
-        seed_starter_profiles(&root, None);
+        seed(&root);
         let bundled = starter_resource("elise.wav", None).unwrap();
         let bundled_len = bundled.metadata().unwrap().len();
         assert_eq!(dir.join("reference.wav").metadata().unwrap().len(), bundled_len, "new recording");
@@ -3341,7 +3403,7 @@ mod tests {
 
         // The next start changes nothing.
         fs::write(clips.join("gentle_itll_keep.wav"), vec![5u8; 100]).unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert_eq!(fs::read(clips.join("gentle_itll_keep.wav")).unwrap(), vec![5u8; 100]);
 
         // A voice whose recording did not change keeps the user's regenerated line, marker or not.
@@ -3350,7 +3412,7 @@ mod tests {
         fs::copy(starter_resource("derek.wav", None).unwrap(), derek.join("reference.wav")).unwrap();
         fs::write(derek.join("clips").join("03_gentle_come_on_back.wav"), vec![9u8; 100]).unwrap();
         fs::write(derek.join(STARTER_CLIPS_MARKER), "gentle_come_on_back").unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert_eq!(fs::read(derek.join("clips").join("03_gentle_come_on_back.wav")).unwrap(), vec![9u8; 100]);
         assert!(derek.join(STARTER_RECORDING_MARKER).is_file());
         let _ = fs::remove_dir_all(root);
