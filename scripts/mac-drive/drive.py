@@ -895,14 +895,17 @@ def card_buttons(mac):
             mac.start_session(STAGE)
             open_stage(mac)
             mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
-            equal(mac.front(), "Neutral", "the app in front before the click")
+            still_in_front()
             mac.typed.unlink(missing_ok=True)
             clicked(mac, action, what, done)
         return test
 
     def still_in_front():
         # Nothing here brings it forward again: what is in front is what the click left there.
-        return equal(mac.front(), "Neutral", "the app in front after the click")
+        equal(mac.front(), "Neutral", "the app in front after the click")
+        # The app can stay in front while a window of ours comes over its window.
+        order = [w["app"] for w in mac.windows() if w["app"] == "Neutral" or (w["pid"] == mac.pid() and w["w"] >= MAIN_WIDTH)]
+        return equal(order, ["Neutral", "Supervisor"], "the windows after the click, the top one first")
 
     def keyboard_kept():
         mac.look("key", 7)  # x
