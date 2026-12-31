@@ -22,8 +22,8 @@ concurrency:
   group: mac-app-${{ github.sha }}
 
 # The driver is tried on a pretend Mac first, so a mistake in it costs no Mac. Each app is built
-# once per processor and driven by this branch's one driver. At most two Macs at once: GitHub
-# is short of them, the account gets five, and main's own checks need one.
+# once per processor and driven by this branch's one driver. At most three Macs at once:
+# GitHub is short of them, the account gets five, and main's own checks need one.
 jobs:
   pretend:
     runs-on: ubuntu-latest
@@ -43,8 +43,8 @@ jobs:
         include:
           # mac-fixed saying when each part of the start is in, with a switch for the 50 ms timer
           - { app: timed, commit: 6e8c943821c232e5620859120b27b6ebc31d74f2 }
-          # mac-card saying what macOS makes of the timer window at each change of Space
-          - { app: spaces, commit: 3ca5a4bc60b3ae17fa2cd75b0c6a78c7b733067c }
+          # mac-card trying three ways of bringing the timer window into a new Space, and saying so
+          - { app: spaces, commit: a0cf1a5dc0d48b66cf381d5a854cceb9ff605c85 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -92,8 +92,8 @@ jobs:
           # The same drive on four Macs: some fall back at every start and some at none.
           - { os: macos-26, app: timed, accessibility: granted, scenarios: launch starts, copy: -1 }
           - { os: macos-26, app: timed, accessibility: granted, scenarios: launch starts, copy: -2 }
-          - { os: macos-26, app: spaces, accessibility: granted, scenarios: safari_at_once }
-          - { os: macos-15, app: spaces, accessibility: granted, scenarios: safari_at_once }
+          - { os: macos-26, app: spaces, accessibility: granted, scenarios: comes_along }
+          - { os: macos-15, app: spaces, accessibility: granted, scenarios: comes_along }
           - { os: macos-26, app: timed, accessibility: granted, scenarios: launch starts, copy: -3 }
           - { os: macos-26, app: timed, accessibility: granted, scenarios: launch starts, copy: -4 }
     runs-on: ${{ matrix.os }}
@@ -122,3 +122,24 @@ jobs:
             !${{ runner.temp }}/out/look
             !${{ runner.temp }}/out/Neutral.app
           retention-days: 14
+
+  build-intel:
+    needs: pretend
+    strategy:
+      matrix:
+        include:
+          - { app: spaces, commit: a0cf1a5dc0d48b66cf381d5a854cceb9ff605c85 }
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps: *build
+
+  drive-intel:
+    needs: build-intel
+    strategy:
+      matrix:
+        include:
+          # Where a card already up was left behind on the desktop.
+          - { os: macos-15-intel, app: spaces, accessibility: granted, scenarios: comes_along }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    steps: *drive

@@ -1118,53 +1118,71 @@ def safari_full_screen(mac):
     mac.note("the timer and the card over full-screen Safari, turn by turn", seen)
 
 
-def safari_at_once(mac):
-    """Safari open in a window, then a session, then full screen: at once, or with the timer up for
-    a while first. The one difference between the turns is that wait."""
+def comes_along(mac):
+    """The timer or the card is up on the desktop when Safari goes to full screen: it has to be in
+    Safari's Space too. Nothing puts it up again by itself then, so this is not `safari_full_screen`,
+    where the card comes later. The build mac-spaces tries ways of bringing it along, 3 s after the
+    change of Space and later; what counts here is before that."""
     serve_stand_ins(mac)
     for turn in range(1, FULL_TURNS + 1):
-        wait = 8 if turn % 2 == 0 else 0
-        facts = {"timer up before full screen s": wait}
+        what = ("timer", "card")[turn % 2]
+        facts = {}
         said = len(mac.stderr.read_text(errors="replace").splitlines())
 
-        def ours():
-            return [{key: w[key] for key in ("id", "on_screen", "layer", "x", "y", "w", "h")}
-                    for w in mac.look("windows", "all") if w["pid"] == mac.pid() and 200 < w["w"] < MAIN_WIDTH]
+        def lines():
+            return [line[6:] for line in mac.stderr.read_text(errors="replace").splitlines()[said:] if line.startswith("probe ")]
 
         def over():
+            def to_front():
+                # With Supervisor in front the key would take Supervisor itself to full screen.
+                if mac.look("front")["app"] != "Safari":
+                    subprocess.run(["open", "-a", "Safari"], check=True, timeout=60)
+                    mac.wait("Safari in front", lambda: mac.look("front")["app"] == "Safari", 10)
             subprocess.run(["open", "-a", "Safari", f"http://{DISTRACTION}/"], check=True, timeout=60)
             mac.wait("Safari's window", lambda: any(w["app"] == "Safari" and w["w"] > 300 for w in mac.windows()), 40)
             time.sleep(8)
+            to_front()
             if fills(mac, "Safari"):
                 mac.look("key", 3, "cmd", "ctrl")
                 time.sleep(4)
             if fills(mac, "Safari"):
                 raise RuntimeError("not tested: Safari did not leave full screen")
-            mac.start_session(SITE)
-            time.sleep(wait)
+            mac.start_session(SITE if what == "card" else STAGE)
+            to_front()
+            if what == "card":
+                mac.wait("the card's words", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+            before = mac.wait(f"the {what} up on the desktop", mac.timer_window, 15)
+            time.sleep(4)
+            to_front()
+            pressed = time.time()
             mac.look("key", 3, "cmd", "ctrl")
+            # Each time the window's place among those on the screen changed, in ms after the key.
+            seen = []
+            while time.time() - pressed < 14:
+                at = round((time.time() - pressed) * 1000)
+                window = next((w for w in mac.look("windows", "all") if w["id"] == before["id"]), None)
+                there = bool(window and window["on_screen"])
+                if not seen or seen[-1][1] != there:
+                    seen.append([at, there])
+                time.sleep(0.1)
+            facts["on the screen, ms after the key"] = seen
+            facts["the app's own lines, ms after the key"] = [
+                [round(int(line.split()[0]) - pressed * 1000), line.split(" ", 1)[1]] for line in lines()][-16:]
             full_screen(mac, "Safari")
-            time.sleep(2)
-            facts["timer in Safari's Space"] = bool(mac.timer_window())
-            facts["our windows before the card"] = ours()
-            mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
-            time.sleep(3)
-            facts["card in Safari's Space"] = bool(mac.timer_window())
-            facts["our windows with the card"] = ours()
-            if not (facts["timer in Safari's Space"] and facts["card in Safari's Space"]):
-                raise Failed("the timer or the card is not in Safari's Space")
-            return "both are there"
+            tried = next((at for at, line in facts["the app's own lines, ms after the key"] if line == "step: ordered front"), 14000)
+            at_first = [there for at, there in seen if at < tried]
+            if not at_first[-1]:
+                raise Failed(f"the {what} stayed behind on the desktop: {facts}")
+            return facts
 
         def leave():
-            facts["the app's own lines"] = [line[6:] for line in mac.stderr.read_text(errors="replace").splitlines()[said:] if line.startswith("probe ")]
-            mac.note(f"where the timer and the card were, {turn} of {FULL_TURNS}", facts)
             if fills(mac, "Safari"):
                 mac.look("key", 3, "cmd", "ctrl")
                 time.sleep(3)
             mac.end_session()
             close("Safari")
             time.sleep(2)
-        mac.check(f"timer and card in full-screen Safari, the timer up {wait} s before, {turn} of {FULL_TURNS}", over, leave)
+        mac.check(f"the {what} comes along to Safari's full screen, {turn} of {FULL_TURNS}", over, leave)
 
 
 def card_leaves_all(mac):
@@ -1745,7 +1763,7 @@ def quits_clean(mac):
 
 SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
-    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "safari_at_once": safari_at_once, "card_leaves_all": card_leaves_all,
+    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,
