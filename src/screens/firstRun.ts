@@ -79,8 +79,8 @@ export function renderAccessNotice(short = false): string {
     return "";
   }
   const why = short
-    ? "Websites aren't being caught: macOS hasn't allowed Accessibility."
-    : "Supervisor can't tell one website from another until macOS allows Accessibility, so only apps on the list are caught.";
+    ? "Websites count as work until you allow Accessibility."
+    : "Websites count as work until you allow Accessibility: only apps on the list are caught.";
   return `
     <section class="notice notice-access">
       <span>${why} ${escapeHtml(accessibilityHowTo())}</span>
