@@ -1165,12 +1165,7 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
                 // The timer that waited while Supervisor was hidden (`set_status_window_size`).
                 let window = window.clone();
                 macos::when_unhidden(move || {
-                    let wanted = {
-                        let state = window.app_handle().state::<AppState>();
-                        let sessions = sessions(&state);
-                        sessions.status_window_enabled() && sessions.has_current()
-                    };
-                    if wanted {
+                    if macos::TIMER_WAITS.swap(false, std::sync::atomic::Ordering::SeqCst) {
                         let _ = window.show();
                     }
                 });
@@ -1438,6 +1433,8 @@ fn show_main_window(app: &tauri::AppHandle) {
 }
 
 fn hide_status_window(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    macos::TIMER_WAITS.store(false, std::sync::atomic::Ordering::SeqCst);
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         let _ = window.hide();
     }
@@ -1582,7 +1579,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     // A card (centred) shows whether or not the session timer is on: with the timer off the
     // window is hidden the rest of the time, so it comes out for the card and goes back after.
     if !center && !timer_shown {
-        let _ = window.hide();
+        hide_status_window(&app);
         return Ok(0);
     }
     let in_view = window.is_visible().unwrap_or(false) && !cloaked;
@@ -1635,7 +1632,9 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         #[cfg(target_os = "macos")]
         let waits = {
             let _ = window.hide();
-            macos::hides_with_app(&window, !center)
+            let waits = macos::hides_with_app(&window, !center);
+            macos::TIMER_WAITS.store(waits, Ordering::SeqCst);
+            waits
         };
         #[cfg(not(target_os = "macos"))]
         let waits = false;

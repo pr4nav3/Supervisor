@@ -326,6 +326,9 @@ fn media_access(kind: &objc2_av_foundation::AVMediaType, denied: &str) -> Result
     }
 }
 
+/// The timer was due while the app was hidden, and comes out when the app is back.
+pub static TIMER_WAITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Sets whether `window` goes out of view when the app is hidden. True when it is to be out of
 /// view now. Main thread only.
 pub fn hides_with_app(window: &tauri::WebviewWindow, hides: bool) -> bool {
