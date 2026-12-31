@@ -214,6 +214,11 @@ static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
         [NSApp activateIgnoringOtherApps:YES];
         if (full) [window toggleFullScreen:nil];
     });
+    // Asked for while macOS is still leaving another app's full screen, it is dropped without a word.
+    for (int again = 1; full && again <= 3; again++)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, again * 3 * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (!(window.styleMask & NSWindowStyleMaskFullScreen)) [window toggleFullScreen:nil];
+        });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ exit(0); });
     [NSApp run];
 }
@@ -439,6 +444,7 @@ int main(int argc, const char **argv) {
             mouse(kCGEventMouseMoved, at);
             if ([job isEqual:@"click"]) {
                 mouse(kCGEventLeftMouseDown, at);
+                if (argc > 4) usleep((useconds_t)(args[4].doubleValue * 1e6));
                 mouse(kCGEventLeftMouseUp, at);
             }
         } else if ([job isEqual:@"stage"] && argc > 3) stage(args[2], args[3].doubleValue, [args containsObject:@"full"], [args.lastObject hasPrefix:@"/"] ? args.lastObject : nil);

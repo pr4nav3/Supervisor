@@ -1,0 +1,157 @@
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 737301b..b1e6671 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -979,6 +979,11 @@ pub fn run() {
+             setup_tray(app)?;
+             #[cfg(target_os = "macos")]
+             take_over_quit_menu(app)?;
++            #[cfg(target_os = "macos")]
++            {
++                let handle = app.handle().clone();
++                macos::on_quit_event(move || quit(&handle));
++            }
+             let handle = app.handle().clone();
+             std::thread::spawn(move || {
+                 std::thread::sleep(MAIN_WINDOW_SHOW_FALLBACK);
+@@ -1106,6 +1111,7 @@ pub fn run() {
+                 state.voice_worker.cancel();
+                 state.voice_worker.release();
+                 webcam::stop_preview(&state.webcam);
++                voice::drop_unsaved_recording(&state.voice_recording);
+             }
+             _ => {}
+         });
+@@ -1535,7 +1541,7 @@ fn close_window(app: &AppHandle, label: &str) {
+     }
+ }
+ 
+-/// The tray's and the menu's Quit: the main window's close.
++/// The tray's, the menu's and the Dock's Quit: the main window's close.
+ fn quit(app: &AppHandle) {
+     close_window(app, MAIN_WINDOW_LABEL);
+ }
+diff --git a/src-tauri/src/macos.rs b/src-tauri/src/macos.rs
+index 127c27c..62eec05 100644
+--- a/src-tauri/src/macos.rs
++++ b/src-tauri/src/macos.rs
+@@ -468,6 +468,48 @@ fn panel_class() -> &'static objc2::runtime::AnyClass {
+     })
+ }
+ 
++/// The Dock's Quit, or another app asking this one to, arrives as one Apple event. AppKit would end
++/// the app at once; from here on `asked` hears of it instead. A log out, restart or shutdown sends
++/// the same event with its reason, and must never wait for an answer: that ends the app as before.
++/// Whoever sent it is told "received" as soon as this returns, whatever the person then chooses.
++/// Call it once, after launch, when AppKit has put its own handler in.
++pub fn on_quit_event(asked: impl Fn() + Send + Sync + 'static) {
++    use objc2::{class, msg_send, runtime::{AnyObject, ClassBuilder, Sel}, sel};
++
++    // Fixed codes in Apple's AERegistry.h: kCoreEventClass, kAEQuitApplication, kAEQuitReason.
++    const CORE: u32 = u32::from_be_bytes(*b"aevt");
++    const QUIT: u32 = u32::from_be_bytes(*b"quit");
++    const REASON: u32 = u32::from_be_bytes(*b"why?");
++    static ASKED: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
++
++    extern "C-unwind" fn quit_event(_: &AnyObject, _: Sel, event: &AnyObject, _reply: *mut AnyObject) {
++        unsafe {
++            let attribute: *mut AnyObject = msg_send![event, attributeDescriptorForKeyword: REASON];
++            let parameter: *mut AnyObject = msg_send![event, paramDescriptorForKeyword: REASON];
++            if attribute.is_null() && parameter.is_null() {
++                if let Some(asked) = ASKED.get() {
++                    asked();
++                }
++                return;
++            }
++            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
++            let _: () = msg_send![app, terminate: std::ptr::null_mut::<AnyObject>()];
++        }
++    }
++
++    if ASKED.set(Box::new(asked)).is_err() {
++        return;
++    }
++    let mut class = ClassBuilder::new(c"SupervisorQuitEvent", class!(NSObject)).expect("made once");
++    unsafe {
++        class.add_method(sel!(quitEvent:withReply:), quit_event as extern "C-unwind" fn(_, _, _, _));
++        // Never released: the manager does not keep what it calls.
++        let handler: *mut AnyObject = msg_send![class.register(), new];
++        let manager: *mut AnyObject = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
++        let _: () = msg_send![manager, setEventHandler: handler, andSelector: sel!(quitEvent:withReply:), forEventClass: CORE, andEventID: QUIT];
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     #[test]
+diff --git a/src-tauri/src/voice.rs b/src-tauri/src/voice.rs
+index bcf6001..0d01b93 100644
+--- a/src-tauri/src/voice.rs
++++ b/src-tauri/src/voice.rs
+@@ -1105,6 +1105,14 @@ pub fn clear_recording(
+     Ok(recording_snapshot(&recording))
+ }
+ 
++/// The app is quitting: a recording nobody saved goes too, since nothing knows of it at the next
++/// start. Quitting waits for nothing here: one still being made is only in memory.
++pub fn drop_unsaved_recording(state: &Mutex<VoiceRecordingState>) {
++    if let Some(last) = state.try_lock().ok().and_then(|mut recording| recording.last.take()) {
++        let _ = fs::remove_file(last.path);
++    }
++}
++
+ /// Records which tone a voice speaks in sessions. Starter voices included: they have profiles too.
+ pub fn set_profile_tone(
+     app: &AppHandle,
+@@ -3638,6 +3646,25 @@ mod tests {
+         ))
+     }
+ 
++    #[test]
++    fn a_recording_nobody_saved_goes_when_the_app_quits() {
++        let root = test_dir("unsaved-recording");
++        fs::create_dir_all(&root).unwrap();
++        let path = root.join("recording-1.wav");
++        fs::write(&path, vec![1; 100]).unwrap();
++        let state = Mutex::new(VoiceRecordingState::default());
++        drop_unsaved_recording(&state); // nothing recorded
++        state.lock().unwrap().last = Some(VoiceRecordingClip { path: path.clone(), bytes: 100, duration_seconds: 9.0 });
++        // The microphone is still opening, which can hold this for seconds: quitting goes on.
++        let opening = state.lock().unwrap();
++        drop_unsaved_recording(&state);
++        drop(opening);
++        assert!(path.exists());
++        drop_unsaved_recording(&state);
++        assert!(!path.exists());
++        let _ = fs::remove_dir_all(root);
++    }
++
+     #[test]
+     fn a_failed_check_for_updates_is_flagged_and_a_quiet_one_leaves_no_error_behind() {
+         let root = test_dir("check-failed");
+diff --git a/src/main.ts b/src/main.ts
+index 604c087..ac7b501 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -220,7 +220,7 @@ async function init(): Promise<void> {
+       await refreshSnapshotNow();
+       void playSessionOver();
+     });
+-    // Quit (the tray, the main window's X or Cmd-Q) with a session running: ask first.
++    // Quit (the tray, the Dock, the main window's X or Cmd-Q) with a session running: ask first.
+     await listen("quit-requested", () => {
+       setQuitConfirmOpen(true);
+       paintModalLayer();
+diff --git a/src/screens/session.ts b/src/screens/session.ts
+index d49d6f7..f203ad6 100644
+--- a/src/screens/session.ts
++++ b/src/screens/session.ts
+@@ -28,7 +28,7 @@ import {
+   setDayCardKey, streakDays, stripOffTask, stripOnTask,
+ } from "./home";
+ 
+-/** Quit (the tray, the main window's X or Cmd-Q) was picked while a session runs. */
++/** Quit (the tray, the Dock, the main window's X or Cmd-Q) was picked while a session runs. */
+ export let quitConfirmOpen = false;
+ export function setQuitConfirmOpen(value: boolean): void {
+   quitConfirmOpen = value;

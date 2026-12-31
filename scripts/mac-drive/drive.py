@@ -133,9 +133,10 @@ class App:
         if self.session():
             self.call("stop_session")
             # The timer's page drops what belongs to a session when it sees there is none; one
-            # started before it looked keeps the last one's dismissed card and hidden window.
+            # started before it looked keeps the last one's card and hidden window
+            # (`quick_restart`). A card has no Stop, so the card has to be gone too.
             self.wait("the timer's page without a session", lambda: self.js(
-                "return !document.querySelector('[data-action=\"stop\"]')", "overlay"), 10)
+                "return !document.querySelector('[data-action=\"stop\"], .interrupt-alert')", "overlay"), 10)
 
     def attend(self):
         """Somebody is at the machine. Nobody touches a hosted one, and the app would say Away."""
@@ -350,7 +351,7 @@ class Mac(App):
             raise RuntimeError(f"not tested: no picture of {app}'s window in {seconds} s")
         return [(round((frame["at"] - began) * 1000), round(frame["one_colour"], 3)) for frame in seen]
 
-    def click(self, action, page="overlay"):
+    def click(self, action, page="overlay", hold=()):
         """A real click, by the mouse, on a button of the main window or of the timer window (the card)."""
         window = self.main_window() if page == "main" else self.timer_window()
         if not window:
@@ -367,7 +368,7 @@ class Mac(App):
         if at["right"] > window["w"] + 1 or at["bottom"] > at["h"] + 1:
             raise Failed(f"the {action} button is outside its window: {at} in {window}")
         # The page is laid out under the title bar.
-        self.look("click", window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"])
+        self.look("click", window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"], *hold)
 
 
 # The checks. Each takes the Mac and raises Failed when the behaviour is not there.
@@ -381,6 +382,46 @@ def open_stage(mac, *words):
         if time.time() > until:
             raise RuntimeError("not tested: the neutral app opened no window in 60 s")
         time.sleep(1)
+
+
+def watch_presses(mac):
+    """From here on the card's page writes down what each reading of the session changes when it
+    comes between a press and its release: those are the clicks a redraw could lose. Read where
+    the answer arrives, so it is the same measure whatever the page then does with it."""
+    mac.js("""
+        window.drivePress = null;
+        if (window.driveWatches) return;
+        window.driveWatches = true;
+        let last = null, down = 0, button = null;
+        const read = ({ status, focus, metrics, exceptions, supervisor_in_front }) => ({
+          status, state: focus?.state, distracting: focus?.distracting, interrupt: focus?.interrupt, should_nudge: focus?.should_nudge,
+          app: focus?.activity?.key, nudges: metrics.nudges, allowed: exceptions.length, supervisor_in_front });
+        const json = Response.prototype.json;
+        Response.prototype.json = function () {
+          return json.call(this).then((reply) => {
+            if (reply && typeof reply === "object" && "current" in reply && "storage_notice" in reply) {
+              const next = reply.current ? read(reply.current) : {};
+              if (down) window.drivePress.readings.push({ after_ms: Math.round(performance.now() - down),
+                changed: Object.keys(next).filter((name) => last && next[name] !== last[name]) });
+              last = next;
+            }
+            return reply;
+          });
+        };
+        window.addEventListener("pointerdown", (event) => {
+          down = performance.now();
+          button = event.target.closest?.("[data-action]");
+          window.drivePress = { readings: [] };
+        }, true);
+        window.addEventListener("pointerup", () => {
+          if (!down) return;
+          Object.assign(window.drivePress, { held_ms: Math.round(performance.now() - down), button_replaced: !!button && !button.isConnected });
+          down = 0;
+        }, true);""", "overlay")
+
+
+def the_press(mac):
+    return mac.js("return window.drivePress", "overlay")
 
 
 def clicked(mac, action, what, done):
@@ -513,6 +554,7 @@ def launch(mac):
 
 BLANK = 0.97
 CLICK_TURNS = 4
+HELD_TURNS = 3
 FULL_TURNS = 6
 
 
@@ -757,6 +799,68 @@ def report(mac):
     return newest, seconds
 
 
+def unseen_site(mac):
+    """Without Accessibility a website on the list is open and the app can't tell: the timer says
+    so instead of On task, only over a browser, and the time still counts as work."""
+    if mac.granted:
+        mac.note("a site that can't be told", "not tested: this drive has the permission")
+        return
+    serve_stand_ins(mac)
+    unseen = {"heading": "Can't see site", "under it": "Allow Accessibility.", "colour": "state-suspicious"}
+    on_task = {"heading": "On task", "under it": "Check the Mac build", "colour": "state-focused"}
+
+    def label(wanted):
+        def said():
+            return mac.js("const slab = document.querySelector('.overlay-slab'), words = (tag) => slab?.querySelector(tag)?.textContent.trim();"
+                          "return { heading: words('h2'), 'under it': words('p'), colour: [...slab?.classList ?? []].find((name) => /^state-(?!slab)/.test(name)) }", "overlay")
+        try:
+            mac.wait("the timer's words", lambda: said() == wanted, 15)
+        except Failed:
+            raise Failed(f"the timer says {said()}, wanted {wanted}") from None
+        # Long enough to count for something in the report.
+        stay(mac, 12)
+        return {"the timer": equal(said(), wanted, "the timer 12 s later"), "the app counts": (mac.focus().get("activity") or {}).get("key"), "as": mac.focus().get("state")}
+
+    def safari():
+        subprocess.run(["open", "-a", "Safari", f"http://{DISTRACTION}/"], check=True, timeout=60)
+        mac.wait("Safari in front", lambda: mac.front() == "Safari", 40)
+
+    def over(go, wanted):
+        def test():
+            go()
+            return label(wanted)
+        return test
+
+    def counted():
+        mac.end_session()
+        newest = mac.call("get_history")[0]["id"]
+        whole = mac.call("get_session_report", id=newest)
+        seen = {name: whole[name] for name in ("focus_percent", "nudge_count")}
+        equal(seen, {"focus_percent": 100, "nudge_count": 0}, "what the report says")
+        seconds = {app["key"].lower(): app["seconds"] for app in whole["apps"]}
+        if seconds.get("other-websites", 0) < 20 or seconds.get("neutral", 0) < 10:
+            raise Failed(f"the report's time by app: {seconds}")
+        return {**seen, "seconds by app": seconds}
+
+    mac.start_session(SITE)
+    mac.check("over a website the timer says it can't see the site", over(safari, unseen))
+    mac.check("over another app it says On task", over(lambda: open_stage(mac), on_task))
+    mac.check("over the website again it can't see the site", over(safari, unseen))
+    mac.check("the report counts all of it as work, without a reminder", counted)
+
+    # Hosted Macs tell no running app that its permission changed, so the app is started again.
+    mac.stop()
+    grant.grant(str(mac.app), "Accessibility")
+    mac.start()
+    mac.start_session()
+    mac.check("with the permission given the timer says On task over the website", over(safari, on_task))
+    mac.end_session()
+    close("Neutral", "Safari")
+    mac.stop()
+    grant.revoke(str(mac.app), "Accessibility")
+    mac.start()
+
+
 def closed_window(mac):
     """Audit B16. The app stays in front with no window: once its last one is gone the time is
     the desktop's, which is Finder's."""
@@ -952,6 +1056,7 @@ def card_buttons(mac):
         def test():
             mac.start_session(STAGE)
             open_stage(mac)
+            watch_presses(mac)
             mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
             still_in_front()
             mac.typed.unlink(missing_ok=True)
@@ -1014,6 +1119,37 @@ def card_buttons(mac):
                 mac.check(f"typing goes on in the app underneath after {time_of}", keyboard_kept)
                 if button == "Allow once":
                     mac.check(f"the app is allowed after {time_of}", allowed)
+            mac.note(f"what reached the page during the press on {time_of}", the_press(mac))
+            mac.end_session()
+            close("Neutral")
+
+
+def held_clicks(mac):
+    """A click on the card's button held down over the next reminder, which draws the card again:
+    with an ordinary click that meeting is a matter of luck."""
+    def held(action, what, done):
+        def test():
+            mac.start_session(STAGE)
+            open_stage(mac)
+            watch_presses(mac)
+            mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+            mac.wait("the next reminder about to come", lambda: 2 <= (mac.focus().get("next_nudge_in_seconds") or 0) <= 3, 120)
+            # The page keeps its buttons for a press of up to 5 s.
+            mac.click(action, hold=(4.5,))
+            press = the_press(mac)
+            if not press or not any("nudges" in reading["changed"] for reading in press["readings"]):
+                raise RuntimeError(f"not tested: no reminder came during the press, {press}")
+            try:
+                mac.wait(what, done, 5)
+            except Failed as error:
+                raise Failed(f"{error}; the page got {mac.js('return window.driveClicks', 'overlay')}; {press}") from None
+            return press
+        return test
+    for turn in range(1, HELD_TURNS + 1):
+        for button, test in (
+                ("Back to my task", held("dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)),
+                ("Allow once", held("allow-session", "Neutral allowed", lambda: mac.session()["exceptions"]))):
+            mac.check(f"a click on {button} held over a reminder is taken, {turn} of {HELD_TURNS}", test)
             mac.end_session()
             close("Neutral")
 
@@ -1190,6 +1326,8 @@ def comes_along(mac):
 
     def still_theirs(what):
         def test():
+            # In a window it has the desktop round it, and Supervisor's main window with it.
+            full_screen(mac, "Neutral")
             if what == "card":
                 card_up(mac, "Neutral")
             mac.typed.unlink(missing_ok=True)
@@ -1210,11 +1348,21 @@ def comes_along(mac):
             return "typed before and after the click, and their app still fills the screen"
         return test
 
+    def text_edit():
+        file = mac.out / "words.txt"
+        file.write_text("Some words")
+        subprocess.run(["open", "-a", "TextEdit", str(file)], check=True, timeout=60)
+        mac.wait("TextEdit in front", lambda: mac.front() == "TextEdit", 20)
+        time.sleep(3)
+        if not fills(mac, "TextEdit"):
+            mac.look("key", 3, "cmd", "ctrl")
+
+    neutral = lambda: open_stage(mac, "full")
+    reached = False
     for turn in range(1, FULL_TURNS + 1):
         what = ("timer", "card")[turn % 2]
         of = f"{turn} of {FULL_TURNS}"
         if mac.check(f"Safari in a window, the {what} up, {of}", ready(what)):
-            neutral = lambda: open_stage(mac, "full")
             for name, move, app, full in (
                     ("comes along to Safari's full screen", key, "Safari", True),
                     ("comes back to the desktop", key, "Safari", False),
@@ -1222,11 +1370,77 @@ def comes_along(mac):
                     ("comes along to another app in full screen", neutral, "Neutral", True),
                     ("comes back to Safari's full screen", to_safari, "Safari", True),
                     ("comes along to the other app again", neutral, "Neutral", True)):
-                mac.check(f"the {what} {name}, {of}", leg(what, move, app, full))
+                passed = mac.check(f"the {what} {name}, {of}", leg(what, move, app, full))
+                reached = reached or (passed and app == "Neutral")
             mac.check(f"the keyboard and the screen stay with the app under the {what}, {of}", still_theirs(what))
         mac.end_session()
         close("Neutral", "Safari")
         time.sleep(3)
+    if not reached:
+        # Hosted Macs drop our own app's full screen after Safari's: once with an app of macOS's.
+        if mac.check("Safari in a window, the timer up, before TextEdit", ready("timer")):
+            for name, move, app in (("Safari's full screen before TextEdit", key, "Safari"), ("TextEdit in full screen", text_edit, "TextEdit"),
+                                    ("Safari's full screen from TextEdit", to_safari, "Safari"), ("TextEdit in full screen again", text_edit, "TextEdit")):
+                mac.check(f"the timer comes along to {name}", leg("timer", move, app, True))
+        mac.end_session()
+        close("TextEdit", "Safari")
+
+
+def quick_restart(mac):
+    """A session ended while its card is up, and another started: at once, before the timer's page
+    has looked, or after it has. The timer has to be there either way."""
+    for turn in range(1, 5):
+        at_once = bool(turn % 2)
+
+        def up():
+            mac.start_session(STAGE)
+            open_stage(mac)
+            return card_up(mac, "Neutral")
+        if mac.check(f"a card up before its session ends, {turn} of 4", up):
+            if at_once:
+                mac.call("stop_session")
+            else:
+                mac.end_session()
+
+            def next_one():
+                mac.start_session(STAGE)
+                open_stage(mac)
+                time.sleep(8)
+                says = (mac.js("return document.body.innerText", "overlay") or "")[:120]
+                if (mac.timer_window() or {}).get("w") != TIMER_WIDTH:
+                    raise Failed(f"no timer on the screen: {mac.timer_window()}; its page says {says!r}")
+                return says
+            mac.check(f"the timer of a session started {'at once' if at_once else 'after the page looked'}, {turn} of 4", next_one)
+        mac.end_session()
+        close("Neutral")
+
+
+def timer_switch(mac):
+    """The timer turned off in Settings and on again in a session: at once, or after its page has
+    looked. A card answered before that stays answered."""
+    for turn in range(1, 5):
+        at_once = bool(turn % 2)
+
+        def there():
+            mac.start_session(STAGE)
+            open_stage(mac)
+            card_up(mac, "Neutral")
+            clicked(mac, "dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)
+            return mac.wait("the timer", lambda: (mac.timer_window() or {}).get("w") == TIMER_WIDTH, 10)
+
+        def back():
+            mac.call("set_status_window_enabled", enabled=False)
+            if not at_once:
+                mac.wait("the timer gone", lambda: mac.timer_window() is None, 10)
+                time.sleep(3)
+            mac.call("set_status_window_enabled", enabled=True)
+            time.sleep(5)
+            equal((mac.timer_window() or {}).get("w"), TIMER_WIDTH, "the width of the timer window")
+            return equal(mac.text(".interrupt-alert h2", "overlay"), None, "a card in the timer's page")
+        if mac.check(f"the timer after an answered card, {turn} of 4", there):
+            mac.check(f"the timer turned off and on {'at once' if at_once else 'with a look between'}, {turn} of 4", back)
+        mac.end_session()
+        close("Neutral")
 
 
 def card_leaves_all(mac):
@@ -1451,7 +1665,9 @@ def floats(mac):
 
 def card_when_hidden(mac):
     """Cmd-H: Supervisor's windows go, a card still shows, alone, and nothing is left after its
-    answer. Unhidden, the main window and the timer are both back."""
+    answer. Unhidden, the main window and the timer are both back. Once as macOS does it for
+    another app, once by Cmd-H and opening Supervisor, as a person does. A session that ends in
+    between leaves no timer to come back."""
     def visible(on):
         mac.script('tell application "System Events" to set visible of (first process whose bundle identifier is '
                    f'"{IDENTIFIER}") to {str(on).lower()}')
@@ -1465,7 +1681,11 @@ def card_when_hidden(mac):
         def hide():
             mac.start_session(STAGE)
             mac.wait("the timer", mac.timer_window, 10)
-            visible(False)
+            if turn == 2:
+                bring_forward(mac)
+                mac.look("key", 4, "cmd")  # h
+            else:
+                visible(False)
             mac.wait("Supervisor hidden", lambda: mac.main_window() is None, 10)
             open_stage(mac)
             time.sleep(2)
@@ -1477,7 +1697,10 @@ def card_when_hidden(mac):
             return away()
 
         def back():
-            visible(True)
+            if turn == 2:
+                bring_forward(mac)
+            else:
+                visible(True)
             timer = mac.wait("the main window and the timer", lambda: mac.main_window() and mac.timer_window(), 10)
             return equal(timer["w"], TIMER_WIDTH, "the timer's width")
 
@@ -1488,6 +1711,19 @@ def card_when_hidden(mac):
         mac.check(f"the timer comes back with Supervisor, {turn}", back)
         mac.end_session()
         close("Neutral")
+
+    def ended():
+        hide()
+        card_up(mac, "Neutral")
+        answer()
+        mac.end_session()
+        visible(True)
+        mac.wait("the main window", mac.main_window, 10)
+        time.sleep(4)
+        return equal(mac.timer_window(), None, "the timer once the session is over")
+    turn = 3
+    mac.check("no timer comes back when the session ended meanwhile", ended)
+    close("Neutral")
 
 
 def chrome_opened(mac):
@@ -1831,7 +2067,7 @@ def quits_clean(mac):
 
 SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
-    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "card_leaves_all": card_leaves_all,
+    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "timer_switch": timer_switch, "held_clicks": held_clicks, "unseen_site": unseen_site, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,
@@ -1840,7 +2076,7 @@ SCENARIOS = {
     "after_sleep": after_sleep, "quits_clean": quits_clean, "screen_off": screen_off,
 }
 # Without the permission only what it changes is worth the time.
-MISSING = ("launch", "permission", "sites", "card_over_an_app", "corner_timer", "history_off", "permission_changes", "chrome")
+MISSING = ("launch", "permission", "sites", "card_over_an_app", "corner_timer", "history_off", "unseen_site", "permission_changes", "chrome")
 
 
 def serve_stand_ins(mac):

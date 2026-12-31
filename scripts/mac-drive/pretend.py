@@ -13,8 +13,8 @@ class Fake(drive.Mac):
     def __init__(self, out, granted, faults=()):
         drive.App.__init__(self, out); self.granted=granted; self.row=granted; self.f=set(faults)
         self.look_tool='look'; self.app=drive.Path('/x/Supervisor.app'); self.stage_app=drive.Path('/x/Neutral.app')
-        self.running=False; self.cur=None; self.frontapp='Finder'; self.since=0; self.site=None; self.rules=[]
-        self.dismissed=False; self.quitask=False; self.first=True; self.hidden=False; self.washidden=False; self.minimized=False; self.db=[]; self.asleep=False; self.locked=False; self.full=False; self.typed=drive.Path(out)/'typed.txt'; self.focused=0; self.tick=0
+        self.running=False; self.unhid=False; self.cur=None; self.frontapp='Finder'; self.since=0; self.site=None; self.rules=[]
+        self.dismissed=False; self.quitask=False; self.first=True; self.hidden=False; self.washidden=False; self.minimized=False; self.timeroff=False; self.db=[]; self.asleep=False; self.locked=False; self.full=False; self.typed=drive.Path(out)/'typed.txt'; self.focused=0; self.tick=0
         self.secs={}; self.reports=[]; self.desk=False; self.aside=False; self.tray=False; self.page=0; self.at=[0,0]; self.chrome=False; self.windowless=None; self.began=clock[0]; self.present,self.attended=True,0; self.lastinput=clock[0]-900; self.notice=not granted
     # model
     def off(self): return (drive.DATA/'sessions-dev.db').is_dir()
@@ -37,7 +37,7 @@ class Fake(drive.Mac):
         if self.cur and clock[0]-self.cur['t0']>=self.cur['min']*60: (self.end('completed'), setattr(self,'raised','buried' not in self.f), 'grabs' in self.f and self.go('Supervisor'))
     def end(self, why):
         if self.cur:
-            self.over=True; self.late=False; self.more=False; self.washidden=False
+            self.endedat=clock[0]; self.over=True; self.late=False; self.more=False; self.washidden=False; self.timeroff=False
             n=clock[0]-self.cur['t0']; self.db.append(dict(goal=self.cur['goal'],ended_reason=why,span_seconds=0 if 'losesspans' in self.f else n)); self.reports.append(self.secs); self.secs={}; self.cur=None
     def go(self,a):
         self.upd(); self.raised=False
@@ -64,10 +64,10 @@ class Fake(drive.Mac):
             mk=lambda pid,app,x,y,ww,h,l: dict(pid=pid,app=app,x=x,y=y,w=ww,h=h,layer=l,alpha=1,id=pid*1000+ww,title='',on_screen=True)
             if self.running and not (self.full and ('notoverfull' in self.f or getattr(self,'late',False))):
                 if self.carded(): out.append(mk(7,'Supervisor',300,200,312 if 'nosize' in self.f else 420,286 if 'nosize' in self.f else 325,3))
-                elif (self.cur and (not self.hidden or self.minimized or 'timerout' in self.f) and not ('timerlost' in self.f and self.washidden)) or 'timerstays' in self.f: out.append(mk(7,'Supervisor',(860 if 'offscreen' in self.f else 796)+self.at[0],30+self.at[1],312 if 'nosize' in self.f else 228,286 if 'nosize' in self.f else 189,3))
+                elif (self.cur and not self.timeroff and (not self.hidden or self.minimized or 'timerout' in self.f) and not ('timerlost' in self.f and self.washidden)) or 'timerstays' in self.f or ('timerback' in self.f and self.running and not self.cur and self.unhid): out.append(mk(7,'Supervisor',(860 if 'offscreen' in self.f else 796)+self.at[0],30+self.at[1],312 if 'nosize' in self.f else 228,286 if 'nosize' in self.f else 189,3))
             if 'unhides' in self.f and self.hidden and self.carded(): self.hidden=False
             if self.running and not self.hidden and (not self.full or 'fakefull' in self.f): out.append(mk(7,'Supervisor',50,30,920,788,0))
-            if self.desk or (self.frontapp=='Neutral' and self.windowless is None) or (self.full and self.frontapp in ('Safari','Google Chrome')): out.insert(0 if ('covered' in self.f and self.full) or ('buried' in self.f and not self.full) else len(out), mk(9,'Neutral' if self.desk else self.frontapp,(0 if not (self.desk and self.aside) else 900)+getattr(self,'sat',[0,0])[0],0+getattr(self,'sat',[0,0])[1],*((1024,768) if self.full else (760,480)),0))
+            if self.desk or (self.frontapp=='Neutral' and self.windowless is None) or (self.full and self.frontapp in ('Safari','Google Chrome','TextEdit')): out.insert(0 if ('covered' in self.f and self.full) or ('buried' in self.f and not self.full) else len(out), mk(9,'Neutral' if self.desk else self.frontapp,(0 if not (self.desk and self.aside) else 900)+getattr(self,'sat',[0,0])[0],0+getattr(self,'sat',[0,0])[1],*((1024,768) if self.full else (760,480)),0))
             if self.frontapp=='Safari' and not self.full: out.append(mk(10,'Safari',100,40,800,600,0))
             if self.chrome or (self.frontapp=='Google Chrome' and not self.full): out.append(mk(11,'Google Chrome',0,0,800,600,0))
             if not (self.full and 'fakefull' not in self.f): out.append(mk(1,'Window Server',0,0,1024,30,24)); out[-1]['title']='Menubar'
@@ -77,7 +77,8 @@ class Fake(drive.Mac):
             return out
         if w[0]=='key':
             c=w[1]; mods=w[2:]
-            if c in(13,46) and self.frontapp=='Neutral': self.windowless=clock[0]
+            if c==4: self.hidden=self.washidden=True; self.go('Finder')
+            elif c in(13,46) and self.frontapp=='Neutral': self.windowless=clock[0]
             elif c==50: self.cardkey='nocycle' not in self.f
             elif c==53:
                 self.keys=['Escape'] if 'deafpage' not in self.f else []
@@ -103,6 +104,10 @@ class Fake(drive.Mac):
         if w[0]=='click' and w[1:]==(40,300): self.frontapp='Finder'; self.desk=True; return
         if w[0]=='click':
             if 'deadclick' in self.f: return
+            self.held=len(w)>3
+            if self.held:
+                clock[0]+=w[3]
+                if 'heldlost' in self.f: return
             self.clicked()
     def quit_(self, ask=True, twice=False):
         if self.cur and ask: self.quitask=True; self.asks=getattr(self,'asks',0)+(2 if 'twice' in self.f or twice else 1)
@@ -142,7 +147,7 @@ class Fake(drive.Mac):
     def last_session(self): return self.db[-1]
     def script(self,t):
         if 'AXMinimized' in t: self.hidden=self.minimized=True; return ''
-        if 'set visible' in t: self.hidden='to false' in t; self.minimized=False; self.washidden='to true' in t; return ''
+        if 'set visible' in t: self.hidden='to false' in t; self.minimized=False; self.washidden='to true' in t; self.unhid='to true' in t; return ''
         if 'activate' in t: self.frontapp='Finder'; self.desk=True; return ''
         if 'menu bar 2' in t: return '900, 0, 34, 24'
         if 'AXCloseButton' in t: self.quit_(); return ''
@@ -152,7 +157,7 @@ class Fake(drive.Mac):
         if not self.running: raise drive.Failed('no app')
         if not self.cur: return None
         return dict(status=self.cur.get('status','active'),exceptions=self.cur['exceptions'],metrics=dict(focused_seconds=self.focused),
-                    focus=dict(state='idle' if clock[0]-self.lastinput>120 else 'focused',activity=dict(key=self.key()),distracting=self.matched()))
+                    focus=dict(state='idle' if clock[0]-self.lastinput>120 else 'focused',activity=dict(key=self.key()),distracting=self.matched(),next_nudge_in_seconds=90-int(clock[0]-self.since-30)%90 if self.carded() else None))
     def js(self, body, window='main', timeout=15):
         self.upd(); clock[0]+=0.2
         if not self.running: raise drive.Failed('no app')
@@ -163,6 +168,9 @@ class Fake(drive.Mac):
         if 'driveQuits' in body: return self.asks
         if '.preflight-panel' in body and not getattr(self,'pre',False): return None
         if '.preflight-panel' in body: return f"Distractions{0 if self.off() and 'lostlist' in self.f else 1} on the list"
+        if "'.overlay-slab'" in body:
+            blind=self.frontapp in('Safari','Google Chrome') and not self.row and 'blindlabel' not in self.f or 'alwaysblind' in self.f
+            return {'heading':"Can't see site",'under it':'Allow Accessibility.','colour':'state-suspicious'} if blind else {'heading':'On task','under it':self.cur['goal'],'colour':'state-focused'}
         if '"stop"' in body: return self.cur is None
         if 'timer_of_50' in body: return dict(hidden=True,frames=0,timer_of_50_took_ms=50)
         if 'setTimeout' in body: self.end('stopped'); self.running=False; return
@@ -174,6 +182,7 @@ class Fake(drive.Mac):
         if 'first-run-end-practice' in body: self.end('stopped'); return
         if 'quit-confirm-title' in body: return 'End this session and quit?' if self.quitask else None
         if 'set_status_window_size' in body: return 0
+        if 'innerText' in body: return ''
         if 'hasFocus' in body: return getattr(self,'cardkey',False)
         if 'driveKeys = []' in body: self.keys=[]; return
         if 'driveKeys' in body: return self.keys
@@ -187,6 +196,8 @@ class Fake(drive.Mac):
         if '.notice-access' in body: return 'macOS hasn\'t allowed Accessibility.' if not self.row and 'nonotice' not in self.f else None
         if 'splice(0)' in body: return ([[True,228]]*3 if 'flash' in self.f else [])+[[True,312 if 'nosize' in self.f else 420]]*30 if self.carded() else []
         if 'visibilitychange' in body: return
+        if 'drivePress = null' in body: return
+        if 'return window.drivePress' in body: return dict(held_ms=4500,button_replaced=False,readings=[dict(after_ms=900,changed=['nudges','should_nudge'] if 'noreminder' not in self.f else [])])
         if '.overlay-shell' in body and 'textContent' in body: return 'On task'
         if 'localStorage.setItem' in body: self.notimer="'1'" in body; return
         if 'localStorage.getItem' in body: return '1' if self.notimer and 'switchlost' not in self.f else ''
@@ -210,12 +221,13 @@ class Fake(drive.Mac):
         if c=='get_session_snapshot': return dict(storage_notice=dict(kind='off') if self.off() else None)
         if c=='get_rules': return [1]
         if c=='update_rules': self.rules=a['rules']
-        elif c=='start_session': self.pre=False; self.cur=dict(goal=a['input']['goal'],min=a['input']['duration_minutes'],t0=clock[0],exceptions=[]); self.focused=0
+        elif c=='start_session': self.timeroff='restartlost' in self.f and clock[0]-getattr(self,'endedat',-9)<0.1; self.pre=False; self.cur=dict(goal=a['input']['goal'],min=a['input']['duration_minutes'],t0=clock[0],exceptions=[]); self.focused=0
         elif c=='stop_session': self.end('stopped')
+        elif c=='set_status_window_enabled': self.timeroff=not a['enabled'] or ('switchlost2' in self.f and self.timeroff)
         elif c=='get_capture_access': return dict(permissions=dict(accessibility='granted' if self.row!=('wrongaccess' in self.f) else 'missing'))
         elif c=='automation_tray': self.quit_(ask='trayquits' not in self.f)
         elif c=='get_history': return [dict(goal=self.db[-1]['goal'],id=len(self.db))]
-        elif c=='get_session_report': return dict(apps=[dict(key=k,seconds=int(v)) for k,v in self.reports[-1].items() if v>=1])
+        elif c=='get_session_report': return dict(focus_percent=70 if 'countsblind' in self.f else 100,nudge_count=0,apps=[dict(key=k,seconds=int(v)) for k,v in self.reports[-1].items() if v>=1])
         elif c=='review_candidates': return [dict(key=k) for k,v in self.reports[-1].items() if v>=120 and (k!='Finder' or 'asksfinder' in self.f)]
         else: raise AssertionError(c)
 M=[None]
@@ -229,7 +241,8 @@ def run_cmd(cmd,**k):
     elif c[0]=='open':
         if 'Neutral' in c: m.go('Neutral')
         elif 'trusted-watch' in c: i=c.index('trusted-watch'); want=c[i+3]=='1'; drive.Path(c[i+1]).write_text(json.dumps(dict(accessibility=want if 'sysgrant' not in m.f else not want,seconds=2)))
-        elif 'Neutral.app' in c[-1] or any('Neutral.app' in x for x in c): m.go('Neutral'); m.full='full' in c
+        elif 'Neutral.app' in c[-1] or any('Neutral.app' in x for x in c): m.go('Neutral'); m.full='full' in c and 'nostagefull' not in m.f
+        elif 'TextEdit' in c: m.go('TextEdit'); m.full=False
         elif 'Safari' in c or 'Google Chrome' in c: m.go('Safari' if 'Safari' in c else 'Google Chrome'); m.site=[x for x in c if x.startswith('http')][0][7:-1]
         else: m.go('Supervisor'); m.hidden=False
     elif c[0]=='pkill' and c[1]=='-f': pass
@@ -276,7 +289,7 @@ for g in (True,False):
         if r['verdict'] in('failed','broken'): bad+=1; print('  UNEXPECTED',r['verdict'],r['check'],str(r['detail'])[-500:])
 for g,fault,expect in [(1,'nosize','card'),(1,'nosize','timer is on screen'),(1,'offscreen','timer is on screen'),(1,'covered','full-screen'),(1,'notoverfull','full-screen'),(1,'nocard','card over an app'),(1,'slowlaunch','once its page'),
   (1,'stealskeys','typing'),(1,'deadclick','real click'),(1,'trayquits',"tray's Quit"),(1,'cmdw','Cmd-W'),(1,'losesspans','killed'),(1,'twocopies','second copy'),(1,'countslocked','locked screen'),(1,'countslocked','sleeping'),
-  (1,'timerstays','timer goes'),(1,'buried','without taking the keyboard'),(1,'grabs','without taking the keyboard'),(1,'ghost','window was closed'),(1,'ghost','window was minimized'),(1,'desktoplost','still in view'),(1,'flicker','from app to app'),(1,'asksfinder','ask about Finder'),(1,'unhides','main window hidden'),(1,'unhides','out of sight again'),(1,'timerout','timer hides with'),(1,'timerout','out of sight again'),(1,'timerlost','comes back with'),(1,'noax','VoiceOver can press'),(1,'notab','the keyboard can go to'),(1,'traytwice',"tray's Quit asks to quit once"),(1,'raisesmain','still in front after Back to my task, 1'),(1,'raisesmain','Allow once with the main window minimized brings nothing else up, 1'),(1,'raisesmain','Back to my task with their app in full screen'),(1,'stuckbox','a real click works in the main window'),(1,'blindstart','a real click works in the main window'),(1,'latespace','the card comes along'),(1,'latespace','the timer comes along'),(1,'escnothing','with Supervisor in use'),(1,'blinks','card that grows'),(1,'nogrow','card that grows'),(1,'blindwatch','seen to go'),(1,'emptybar','bar shows'),(1,'deafpage','with Supervisor in use'),(1,'deadtimer','with another app in use'),(1,'clickactivates','with another app in use'),(1,'nocycle','the keyboard can go to'),(1,'notoverfull','over full-screen Safari, 1'),(1,'nodrag','moved by its title bar'),(1,'sleepmoves','keeps its place'),(1,'crashquit','no crash report'),(1,'silentcrash','a crash does leave'),(1,'fourth','still in front after Allow once, 2 of 4'),(1,'desktoplost','with Finder in front'),(1,'stuckpage','walked through'),(1,'twice','asks to quit once'),(1,'lostlist','counts the distractions'),(0,'lostlist','missing permission is still said'),(1,'clickactivates','still in front'),(1,'flash','corner window first'),(1,'stuckgrant','taken away'),(0,'stuckgrant','given during'),(1,'noinput','stand in for a person'),(1,'notoverfull','full-screen Safari'),(0,'leaky','no permission, no site'),(0,'nonotice','says why'),(0,'wrongaccess','Accessibility is')]:
+  (1,'timerstays','timer goes'),(1,'buried','without taking the keyboard'),(1,'grabs','without taking the keyboard'),(1,'ghost','window was closed'),(1,'ghost','window was minimized'),(1,'desktoplost','still in view'),(1,'flicker','from app to app'),(1,'asksfinder','ask about Finder'),(1,'unhides','main window hidden'),(1,'unhides','out of sight again'),(1,'timerout','timer hides with'),(1,'timerout','out of sight again'),(1,'timerlost','comes back with'),(1,'timerback','no timer comes back'),(1,'restartlost','a session started at once'),(1,'switchlost2','turned off and on'),(1,'heldlost','held over a reminder'),(1,'noax','VoiceOver can press'),(1,'notab','the keyboard can go to'),(1,'traytwice',"tray's Quit asks to quit once"),(1,'raisesmain','still in front after Back to my task, 1'),(1,'raisesmain','Allow once with the main window minimized brings nothing else up, 1'),(1,'raisesmain','Back to my task with their app in full screen'),(1,'stuckbox','a real click works in the main window'),(1,'blindstart','a real click works in the main window'),(1,'latespace','the card comes along'),(1,'latespace','the timer comes along'),(1,'escnothing','with Supervisor in use'),(1,'blinks','card that grows'),(1,'nogrow','card that grows'),(1,'blindwatch','seen to go'),(1,'emptybar','bar shows'),(1,'deafpage','with Supervisor in use'),(1,'deadtimer','with another app in use'),(1,'clickactivates','with another app in use'),(1,'nocycle','the keyboard can go to'),(1,'notoverfull','over full-screen Safari, 1'),(1,'nodrag','moved by its title bar'),(1,'sleepmoves','keeps its place'),(1,'crashquit','no crash report'),(1,'silentcrash','a crash does leave'),(1,'fourth','still in front after Allow once, 2 of 4'),(1,'desktoplost','with Finder in front'),(1,'stuckpage','walked through'),(1,'twice','asks to quit once'),(1,'lostlist','counts the distractions'),(0,'lostlist','missing permission is still said'),(1,'clickactivates','still in front'),(1,'flash','corner window first'),(1,'stuckgrant','taken away'),(0,'stuckgrant','given during'),(1,'noinput','stand in for a person'),(1,'notoverfull','full-screen Safari'),(0,'leaky','no permission, no site'),(0,'blindlabel','over a website the timer'),(0,'alwaysblind','over another app it says On task'),(0,'alwaysblind','with the permission given the timer'),(0,'countsblind','counts all of it as work'),(0,'nonotice','says why'),(0,'wrongaccess','Accessibility is')]:
     code,res=go(bool(g),*fault.split('+')); red=[r['check'] for r in res if r['verdict']=='failed']; br=[(r['check'],str(r['detail'])[-300:]) for r in res if r['verdict']=='broken']
     ok=code==1 and any(expect in c for c in red) and all('not tested' in d for _,d in br)
     bad+=not ok
@@ -299,6 +312,10 @@ for f,want,verdict in (('notimes',12,'failed'),('timeranyway',6,'failed'),('swit
 code,res=go(True,'coldmac'); c=[(r['verdict'],r['check']) for r in res if ('once its page' in r['check'] or 'second launch' in r['check']) and 'call by call' not in r['check']]; ok=len(c)==2 and all(v=='noted' and 'not tested' in n for v,n in c); bad+=not ok; print('ok ' if ok else 'BAD','coldmac',c)
 
 code,res=go(True,'secondclick'); c=[(r['verdict'],str(r['detail'])[:200]) for r in res if 'real click on' in r['check']]; ok=code==1 and len(c)==8 and all(v=='failed' and 'a second click did it' in d for v,d in c); bad+=not ok; print('ok ' if ok else 'BAD','secondclick',c)
+
+code,res=go(True,'nostagefull'); c=[(r['verdict'],r['check']) for r in res if 'comes along to' in r['check'] and ('other app' in r['check'] or 'another app' in r['check'] or 'TextEdit' in r['check'])]; ok=[v for v,_ in c]==['broken']*12+['passed']*4 and not any(r['verdict']=='failed' for r in res); bad+=not ok; print('ok ' if ok else 'BAD','our own app never in full screen: TextEdit is tried once, nothing is called wrong',c)
+
+code,res=go(True,'noreminder'); c=[(r['verdict'],str(r['detail'])[-260:]) for r in res if 'held over' in r['check']]; ok=code==1 and len(c)==6 and all(v=='broken' and 'not tested' in d for v,d in c); bad+=not ok; print('ok ' if ok else 'BAD','a press no reminder came in proves nothing',c)
 
 code,res=go(True,'deadclick'); c=[r['check'] for r in res if r['verdict']=='failed']; ok='a real click works in the main window' in c; bad+=not ok; print('ok ' if ok else 'BAD','deadclick reddens the control too',c)
 print('PROBLEMS',bad)

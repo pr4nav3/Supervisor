@@ -1,0 +1,62 @@
+# Testing only, never for main. Quit from the Dock while a session runs: next-main-10 as it is, and
+# with branch dock-quit, driven by mac-harness's own driver (scripts/mac-drive, unchanged).
+name: dock-quit
+on:
+  push:
+    branches: [test-updater]
+permissions:
+  contents: read
+jobs:
+  mac:
+    if: contains(github.event.head_commit.message, '[dock proof]')
+    runs-on: macos-26
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: test
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: 68d9090ddfcc8f6de87bf176caccec3df8a564d7
+          path: app
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Build main, then the change
+        working-directory: app
+        run: |
+          npm ci
+          for which in before after; do
+            if [ $which = after ]; then git apply "$GITHUB_WORKSPACE/test/scripts/update-test/dock.patch"; fi
+            npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}'
+            mkdir -p "$RUNNER_TEMP/$which"
+      - name: The change's own tests
+        working-directory: app
+        run: cargo test --manifest-path src-tauri/Cargo.toml a_recording_nobody_saved
+      - name: After
+        run: |
+          grep -n 'kAEQuitReason\|kAEQuitAll\|kAEReallyLogOut' "$(xcrun --show-sdk-path)"/System/Library/Frameworks/CoreServices.framework/Frameworks/AE.framework/Headers/AERegistry.h || true
+          which=after
+          sh test/scripts/mac-drive/sign.sh "$RUNNER_TEMP/$which/Supervisor.app" app/src-tauri/Entitlements.plist
+          python3 test/scripts/update-test/dock.py "$RUNNER_TEMP/$which/Supervisor.app" "$RUNNER_TEMP/out/$which" granted dock_quit
+      - name: Before
+        if: ${{ !cancelled() }}
+        run: |
+          which=before
+          pkill -TERM -f Supervisor.app || true
+          sleep 3
+          rm -rf "$HOME/Library/Application Support/app.supervisor.desktop"
+          sh test/scripts/mac-drive/sign.sh "$RUNNER_TEMP/$which/Supervisor.app" app/src-tauri/Entitlements.plist
+          python3 test/scripts/update-test/dock.py "$RUNNER_TEMP/$which/Supervisor.app" "$RUNNER_TEMP/out/$which" granted dock_quit
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: dock-quit
+          path: |
+            ${{ runner.temp }}/out
+            !${{ runner.temp }}/out/*/look
+            !${{ runner.temp }}/out/*/Neutral.app
+          retention-days: 14
