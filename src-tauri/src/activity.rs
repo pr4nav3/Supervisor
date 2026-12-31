@@ -107,7 +107,11 @@ fn left_for_the_desktop(gone_samples: &AtomicU32, gone: bool) -> bool {
 }
 
 /// A window macOS has slid aside to show the desktop (a click on the wallpaper) still counts as
-/// on screen, with only its edge in view: 42 points at the top, menu bar included, 12 at a side.
+/// on screen, with only its edge in view: 12 points at a side, 12 and the menu bar at the top.
+/// The menu bar was 30 where this was measured and is taller beside a camera notch, hence 64.
+///
+/// A window parked by hand with less than that in view looks the same. Once the desktop is
+/// clicked it counts as gone until it is used again: better than a card over an empty desktop.
 #[cfg(any(target_os = "macos", test))]
 fn only_an_edge_in_view(window: &Bounds, displays: &[Bounds]) -> bool {
     const EDGE: f64 = 64.0;
@@ -510,6 +514,8 @@ mod tests {
         assert!(only_an_edge_in_view(&at(-591.0, -405.0, 603.0, 505.0), &one), "to the left");
 
         assert!(!only_an_edge_in_view(&at(-300.0, 100.0, 600.0, 500.0), &one), "half off the screen");
+        assert!(only_an_edge_in_view(&at(974.0, 100.0, 600.0, 500.0), &one), "parked by hand with 50 points in view");
+        assert!(!only_an_edge_in_view(&at(944.0, 100.0, 600.0, 500.0), &one), "and with 80");
         assert!(!only_an_edge_in_view(&at(900.0, 700.0, 120.0, 50.0), &one), "small, and all there");
         let two = [at(0.0, 0.0, 1024.0, 768.0), at(1024.0, 0.0, 1920.0, 1080.0)];
         assert!(!only_an_edge_in_view(&at(1012.0, 100.0, 800.0, 600.0), &two), "on the second display");
