@@ -41,13 +41,14 @@ jobs:
       - name: After
         env:
           MUST_ASK: 1
+          REASONS_ONLY: ${{ contains(github.event.head_commit.message, '[reasons only]') && '1' || '' }}
         run: |
           grep -n 'kAEQuitReason\|kAEQuitAll\|kAEReallyLogOut' "$(xcrun --show-sdk-path)"/System/Library/Frameworks/CoreServices.framework/Frameworks/AE.framework/Headers/AERegistry.h || true
           which=after
           sh test/scripts/mac-drive/sign.sh "$RUNNER_TEMP/$which/Supervisor.app" app/src-tauri/Entitlements.plist
           python3 test/scripts/update-test/dock.py "$RUNNER_TEMP/$which/Supervisor.app" "$RUNNER_TEMP/out/$which" granted dock_quit
       - name: Before
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[reasons only]') }}
         run: |
           which=before
           pkill -TERM -f Supervisor.app || true

@@ -1,5 +1,6 @@
 // Sends one app the quit event macOS sends, with or without the reason a log out gives.
-//   ask_quit PID none|logo|rlgo|rest|shut|quia
+//   ask_quit PID none|logo|rlgo|rest|shut|quia [parameter]
+// The reason goes as an attribute, or as a parameter, which is what AERegistry.h calls it.
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 
@@ -11,7 +12,9 @@ int main(int argc, char **argv) {
         if (strcmp(argv[2], "none")) {
             const unsigned char *c = (const unsigned char *)argv[2];
             OSType why = (OSType)c[0] << 24 | (OSType)c[1] << 16 | (OSType)c[2] << 8 | c[3];
-            [event setAttributeDescriptor:[NSAppleEventDescriptor descriptorWithEnumCode:why] forKeyword:kAEQuitReason];
+            NSAppleEventDescriptor *reason = [NSAppleEventDescriptor descriptorWithEnumCode:why];
+            if (argc > 3) [event setParamDescriptor:reason forKeyword:kAEQuitReason];
+            else [event setAttributeDescriptor:reason forKeyword:kAEQuitReason];
         }
         NSError *error = nil;
         NSDate *began = NSDate.date;

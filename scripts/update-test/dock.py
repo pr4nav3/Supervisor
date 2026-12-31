@@ -77,9 +77,9 @@ def dock_quit(mac):
     subprocess.run(["clang", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices",
                     "-o", str(tool), str(HERE / "ask_quit.m")], check=True)
 
-    def send(reason):
-        done = subprocess.run([str(tool), str(mac.pid()), reason], capture_output=True, text=True, timeout=60)
-        mac.log("quit event", reason, done.stdout.strip(), done.stderr.strip())
+    def send(reason, *how):
+        done = subprocess.run([str(tool), str(mac.pid()), reason, *how], capture_output=True, text=True, timeout=60)
+        mac.log("quit event", reason, *how, done.stdout.strip(), done.stderr.strip())
         return json.loads(done.stdout)
 
     crashes = set(REPORTS.glob("*upervisor*")) if REPORTS.exists() else set()
@@ -114,6 +114,17 @@ def dock_quit(mac):
             equal(row["ended_reason"], "stopped", "how the session was saved")
             return {"exit after s": took, "answer": answer, "session": row}
         mac.check(f"a quit event with the reason {reason} ends the app at once", ends)
+
+    for reason in ("rlgo", "rest", "shut"):
+        def ends_too():
+            ready(mac)
+            time.sleep(4)
+            answer = send(reason, "parameter")
+            mac.wait("the app to exit", lambda: mac.pid() is None, 5)
+            return {"answer": answer, "session": equal(mac.last_session()["ended_reason"], "stopped", "how the session was saved")}
+        mac.check(f"the reason {reason} as a parameter ends the app at once", ends_too)
+    if os.environ.get("REASONS_ONLY"):
+        return
 
     def ends_over_the_question():
         ready(mac)
