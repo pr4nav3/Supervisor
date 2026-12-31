@@ -1,8 +1,6 @@
 # Testing branch only, never merged: the real address, opened once per size and theme in three engines.
 name: site-live
-on:
-  push:
-    branches: [test-site-pictures]
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:

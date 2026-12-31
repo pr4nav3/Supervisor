@@ -1,0 +1,37 @@
+# Testing branch only, never merged: does the hand change under the pointer, and do the words light up? Before today, now, and with an idea.
+name: site-turn
+on:
+  push:
+    branches: [test-site-pictures]
+permissions:
+  contents: read
+jobs:
+  turn:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit, firefox]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: scripts/site-compare
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Playwright and a silent speaker, for this machine only
+        run: |
+          echo '{"private":true}' > package.json
+          npm i playwright && npx playwright install --with-deps ${{ matrix.engine }}
+          pip install pillow || pip install --break-system-packages pillow
+          sudo apt-get install -y pulseaudio pulseaudio-utils && pulseaudio --start --exit-idle-time=-1 && pactl load-module module-null-sink sink_name=quiet && pactl set-default-sink quiet
+      - run: |
+          for s in before:b36d301 now:0c760ad idea:0c760ad; do (cd ../.. && git archive ${s#*:} website) | tar x && mv website ${s%:*}; done
+          node turn.mjs
