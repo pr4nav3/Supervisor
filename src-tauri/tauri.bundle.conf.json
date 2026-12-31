@@ -14,7 +14,8 @@
       "entitlements": "Entitlements.plist"
     },
     "windows": {
-      "webviewInstallMode": { "type": "embedBootstrapper" }
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": { "installerHooks": "installer.nsh" }
     }
   }
 }

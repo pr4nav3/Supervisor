@@ -1145,6 +1145,8 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     // rewrites, which a style set by hand would not survive.
     #[cfg(windows)]
     let builder = builder.focusable(false);
+    #[cfg(target_os = "macos")]
+    macos::make_next_window_a_panel();
     let window = builder.build()?;
     // No zoom in or fade out: a card comes and goes in one frame.
     show_animation(&window, false);
@@ -1160,7 +1162,9 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
                 ns_window.setCollectionBehavior(
                     ns_window.collectionBehavior()
                         | NSWindowCollectionBehavior::CanJoinAllSpaces
-                        | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                        | NSWindowCollectionBehavior::FullScreenAuxiliary
+                        // The keyboard's way to the card: Supervisor, then Cmd-`.
+                        | NSWindowCollectionBehavior::ParticipatesInCycle,
                 );
             }
         })?;
@@ -1624,6 +1628,12 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     #[cfg(not(windows))]
     {
         drop(pending);
+        // Put up afresh: a window that was already up when an app went to full screen can stay
+        // behind on the desktop, and showing it again there doesn't move it.
+        #[cfg(target_os = "macos")]
+        if center {
+            let _ = window.hide();
+        }
         place_status_window(&window, size, center)?;
         let _ = window.show();
         Ok(0)
