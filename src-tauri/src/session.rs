@@ -218,9 +218,7 @@ impl SessionManager {
     pub fn site_names(&self) -> HashMap<String, String> {
         match self.storage.as_ref() {
             Some(storage) => storage.site_names(),
-            None => website::preset_names()
-                .map(|(key, label)| (key.to_string(), label.to_string()))
-                .collect(),
+            None => website::preset_name_map(),
         }
     }
 

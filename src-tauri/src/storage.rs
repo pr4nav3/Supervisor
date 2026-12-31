@@ -85,7 +85,6 @@ pub struct StoredPhrase {
 }
 
 const RULE_NAMES_KEY: &str = "rules.names";
-const MAX_RULE_NAMES: usize = 1000;
 
 /// When a line plays. Back to work (`nudge`) covers drifting and a break ending.
 const PHRASE_MOMENTS: [&str; 4] = ["nudge", "phone", "roundover", "sessionover"];
@@ -742,9 +741,7 @@ impl SessionStorage {
 
     /// Every site with a name other than its domain: built-in names overlaid by the user's.
     pub fn site_names(&self) -> HashMap<String, String> {
-        let mut names: HashMap<String, String> = website::preset_names()
-            .map(|(key, label)| (key.to_string(), label.to_string()))
-            .collect();
+        let mut names = website::preset_name_map();
         names.extend(self.site_names.borrow().clone());
         names
     }
@@ -761,7 +758,6 @@ impl SessionStorage {
             .into_iter()
             .map(|(key, name)| (key.trim().to_lowercase(), name.trim().chars().take(60).collect::<String>()))
             .filter(|(key, name)| !key.is_empty() && !name.is_empty())
-            .take(MAX_RULE_NAMES)
             .collect();
         let text = serde_json::to_string(&names).map_err(|error| error.to_string())?;
         self.set_setting(RULE_NAMES_KEY, &text)?;
