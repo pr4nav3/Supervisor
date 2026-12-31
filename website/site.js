@@ -80,25 +80,21 @@
   }
 
   /* the eye on the promise card looks where the pointer is, within its socket */
-  var eyes = Array.from(document.querySelectorAll(".eye"));
+  var eye = document.querySelector(".eye"), eyeSeen = false, winkTimer = null;
   /* the lid comes back by itself, whether or not the browser reports the animation's end */
-  function wink(eye) { eye.classList.remove("wink"); void eye.offsetWidth; eye.classList.add("wink"); clearTimeout(eye._wink); eye._wink = setTimeout(function () { eye.classList.remove("wink"); }, 400); }
-  eyes.forEach(function (eye) {
-    eye.addEventListener("click", function () { wink(eye); });
-  });
+  function wink() { eye.classList.remove("wink"); void eye.offsetWidth; eye.classList.add("wink"); clearTimeout(winkTimer); winkTimer = setTimeout(function () { eye.classList.remove("wink"); }, 400); }
+  eye.addEventListener("click", wink);
   /* looking where the pointer is isn't motion for its own sake, so it stays on under "reduce motion" too */
   var px = 0, py = 0, lookFrame = 0;
   addEventListener("pointermove", function (e) { px = e.clientX; py = e.clientY; if (!lookFrame) lookFrame = requestAnimationFrame(function () { lookFrame = 0; lookAt(px, py); }); }, { passive: true });
-  if ("IntersectionObserver" in window) new IntersectionObserver(function (es) { es.forEach(function (e) { e.target._seen = e.isIntersecting; }); }).observe(eyes[0]);
-  else eyes[0]._seen = true;
+  if ("IntersectionObserver" in window) new IntersectionObserver(function (es) { es.forEach(function (e) { eyeSeen = e.isIntersecting; }); }).observe(eye);
+  else eyeSeen = true;
   function lookAt(x, y) {
-    eyes.forEach(function (eye) {
-      if (!eye._seen) return;
-      var r = eye.getBoundingClientRect(); if (!r.width) return;
-      var dx = x - (r.left + r.width / 2), dy = y - (r.top + r.height / 2);
-      var d = Math.hypot(dx, dy) || 1, m = Math.min(d / 40, 1) * 18;
-      eye.querySelector(".look").style.transform = "translate(" + (dx / d * m) + "px," + (dy / d * m) + "px)";
-    });
+    if (!eyeSeen) return;
+    var r = eye.getBoundingClientRect(); if (!r.width) return;
+    var dx = x - (r.left + r.width / 2), dy = y - (r.top + r.height / 2);
+    var d = Math.hypot(dx, dy) || 1, m = Math.min(d / 40, 1) * 18;
+    eye.querySelector(".look").style.transform = "translate(" + (dx / d * m) + "px," + (dy / d * m) + "px)";
   }
   /* ---- the fan: the front card says its line, then goes to the back of the hand ---- */
   var FANL = { Gentle: "Come on back, you were doing well.", Mom: "Close it, or you're grounded. Don't test me.", "Gen Z": "Bro, lock in.", Stern: "You're wasting your own time. Back to it." };
