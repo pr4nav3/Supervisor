@@ -7,7 +7,7 @@ use crate::website;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 const SCHEMA_VERSION: i32 = 16;
@@ -1086,6 +1086,25 @@ impl SessionStorage {
         clean_phrase_library(self.json_setting(PHRASE_LIBRARY_KEY)?)
     }
 
+    /// The bundled lines whose words the user changed. A line only moved to another moment or
+    /// personality still says what it came with. `None` when the saved lines can't be read; the
+    /// page's own read is the one that says so, and nothing is set aside here.
+    pub fn rewritten_lines(&self) -> Option<BTreeSet<String>> {
+        #[derive(Deserialize)]
+        struct Bundled {
+            phrases: Vec<StoredPhrase>,
+        }
+        let bundled: Bundled = serde_json::from_str(include_str!("../../scripts/starter_lines.json")).ok()?;
+        let saved = match self.setting(PHRASE_LIBRARY_KEY).ok()? {
+            Some(text) => Some(text),
+            // The page may have read them first.
+            None => self.setting(&format!("{PHRASE_LIBRARY_KEY}.unreadable")).ok()?,
+        };
+        let library: StoredPhraseLibrary = saved.map_or(Ok(Default::default()), |text| serde_json::from_str(&text)).ok()?;
+        let rewritten = |line: &StoredPhrase| bundled.phrases.iter().any(|item| item.id == line.id && item.text != line.text);
+        Some(library.phrase_overrides.into_iter().filter(rewritten).map(|line| line.id).collect())
+    }
+
     pub fn save_phrase_library(
         &self,
         library: StoredPhraseLibrary,
@@ -1816,7 +1835,7 @@ impl SessionStorage {
     fn copy_each_session(&self) -> rusqlite::Result<SessionsKept> {
         // A damaged page ends a read, so the ids come from both ends of the table, and from
         // the timelines for those in between.
-        let mut ids = std::collections::BTreeSet::new();
+        let mut ids = BTreeSet::new();
         for query in [
             "SELECT id FROM old.session NOT INDEXED ORDER BY id",
             "SELECT id FROM old.session NOT INDEXED ORDER BY id DESC",
@@ -3600,6 +3619,27 @@ mod tests {
         assert!(library.custom_phrases.is_empty());
         storage.save_phrase_library(library).expect("save");
         assert_eq!(aside(&storage, PHRASE_LIBRARY_KEY).as_deref(), Some("{\"custom_phrases\":[{"), "nothing is thrown away");
+    }
+
+    #[test]
+    fn only_a_line_with_other_words_counts_as_rewritten() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        assert_eq!(storage.rewritten_lines(), Some(BTreeSet::new()), "nothing saved yet");
+        let library: StoredPhraseLibrary = serde_json::from_str(
+            r#"{"phrase_overrides":[
+                {"id":"gentle_come_on_back","tone":"gentle","moment":"nudge","text":"Back to your essay."},
+                {"id":"gentle_itll_keep","tone":"mom","moment":"phone","text":"Leave that for later, it'll keep."},
+                {"id":"a_line_no_longer_bundled","tone":"mom","moment":"nudge","text":"Still here."}
+            ]}"#,
+        ).unwrap();
+        storage.save_phrase_library(library).expect("save");
+        assert_eq!(storage.rewritten_lines(), Some(BTreeSet::from(["gentle_come_on_back".to_string()])));
+
+        // Lines that can't be read are not taken for none, whoever reads them first.
+        storage.set_setting(PHRASE_LIBRARY_KEY, "{\"phrase_overrides\":[{").unwrap();
+        assert_eq!(storage.rewritten_lines(), None);
+        assert!(storage.load_phrase_library().is_err(), "the page still hears about it");
+        assert_eq!(storage.rewritten_lines(), None);
     }
 
     #[test]
