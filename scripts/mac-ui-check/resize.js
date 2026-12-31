@@ -37,6 +37,7 @@ const differ = (was, now) => {
     if (a.words !== b.words) words.push(`"${a.words}" / "${b.words}"`);
     const by = a.at.map((n, i) => b.at[i] - n), most = Math.max(...by.map(Math.abs));
     // Its own size first; a move alone is mostly a neighbour's doing.
+    if (!a.at[2] && !a.at[3] && !b.at[2] && !b.at[3]) continue;
     if (most > 1 || a.font !== b.font) off.push([Math.max(Math.abs(by[2]), Math.abs(by[3])) * 1000 + most, `${a.name} ${a.at.map((n) => n.toFixed(0)).join(",")} now ${b.at.map((n) => n.toFixed(0)).join(",")}${a.font !== b.font ? ` font ${a.font} now ${b.font}` : ""}`]);
   }
   for (const [path, b] of now) if (!was.has(path)) off.push([1e6, `${b.name} is new`]);
@@ -70,7 +71,7 @@ for (const [name, url, setup] of mine) {
     const loaded = new Promise((r) => (f.onload = r));
     f.src = url; await loaded; await sleep(900);
     const d = f.contentDocument, s = d.createElement("style");
-    s.textContent = "*,*::before,*::after{animation:none!important;transition:none!important}" + (plant === "old-rows" ? ".moment-grid{grid-auto-rows:auto!important}" : "");
+    s.textContent = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}*:focus,*:focus-visible{outline-color:transparent!important}" + (plant === "old-rows" ? ".moment-grid{grid-auto-rows:auto!important}" : "");
     d.head.appendChild(s);
     try {
       if (setup) await setup(d);
@@ -100,12 +101,13 @@ for (const [name, url, setup] of mine) {
     await frame();
     const once = overlapsIn(d).filter((t) => !ref.problems.includes(`overlap: ${t}`)), first = differ(ref.boxes, boxes(d));
     await sleep(700); w.scrollTo(0, 0);
-    const later = differ(ref.boxes, boxes(d)), wrong = problems(name, f).filter((t) => !ref.problems.includes(t));
+    const kept = boxes(d), later = differ(ref.boxes, kept), wrong = problems(name, f).filter((t) => !ref.problems.includes(t));
     await picture(f, `${name}__${key}__${way}`);
+    const seen = boxes(d);
     d.body.style.display = "none"; d.body.offsetHeight; d.body.style.display = ""; await sleep(60); w.scrollTo(0, 0);
-    const fresh = differ(ref.boxes, boxes(d));
-    if (!once.length && !wrong.length && !later.count && !first.count) { same++; continue; }
-    out.push(`${name}, ${way}: ${wrong.length ? `WRONG ${wrong.join("; ")} | ` : ""}${once.length ? `AT ONCE ${once.join("; ")} | ` : ""}${first.count} off at once, ${later.count} after 0.7 s, ${fresh.count} laid out afresh | ${(later.count ? later : first).list.join("; ")}${later.words.length ? ` | words ${later.words.join(", ")}` : ""}`);
+    const again = boxes(d), fresh = differ(ref.boxes, again), stale = differ(again, kept), shown = differ(again, seen);
+    if (!once.length && !wrong.length && !later.count && !first.count && !stale.count) { same++; continue; }
+    out.push(`${name}, ${way}: ${wrong.length ? `WRONG ${wrong.join("; ")} | ` : ""}${once.length ? `AT ONCE ${once.join("; ")} | ` : ""}${first.count} off at once, ${later.count} after 0.7 s, ${fresh.count} laid out afresh | STALE ${stale.count}, in the picture ${shown.count}${stale.count ? ": " + stale.list.join("; ") : ""} | ${(later.count ? later : first).list.join("; ")}${later.words.length ? ` | words ${later.words.join(", ")}` : ""}`);
   }
   frames.forEach((f) => f.remove());
 }

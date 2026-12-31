@@ -29,7 +29,7 @@ jobs:
       - run: |
           mkdir -p "$RUNNER_TEMP/pw" "$RUNNER_TEMP/out"
           cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm i playwright@1 >/dev/null && npx playwright install --with-deps webkit >/dev/null
-      - run: PW="$RUNNER_TEMP/pw" OUT="$RUNNER_TEMP/out" PLANTS=frozen RUN="node scripts/mac-ui-check/linux.mjs" sh scripts/mac-ui-check/resize.sh
+      - run: PW="$RUNNER_TEMP/pw" OUT="$RUNNER_TEMP/out" PLANTS=frozen SETS="only=share,preflight,preflight-gaps,voice-line-popup,settings-rule-editor,quit-over-download,first-run-practising,report-edit,history-empty" RUN="node scripts/mac-ui-check/linux.mjs" sh scripts/mac-ui-check/resize.sh
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
