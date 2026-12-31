@@ -339,7 +339,7 @@ test("Escape on the Quit question answers it, not the popup underneath", async (
   const popups = {
     "a distraction": [() => rules.handleRuleAction({ dataset: { ruleAction: "add" } }), () => rules.ruleEditor, () => rules.setRuleEditor(null)],
     "a line": [() => lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back" }), () => lines.phraseEditor, () => lines.setPhraseEditor(null)],
-    "a voice popup": [() => voice.setVoiceDialog("voice-help"), () => voice.voiceDialog, () => voice.setVoiceDialog(null)],
+    "a voice popup": [() => voice.voiceAction("open-voice-help"), () => voice.voiceDialog, () => voice.voiceAction("close-voice-help")],
     "an app": [() => history.setAppEdit(appEdit), () => history.appEdit, () => history.setAppEdit(null)],
     "a download": [
       () => {

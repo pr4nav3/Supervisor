@@ -57,9 +57,6 @@ export function setLinesUnread(value: boolean): void {
 export let toneRename: { from: VoiceTone; value: string } | null = null;
 export let toneDeleteArmed: VoiceTone | null = null;
 export let newToneDraft: string | null = null;
-export function setNewToneDraft(value: string | null): void {
-  newToneDraft = value;
-}
 /** The ⋯ menu on your own personality's card: Rename and Delete. */
 export let toneMenuOpen = false;
 export let clipQueue: ClipQueue | null = null;
@@ -82,7 +79,7 @@ function clipQueueSeconds(count: number, started = 0): number {
 
 /** Redraws the personality and lines panels alone, so the voices, the tiles and the page scroll
  *  stay put. */
-export function paintClipsPanel(): void {
+function paintClipsPanel(): void {
   if (!paintSlot("voice-lines", renderVoiceLinesArea())) {
     render();
   }

@@ -474,7 +474,7 @@ export function renderReviewLayer(): string {
   return sessionReview && sessionReview.id === sessionReport?.id ? renderSessionReview(sessionReview) : "";
 }
 
-export function paintReviewLayer(): void {
+function paintReviewLayer(): void {
   paintSlot("review-layer", renderReviewLayer());
 }
 

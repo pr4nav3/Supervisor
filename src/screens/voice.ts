@@ -70,20 +70,11 @@ export function setPickWhenReady(value: string | null): void {
 const clipAssetRevision = new Map<string, number>();
 /** The voice page's info popup, named as its open- and close- actions name it. */
 export let voiceDialog: "voice-help" | "model-info" | "memory-info" | null = null;
-export function setVoiceDialog(value: "voice-help" | "model-info" | "memory-info" | null): void {
-  voiceDialog = value;
-}
 export let modelDeleteOpen = false;
-export function setModelDeleteOpen(value: boolean): void {
-  modelDeleteOpen = value;
-}
 export let voiceBackend: VoiceBackendStatus | null = null;
 export let voiceDownload: VoiceDownloadSnapshot | null = null;
 export let voiceBusy: VoiceBusy = null;
 export let voiceDeleteTargetId: string | null = null;
-export function setVoiceDeleteTargetId(value: string | null): void {
-  voiceDeleteTargetId = value;
-}
 export let voiceInfoId: string | null = null;
 let voicePreviewAudio: HTMLAudioElement | null = null;
 const waveformPeaks = new Map<string, number[]>();
@@ -850,7 +841,7 @@ async function closeRecordingDialog(): Promise<void> {
 
 /** Escape or Close in the recording dialog: a finished recording is asked about, and on the question Escape
  *  keeps it. With nothing recorded the dialog closes. */
-export function leaveRecording(): void {
+function leaveRecording(): void {
   if (!recordedVoice) {
     void closeRecordingDialog();
     return;
