@@ -671,9 +671,8 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
   }
   const voice = clipsVoice();
   const profile = voice.profile;
-  const reference = profile?.reference_path;
   const lock = clipGenerateLockTitle(voice);
-  if (lock || !profile || !reference) {
+  if (lock || !profile?.reference_path) {
     showProblem(lock || "Pick one of your recorded voices first.");
     return false;
   }
@@ -697,7 +696,6 @@ async function runClipQueue(phraseIds: string[]): Promise<boolean> {
         const generated = await invoke<VoiceProfileSummary>("generate_voice_clips", {
           input: {
             profile_id: profile.profile_id,
-            reference_audio_path: reference,
             phrases: [{ id: phrase.id, tone: phrase.tone, text: phrase.text }],
           },
         });
