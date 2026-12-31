@@ -1214,6 +1214,12 @@ test("a Mac without Accessibility says it can't see the site, and what to do", a
   const timer = (more) => overlay.renderOverlay(current(more)).match(/overlay-slab (state-\w+)[^]*?<h2 aria-live="polite">([^<]*)<\/h2>\s*<p>([^<]*)</).slice(1);
   assert.deepEqual(timer({}), ["state-suspicious", "Can&#039;t see site", "Allow Accessibility."]);
   assert.match(session.renderSession(current({})), /active-state-card state-suspicious[^]*?Can&#039;t see site/);
+  // Nor does More say that other websites can't be a distraction: it isn't known what is open.
+  overlay.setOverlayMoreOpen(true);
+  assert.doesNotMatch(overlay.renderOverlay(current({})), /overlay-marks|on its own/);
+  assert.match(overlay.renderOverlay(current({ site_unseen: false })), /can&#039;t be a distraction on its own/);
+  assert.match(overlay.renderOverlay(current({ status: "paused" })), /Paused: nothing is being watched/);
+  overlay.setOverlayMoreOpen(false);
   // Everything else says what it said before, with the goal under it.
   assert.deepEqual(timer({ site_unseen: false }), ["state-focused", "On task", "Read"]);
   assert.deepEqual(timer({ supervisor_in_front: true }), ["state-focused", "On task", "Read"]);
