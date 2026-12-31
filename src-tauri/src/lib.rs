@@ -979,6 +979,11 @@ pub fn run() {
             setup_tray(app)?;
             #[cfg(target_os = "macos")]
             take_over_quit_menu(app)?;
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                macos::on_quit_event(move || quit(&handle));
+            }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(MAIN_WINDOW_SHOW_FALLBACK);
@@ -1536,7 +1541,7 @@ fn close_window(app: &AppHandle, label: &str) {
     }
 }
 
-/// The tray's and the menu's Quit: the main window's close.
+/// The tray's, the menu's and the Dock's Quit: the main window's close.
 fn quit(app: &AppHandle) {
     close_window(app, MAIN_WINDOW_LABEL);
 }
