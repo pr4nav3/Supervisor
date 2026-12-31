@@ -25,7 +25,7 @@ import {
 } from "./screens/webcam";
 import {
   distractionDismissedFor, distractionIsActive, distractionLatchKey, overlayAction, overlayMayDraw,
-  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement,
+  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement, windowWanted,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -242,9 +242,15 @@ async function init(): Promise<void> {
   if (appView === "overlay") {
     // A card due while this window is hidden: its own 1 s timer is throttled, the push is not.
     // Idle, this window doesn't poll: a session starting is a push too.
-    for (const name of ["session-start", "session-nudge", "session-moment"]) {
+    for (const name of ["session-nudge", "session-moment"]) {
       await listen(name, () => refreshSnapshotNow());
     }
+    // It can come before this page has seen that the last session ended, or the timer turned off.
+    await listen<boolean>("session-start", ({ payload: began }) => {
+      windowWanted(began);
+      paintedViewKey = "";
+      return refreshSnapshotNow();
+    });
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
   }
   await refreshSnapshot();

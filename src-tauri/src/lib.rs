@@ -85,6 +85,8 @@ async fn start_session(
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
 
+    // A second Start while one runs begins nothing.
+    let began = !sessions.has_current();
     sessions.start(input, now);
     let should_show_status = sessions.status_window_enabled();
     let snapshot = sessions.snapshot(now);
@@ -97,7 +99,7 @@ async fn start_session(
     }
     // The timer window doesn't poll while idle; this is how it hears a session began. It shows
     // itself once its page has drawn the session (`set_status_window_size`).
-    let _ = app.emit(SESSION_START_EVENT, ());
+    let _ = app.emit(SESSION_START_EVENT, began);
 
     if should_show_status {
         show_main_window(&app);
@@ -560,7 +562,7 @@ fn set_status_window_enabled(
     drop(sessions);
     if enabled {
         // The timer window reads the setting now and shows itself once drawn.
-        let _ = app.emit(SESSION_START_EVENT, ());
+        let _ = app.emit(SESSION_START_EVENT, false);
     } else {
         hide_status_window(&app);
     }
@@ -1431,6 +1433,7 @@ fn hide_status_window(app: &AppHandle) {
     }
 }
 
+/// The timer window is wanted: true when a session began, false when the timer was turned on.
 const SESSION_START_EVENT: &str = "session-start";
 
 /// A session ended, run out or stopped: the status window goes, and the main window plays a

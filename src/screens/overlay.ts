@@ -355,11 +355,27 @@ function closeCard(): void {
   overlayMoreOpen = false;
 }
 
+/** The app took the window down before and wants it back, so the page asks for it again. */
+export function windowWanted(sessionBegan: boolean): void {
+  lastOverlayFit = "";
+  if (sessionBegan) {
+    forgetSession();
+  }
+}
+
+/** Nothing carries into the next session: not the card, the open More menu, a Back to my task or
+ *  a Got it (without History every session has the id 0). */
+function forgetSession(): void {
+  overlayMoreOpen = false;
+  distractionDismissedFor = "";
+  momentKey = "";
+  momentDismissed = "";
+  clearLatch();
+}
+
 function updateDistractionLatch(current: CurrentSession | null): void {
   if (!current) {
-    // Nothing carries into the next session: not the open More menu, not a Back to my task.
-    overlayMoreOpen = false;
-    distractionDismissedFor = "";
+    forgetSession();
   }
   if (!current || current.status !== "active") {
     clearLatch();
