@@ -195,14 +195,6 @@ impl FocusEngine {
         self.camera_away = away;
     }
 
-    /// Every nudge, window or phone, shares one cooldown, so two never play back to back.
-    pub fn nudge_ready(&self, now: Duration) -> bool {
-        !self.muted
-            && self.last_nudge_at.is_none_or(|last| {
-                elapsed_seconds(now, last) >= self.config.nudge_cooldown_seconds
-            })
-    }
-
     /// A nudge from outside the engine (the phone) starts the shared cooldown.
     pub fn note_nudge(&mut self, now: Duration) {
         self.last_nudge_at = Some(now);

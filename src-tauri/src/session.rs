@@ -803,10 +803,8 @@ struct Camera {
     /// While a phone is in view: when it was first seen. Its span is the open span.
     phone_since: Option<Duration>,
     phone_seen_at: Duration,
-    /// This phone span has had its first nudge (which plays with its card, cooldown or not).
-    phone_nudged: bool,
-    /// The last phone reminder: a phone picked up again soon after gets no second
-    /// first-reminder exemption, or a detector dropout would bring one every few seconds.
+    /// The last phone reminder: the next waits a cooldown, even for a phone picked up again
+    /// soon after, or a detector dropout would bring one every few seconds.
     last_phone_nudge_at: Option<Duration>,
 }
 
@@ -1656,12 +1654,11 @@ impl Session {
         self.close_open_span(now, storage);
         self.open_marker_span(Activity::phone(), PHONE_STATE);
         self.camera.phone_since = Some(now);
-        self.camera.phone_nudged = false;
     }
 
     /// Ends the phone once no frame has seen it for a moment (put down, or the camera
-    /// stopped), else nudges when due: after the strictness grace, never while muted, and on
-    /// the cooldown every nudge shares.
+    /// stopped), else nudges when due: after the strictness grace, never while muted, and
+    /// once per cooldown. Window reminders wait on that cooldown too.
     fn update_phone(&mut self, now: Duration, storage: Option<&SessionStorage>) {
         let Some(since) = self.camera.phone_since else {
             return;
@@ -1676,13 +1673,10 @@ impl Session {
         // window reminders' cooldown; but only once per cooldown, or a phone picked up again
         // (or a detector dropout) would bring a reminder every few seconds.
         let cooldown = self.focus_config().nudge_cooldown_seconds;
-        let first = !self.camera.phone_nudged
-            && !self.engine.is_muted()
+        let due = !self.engine.is_muted()
             && self.camera.last_phone_nudge_at.is_none_or(|at| now.saturating_sub(at).as_secs() >= cooldown);
-        let due = first || self.engine.nudge_ready(now);
         if now.saturating_sub(since).as_secs() >= self.phone_grace_seconds() && due {
             self.engine.note_nudge(now);
-            self.camera.phone_nudged = true;
             self.camera.last_phone_nudge_at = Some(now);
             self.metrics.nudges += 1;
             self.persist_event(now, "nudge", Some("phone"), storage);
