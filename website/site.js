@@ -197,14 +197,12 @@
     if (next === "caught") {
       var t = TABS[tab];
       $("kicker").textContent = "Distraction"; $("c-title").textContent = t.title; $("c-who").textContent = t.who;
-      $("c-voice").classList.remove("muted");
       setWords($("c-line"), "“" + t.line + "”");
       card.className = "card on-color caught"; face("caught");
       stop(); if (opts.speak) play(t.clip, [$("c-voice")]);
     }
     if (next === "phone") {
       $("kicker").textContent = "Phone in view"; $("c-title").textContent = "Your phone is out."; $("c-who").textContent = "Elise said";
-      $("c-voice").classList.remove("muted");
       setWords($("c-line"), "“Put the phone down for a bit, you can check it after.”");
       card.className = "card on-color phone"; face("caught"); stop();
     }
