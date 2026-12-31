@@ -331,6 +331,34 @@ test("a new distraction's name is never saved over names that couldn't be read",
   assert.deepEqual(rules.distractions().map(({ name }) => name).sort(), ["Films", "Steam"]);
 });
 
+test("a practice that couldn't be removed from History says so, when it ends and at the next launch", async () => {
+  const refused = "Couldn't remove the practice from History: database is locked";
+  const { delete_session } = backend;
+  backend.delete_session = () => {
+    throw "database is locked";
+  };
+  held.current = 62;
+  await main.refreshSnapshotNow();
+  firstRun.setPractice({ id: 62, caught: false });
+  await firstRun.firstRunAction("first-run-end-practice");
+  await settle();
+  assert.equal(held.history[0].id, 62, "it is still there");
+  assert.deepEqual([toast(), state.lastError], [{ text: refused, problem: true }, refused]);
+
+  // Supervisor closed on a practice, and the next launch can't remove it either.
+  dom.showFeedback("");
+  const { getItem } = globalThis.localStorage;
+  globalThis.localStorage.getItem = (key) => (key === "practice.id" ? "62" : getItem(key));
+  const page = await launch({});
+  globalThis.localStorage.getItem = getItem;
+  assert.deepEqual([toast(), state.lastError], [{ text: refused, problem: true }, refused]);
+  assert.match(page, /id="last-error"[^>]*>Couldn&#039;t remove the practice from History: database is locked</);
+
+  backend.delete_session = delete_session;
+  held.history = held.history.filter((item) => item.id !== 62);
+  state.setLastError("");
+});
+
 test("Escape on the Quit question answers it, not the popup underneath", async () => {
   const voice = await import("../src/screens/voice.ts");
   const session = await import("../src/screens/session.ts");

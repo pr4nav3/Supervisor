@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AppRule, CapturePermissions, CurrentSession, RuleTarget } from "../core/types";
-import { errorText, escapeHtml, modal, toggle } from "../core/dom";
+import { errorText, escapeHtml, modal, showProblem, toggle } from "../core/dom";
 import {
   draft, history, knownHistoryIds, setActiveTab, setLastError,
   settings, snapshot,
@@ -385,8 +385,11 @@ export async function discardPractice(id: number): Promise<void> {
   if (id > 0) {
     try {
       await invoke("delete_session", { id });
-    } catch {
-      // Already gone, or never saved.
+    } catch (error) {
+      // One already gone, or never saved, is no error: this one is still in History.
+      const problem = `Couldn't remove the practice from History: ${errorText(error)}`;
+      setLastError(problem); // the first run covers it
+      showProblem(problem);
     }
   }
   localStorage.removeItem(PRACTICE_KEY);
