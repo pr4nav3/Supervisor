@@ -29,6 +29,7 @@ DATA = Path.home() / "Library/Application Support/app.supervisor.desktop"
 IDENTIFIER = "app.supervisor.desktop"
 MAIN_WIDTH = 920
 CARD_WIDTH = 420
+TIMER_WIDTH = 228
 # A window layer from here up is the menu bar and system dialogs, not an app's window.
 MENU_BAR_LAYER = 24
 # The strict setting shows the card after 30 s on a distraction.
@@ -1449,20 +1450,44 @@ def floats(mac):
 
 
 def card_when_hidden(mac):
-    def over():
-        mac.start_session(STAGE)
+    """Cmd-H: Supervisor's windows go, a card still shows, alone, and nothing is left after its
+    answer. Unhidden, the main window and the timer are both back."""
+    def visible(on):
         mac.script('tell application "System Events" to set visible of (first process whose bundle identifier is '
-                   f'"{IDENTIFIER}") to false')
-        mac.wait("Supervisor hidden", lambda: mac.main_window() is None, 10)
-        open_stage(mac)
-        card = card_up(mac, "Neutral")
-        equal(mac.front(), "Neutral", "the app in front")
-        return card
-    if mac.check("a reminder card with Supervisor hidden", over):
-        mac.check("the card leaves Supervisor's main window hidden", lambda: equal(
-            bool(mac.main_window()), False, "the main window back on the screen"))
-    mac.end_session()
-    close("Neutral")
+                   f'"{IDENTIFIER}") to {str(on).lower()}')
+
+    def away(timer="hidden"):
+        equal({"main window": bool(mac.main_window()), "timer or card": bool(mac.timer_window())},
+              {"main window": False, "timer or card": timer == "card"}, "Supervisor's windows on the screen")
+        return equal(mac.front(), "Neutral", "the app in front")
+
+    for turn in (1, 2):
+        def hide():
+            mac.start_session(STAGE)
+            mac.wait("the timer", mac.timer_window, 10)
+            visible(False)
+            mac.wait("Supervisor hidden", lambda: mac.main_window() is None, 10)
+            open_stage(mac)
+            time.sleep(2)
+            return away()
+
+        def answer():
+            clicked(mac, "dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)
+            time.sleep(3)
+            return away()
+
+        def back():
+            visible(True)
+            timer = mac.wait("the main window and the timer", lambda: mac.main_window() and mac.timer_window(), 10)
+            return equal(timer["w"], TIMER_WIDTH, "the timer's width")
+
+        mac.check(f"the timer hides with Supervisor, {turn}", hide)
+        if mac.check(f"a reminder card with Supervisor hidden, {turn}", lambda: card_up(mac, "Neutral")):
+            mac.check(f"the card leaves Supervisor's main window hidden, {turn}", lambda: away("card"))
+            mac.check(f"Supervisor is out of sight again after the answer, {turn}", answer)
+        mac.check(f"the timer comes back with Supervisor, {turn}", back)
+        mac.end_session()
+        close("Neutral")
 
 
 def chrome_opened(mac):

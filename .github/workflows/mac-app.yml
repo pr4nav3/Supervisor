@@ -35,6 +35,8 @@ jobs:
       - run: python3 scripts/mac-drive/pretend.py
 
   build-apple:
+    # Intel only while an earlier run still waits for its Apple silicon Macs.
+    if: false
     needs: pretend
     strategy:
       fail-fast: false
@@ -126,9 +128,13 @@ jobs:
   build-intel:
     needs: pretend
     strategy:
+      max-parallel: 1
       matrix:
         include:
-          - { app: spaces, commit: a0cf1a5dc0d48b66cf381d5a854cceb9ff605c85 }
+          # mac-hide: a card over a hidden Supervisor shows alone
+          - { app: hide, commit: 6f79e3ad1558d4fdaacf453381836526085bbeb3 }
+          # mac-card, as merged: the card brings the whole of Supervisor back
+          - { app: card, commit: 606b5fd8c402d9c1674119c10e366b4342720253 }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *build
@@ -136,10 +142,12 @@ jobs:
   drive-intel:
     needs: build-intel
     strategy:
+      fail-fast: false
+      max-parallel: 1
       matrix:
         include:
-          # Where a card already up was left behind on the desktop.
-          - { os: macos-15-intel, app: spaces, accessibility: granted, scenarios: comes_along }
+          - { os: macos-15-intel, app: hide, accessibility: granted, scenarios: card_when_hidden corner_timer }
+          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: card_when_hidden }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps: *drive
