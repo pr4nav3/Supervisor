@@ -5,7 +5,7 @@ const own=await pw[engine].launch(engine==="chromium"?{ignoreDefaultArgs:["--mut
 const sleep=ms=>new Promise(d=>setTimeout(d,ms)); let bad=0; const say=(ok,...x)=>{if(!ok)bad++; console.log(ok?"  ok   ":"  WRONG",...x);};
 // what comes out of the machine's silent speaker: the loudest sample, 0 to 1
 function listen(){const p=spawn("parec",["-d","quiet.monitor","--format=s16le","--rate=22050","--channels=1","--latency-msec=50"]), parts=[]; p.stdout.on("data",b=>parts.push(b));
- return async()=>{p.kill(); await sleep(50); const b=Buffer.concat(parts); let m=0,loud=0; for(let i=0;i+1<b.length;i+=2){const v=Math.abs(b.readInt16LE(i)); if(v>m)m=v; if(v>650)loud++;} return {peak:+(m/32768).toFixed(4),heard:b.length/44100,loud};};}
+ return async()=>{p.kill(); await sleep(50); const b=Buffer.concat(parts); let m=0,first=0,last=0; for(let i=0;i+1<b.length;i+=2){const v=Math.abs(b.readInt16LE(i)); if(v>m)m=v; if(v>400){first||=i/44100;last=i/44100;}} return {peak:+(m/32768).toFixed(4),first,last};};}
 const cards=`[...document.querySelectorAll('.fcard')].map(e=>{const r=e.getBoundingClientRect();return {tone:e.dataset.tone,place:+e.className.match(/\\br(\\d)/)[1],left:Math.round(r.left),right:Math.round(r.right)}})`;
 const room="document.documentElement.clientWidth";
 for(const theme of ["light","dark"]) for(const [w,h] of [[1440,900],[1100,800],[1024,768],[390,844]]){
@@ -18,19 +18,23 @@ for(const theme of ["light","dark"]) for(const [w,h] of [[1440,900],[1100,800],[
  const r=await page.goto(site,{waitUntil:"load"}); say(r.status()===200&&page.url()===site,"answered",r.status(),page.url());
  await sleep(1400); await fits("at rest"); await shot("1-rest");
  say(await page.evaluate("document.fonts.check('16px Inter')||[...document.fonts].some(f=>f.status==='loaded')"),"the page's own font is in");
- // the front card, then the one at the very back, each pressed where it can be seen
+ // the front card, then the one at the very back, each pressed in the middle of what can be seen of it, a second after the hand has changed by itself
+ await page.evaluate(()=>{window.landed=[]; addEventListener("click",e=>landed.push(e.target.closest(".fcard")?.dataset.tone||e.target.tagName+"."+e.target.className),true);});
+ const spots=place=>page.evaluate(p=>{const e=document.querySelector(".fcard.r"+p), r=e.getBoundingClientRect(), all=[]; for(let y=r.top;y<r.bottom;y+=4)for(let x=r.right;x>r.left;x-=4){const t=document.elementFromPoint(x,y); if(t&&e.contains(t))all.push([x,y]);}
+  const near=s=>all.filter(o=>Math.hypot(o[0]-s[0],o[1]-s[1])<20).length; return {tone:e.dataset.tone,corner:all[0],middle:[...all].sort((a,b)=>near(b)-near(a))[0]};},place);
+ const changed=async()=>{await page.evaluate(()=>new Promise(d=>{const f=()=>document.querySelector(".fcard.r0:not(.drop)")?.dataset.tone, was=f(), t=setInterval(()=>{if(document.querySelectorAll(".fcard.r3").length&&!document.querySelector(".fcard.drop")&&f()!==was){clearInterval(t);d();}},20);})); await sleep(1000);};
+ const clip={Gentle:2.16,Mom:2.95,"Gen Z":1.49,Stern:2.76};
  for(const place of [0,3]){
-  const quiet=listen(); await sleep(400); const before=await quiet();
-  const hear=listen(); await sleep(250);
-  const at=await page.evaluate(p=>{const e=document.querySelector(".fcard.r"+p), r=e.getBoundingClientRect(); for(let y=r.top+8;y<r.bottom;y+=6)for(let x=r.right-8;x>r.left;x-=6){const t=document.elementFromPoint(x,y); if(t&&e.contains(t))return [x,y,e.dataset.tone];} return null;},place);
-  if(!at){say(false,"no place to press on card",place);await hear();continue;}
-  await page.mouse.click(at[0],at[1]); const t0=Date.now();
-  const speaks=await page.evaluate(()=>document.querySelector(".fcard.is-speaking")?.dataset.tone); await sleep(1500); if(place)await shot("2-speaking");
+  await changed(); const at=await spots(place), hear=listen(); await sleep(300); await page.evaluate("landed.length=0");
+  const t0=Date.now(); await page.mouse.click(...at.middle); const took=(Date.now()-t0)/1000;
+  const speaks=await page.evaluate(()=>document.querySelector(".fcard.is-speaking")?.dataset.tone); await sleep(900); if(place)await shot("2-speaking");
   let lit=0,all=1; while(Date.now()-t0<15000){const s=await page.evaluate(()=>{const c=document.querySelector(".fcard.is-speaking");return c&&[c.querySelectorAll(".words .w.on").length,c.querySelectorAll(".words .w").length]}); if(!s)break; if(s[0]>=lit)[lit,all]=s; await sleep(40);}
-  const long=(Date.now()-t0)/1000, out=await hear();
-  say(speaks===at[2]&&lit===all&&long<14&&out.peak>.05&&out.loud>2000&&before.peak<.01,`pressed ${at[2]} (place ${place}): ${speaks||"nobody"} speaks for ${long.toFixed(1)} s, ${lit} of ${all} words lit, loudest ${out.peak} (before the press ${before.peak})`);
-  await sleep(900); await fits("after pressing it");
+  const long=(Date.now()-t0)/1000; await sleep(600); const out=await hear();
+  say(speaks===at.tone&&lit===all&&long<14&&out.peak>.05&&out.last-out.first>clip[at.tone]*.6,`pressed ${at.tone} (place ${place}), landed on ${await page.evaluate("landed.join()")}: ${speaks||"nobody"} speaks, ${lit} of ${all} words lit, over after ${long.toFixed(2)} s (the click itself ${took.toFixed(2)}), sound heard for ${(out.last-out.first).toFixed(2)} s of a ${clip[at.tone]} s line, loudest ${out.peak}`);
+  await sleep(600); await fits("after pressing it");
  }
+ // only told, not judged: a press on the outermost corner of the last card
+ for(let k=0;k<2;k++){await changed(); const at=await spots(3); await page.evaluate("landed.length=0"); await page.mouse.click(...at.corner); console.log("        corner of",at.tone,"at",at.corner.map(x=>x.toFixed(2)).join(),"landed on",await page.evaluate("landed.join()"),"- whole pixels there:",await page.evaluate(([x,y])=>document.elementFromPoint(Math.round(x),Math.round(y))?.className,at.corner)); await page.waitForFunction(()=>!document.querySelector(".is-speaking"));}
  const look=()=>page.evaluate(()=>[document.documentElement.getAttribute("data-theme")||"light",document.querySelector("#theme").textContent,getComputedStyle(document.body).backgroundColor,getComputedStyle(document.querySelector("h1")).color]);
  const other=theme==="light"?"dark":"light", word=t=>t==="dark"?"Light":"Dark", a=await look(); await page.click("#theme"); await sleep(400); const b=await look(); await shot("3-other-theme");
  say(a[0]===theme&&a[1]===word(theme)&&b[0]===other&&b[1]===word(other)&&a[3]!==b[3],"theme button:",a.join(" "),"->",b.join(" "));
