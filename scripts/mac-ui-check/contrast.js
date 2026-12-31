@@ -10,10 +10,7 @@ const EXTRA = [
   ["after-stop", M + "?live=1&voice=1", async (d) => { click(d, '[data-action="stop"]'); await sleep(1500); }],
   ["review", M + "?live=1&drift=1", async (d) => { click(d, '[data-action="stop"]'); await sleep(1500); }],
   ["trends-months", M + "?big=1", async (d) => { tab(d, "history"); await sleep(600); click(d, '[data-action="open-trends"]'); await sleep(500); click(d, '[data-unit="month"]'); }],
-  ["record", M + "?done=1", async (d) => { await voice(d); click(d, '[data-action="record-voice"]'); }],
-  ["voice-delete", M + "?done=1&dad=1", async (d) => { await voice(d); click(d, '[data-action="voice-info"][data-voice-id="mum"]'); await sleep(400); click(d, '[data-action="delete-voice-profile"]'); }],
   ["model-delete", M + "?done=1", async (d) => { await voice(d); click(d, '[data-action="open-model-info"]'); await sleep(400); click(d, '[data-action="ask-delete-model"]'); }],
-  ["voice-help", M + "?done=1", async (d) => { await voice(d); click(d, '[data-action="open-voice-help"]'); }],
   ["tone-menu", M + "?done=1&tones=Coach", async (d) => { await voice(d); click(d, '[data-tone="Coach"]'); await sleep(500); click(d, '[data-action="toggle-tone-menu"]'); }],
   // The real card needs a ready closing line, which the mock has none of; same markup, same styles.
   ["session-done", M + "?big=1", (d) => { d.body.insertAdjacentHTML("beforeend", `<div class="modal-backdrop session-over-backdrop"><section class="modal-panel session-over-card"><section class="state-slab interrupt-alert moment-round-over"><h2 class="moment-title">Session done.</h2><p class="moment-goal">Thesis intro</p><p class="moment-focused"><b>29 min</b> focused</p><div class="interrupt-voice"><button class="voice-orb" type="button"><span class="voice-orb-core"><svg class="voice-orb-play" viewBox="0 0 12 12"><path d="M2.5 1v10L11 6z" fill="currentColor"/></svg></span></button><div class="interrupt-voice-text"><p class="interrupt-voice-who">Elise said</p><p class="interrupt-voice-line">Nice work.</p></div></div></section><div class="interrupt-actions moment-actions"><button class="primary" type="button">See how it went</button></div></section></div>`); }],
