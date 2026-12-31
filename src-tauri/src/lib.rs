@@ -911,8 +911,12 @@ pub fn run() {
                 log_stderr_to_file(&dir.join("log.txt"));
             }
             voice::adopt_roaming_voice_folder(app.handle());
+            let sessions = SessionManager::open(database_path(app));
+            if sessions.storage().is_ok_and(|storage| storage.first_start_after_update(&app.package_info().version.to_string())) {
+                RAISE_FIRST_SHOW.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             app.manage(AppState {
-                sessions: Mutex::new(SessionManager::open(database_path(app))),
+                sessions: Mutex::new(sessions),
                 voice_download: Arc::new(Mutex::new(voice::VoiceDownloadState::default())),
                 voice_recording: Mutex::new(voice::VoiceRecordingState::default()),
                 voice_worker: voice::VoiceWorker::new(),
@@ -1354,6 +1358,9 @@ fn unhide_app(app: &tauri::AppHandle) {
 const MAIN_WINDOW_SHOW_FALLBACK: Duration = Duration::from_secs(3);
 /// Set the first time the main window is shown, by whichever path gets there first.
 static MAIN_WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// This start follows an update. The person has just pressed Update, but the installer starts
+/// the app without the right to come to the front, so its window would open behind the others.
+static RAISE_FIRST_SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The theme's canvas colour (base.css `--sv-canvas`), so a frame shown before the page paints,
 /// or the strip a resize uncovers, matches the page.
@@ -1366,7 +1373,10 @@ fn window_painted(window: tauri::WebviewWindow, dark: bool) {
     let _ = window.set_background_color(Some(if dark { DARK_CANVAS } else { LIGHT_CANVAS }));
     if window.label() == MAIN_WINDOW_LABEL && !MAIN_WINDOW_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let _ = window.show();
-        after_first_show(window);
+        after_first_show(window.clone());
+        if RAISE_FIRST_SHOW.load(std::sync::atomic::Ordering::SeqCst) {
+            raise_main_window(window.app_handle());
+        }
     }
 }
 
