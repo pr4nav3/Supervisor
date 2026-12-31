@@ -1106,6 +1106,7 @@ pub fn run() {
                 state.voice_worker.cancel();
                 state.voice_worker.release();
                 webcam::stop_preview(&state.webcam);
+                voice::drop_unsaved_recording(&state.voice_recording);
             }
             _ => {}
         });
