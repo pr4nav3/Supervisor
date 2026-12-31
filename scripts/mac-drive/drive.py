@@ -1255,6 +1255,34 @@ def quick_restart(mac):
         close("Neutral")
 
 
+def timer_switch(mac):
+    """The timer turned off in Settings and on again in a session: at once, or after its page has
+    looked. A card answered before that stays answered."""
+    for turn in range(1, 5):
+        at_once = bool(turn % 2)
+
+        def there():
+            mac.start_session(STAGE)
+            open_stage(mac)
+            card_up(mac, "Neutral")
+            clicked(mac, "dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)
+            return mac.wait("the timer", lambda: (mac.timer_window() or {}).get("w") == TIMER_WIDTH, 10)
+
+        def back():
+            mac.call("set_status_window_enabled", enabled=False)
+            if not at_once:
+                mac.wait("the timer gone", lambda: mac.timer_window() is None, 10)
+                time.sleep(3)
+            mac.call("set_status_window_enabled", enabled=True)
+            time.sleep(5)
+            equal((mac.timer_window() or {}).get("w"), TIMER_WIDTH, "the width of the timer window")
+            return equal(mac.text(".interrupt-alert h2", "overlay"), None, "a card in the timer's page")
+        if mac.check(f"the timer after an answered card, {turn} of 4", there):
+            mac.check(f"the timer turned off and on {'at once' if at_once else 'with a look between'}, {turn} of 4", back)
+        mac.end_session()
+        close("Neutral")
+
+
 def card_leaves_all(mac):
     """A click on the card while the main window is minimized, or the user's app is in full screen:
     a window of ours that comes up then takes them out of their app altogether."""
@@ -1857,7 +1885,7 @@ def quits_clean(mac):
 
 SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
-    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "card_leaves_all": card_leaves_all,
+    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "timer_switch": timer_switch, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,
