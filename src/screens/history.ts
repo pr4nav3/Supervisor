@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  AppRule, DailyFocus, HistoryConfirm, HistoryView, HistoryWeek, MonthRecap, RecapApp, RulesSaved,
+  AppRule, DailyFocus, HistoryConfirm, HistoryView, HistoryWeek, MonthRecap, RecapApp,
   SessionReport, SessionSummary, Tab, TrendPeriod, WeekRecap,
 } from "../core/types";
 import {
@@ -867,7 +867,7 @@ export async function saveAppEdit(): Promise<void> {
       const others = permanentRules.filter((rule) => !named(rule, edit.key) && !named(rule, ruleValue) && !typedName(rule));
       const rules = keep ? [{ target, value: ruleValue }, ...others] : others;
       if (JSON.stringify(rules) !== JSON.stringify(permanentRules)) {
-        setPermanentRules((await invoke<RulesSaved>("update_rules", { rules })).rules);
+        setPermanentRules(await invoke<AppRule[]>("update_rules", { rules }));
       }
     }
     // Each reclassified session comes back as its report, already carrying the new name.

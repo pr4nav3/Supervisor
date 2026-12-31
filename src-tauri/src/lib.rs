@@ -463,7 +463,7 @@ async fn review_session(
     distractions: Vec<focus::AppRule>,
     work: Vec<String>,
     state: State<'_, AppState>,
-) -> Result<session::RulesSaved, String> {
+) -> Result<Vec<focus::AppRule>, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     sessions.review_session(id, distractions, work, now)
@@ -501,7 +501,7 @@ async fn update_rules(
     rules: Vec<focus::AppRule>,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<session::RulesSaved, String> {
+) -> Result<Vec<focus::AppRule>, String> {
     let mut sessions = sessions(&state);
     let now = state.started_at.elapsed();
     let saved = sessions.update_rules(rules, now);

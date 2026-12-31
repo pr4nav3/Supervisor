@@ -266,10 +266,6 @@ export interface SessionSnapshot {
   storage_notice: StorageNotice | null;
 }
 
-export interface RulesSaved {
-  rules: AppRule[];
-}
-
 /** The add and edit form: a name, and the website and the app it blocks. The name fills a box until
  *  the user types in it (`siteTouched`), and turns a part on or off until the user clicks it (`siteOnTouched`). */
 export interface RuleEditor {

@@ -206,13 +206,13 @@ impl SessionManager {
     }
 
     /// Saves the rules and applies them to the running session from its next sample, saved or not.
-    pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> Result<RulesSaved, String> {
+    pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> Result<Vec<AppRule>, String> {
         let rules = checked_rules(rules)?;
         let saved = self.save_rules(rules.clone());
         if let Some(session) = self.current.as_mut() {
             session.set_rules(rules.clone(), now, self.storage.as_ref());
         }
-        saved.map(|()| RulesSaved { rules })
+        saved.map(|()| rules)
     }
 
     pub fn site_names(&self) -> HashMap<String, String> {
@@ -255,7 +255,7 @@ impl SessionManager {
 
     /// After a session: the apps and sites named distractions go on the list and count as
     /// distracted time in that session; the ones named work are not asked about again.
-    pub fn review_session(&mut self, id: u64, distractions: Vec<AppRule>, work: Vec<String>, now: Duration) -> Result<RulesSaved, String> {
+    pub fn review_session(&mut self, id: u64, distractions: Vec<AppRule>, work: Vec<String>, now: Duration) -> Result<Vec<AppRule>, String> {
         let keys: Vec<(String, String)> = distractions
             .iter()
             .map(|rule| (rule.target.key().to_string(), rule.value.to_lowercase()))
@@ -1864,11 +1864,6 @@ pub struct SessionSnapshot {
     pub storage_notice: Option<StorageNotice>,
 }
 
-
-#[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct RulesSaved {
-    pub rules: Vec<AppRule>,
-}
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct CurrentSession {
