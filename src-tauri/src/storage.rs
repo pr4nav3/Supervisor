@@ -1477,11 +1477,7 @@ impl SessionStorage {
         let oldest = monday.saturating_sub(time::Duration::days(((TREND_WEEK_COUNT - 1) * 7) as i64));
         let oldest_day = format_day(oldest);
         let has_earlier = sessions.iter().any(|session| session.day < oldest_day);
-        let mut daily_focus = daily_focus(&sessions);
-        // The streak walks back 400 days.
-        if daily_focus.len() > 400 {
-            daily_focus = daily_focus.split_off(daily_focus.len() - 400);
-        }
+        let daily_focus = daily_focus(&sessions);
 
         let weeks = self.trend_periods(TrendUnit::Week, today, Some(oldest))?;
         Ok(TrendsData {
