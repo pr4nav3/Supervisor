@@ -67,7 +67,6 @@
     })();
   }
   function play(key, rows) {
-    if (!CLIPS[key]) return;
     if (speaking.length && speaking[0] === rows[0]) return stop();
     stop();
     audio = new Audio(CLIPS[key]); speaking = rows;
@@ -80,32 +79,28 @@
   }
 
   /* the eye on the promise card looks where the pointer is, within its socket */
-  var eyes = Array.from(document.querySelectorAll(".eye"));
+  var eye = document.querySelector(".eye"), eyeSeen = false, winkTimer = null;
   /* the lid comes back by itself, whether or not the browser reports the animation's end */
-  function wink(eye) { eye.classList.remove("wink"); void eye.offsetWidth; eye.classList.add("wink"); clearTimeout(eye._wink); eye._wink = setTimeout(function () { eye.classList.remove("wink"); }, 400); }
-  eyes.forEach(function (eye) {
-    eye.addEventListener("click", function () { wink(eye); });
-  });
+  function wink() { eye.classList.remove("wink"); void eye.offsetWidth; eye.classList.add("wink"); clearTimeout(winkTimer); winkTimer = setTimeout(function () { eye.classList.remove("wink"); }, 400); }
+  eye.addEventListener("click", wink);
   /* looking where the pointer is isn't motion for its own sake, so it stays on under "reduce motion" too */
   var px = 0, py = 0, lookFrame = 0;
   addEventListener("pointermove", function (e) { px = e.clientX; py = e.clientY; if (!lookFrame) lookFrame = requestAnimationFrame(function () { lookFrame = 0; lookAt(px, py); }); }, { passive: true });
-  if ("IntersectionObserver" in window) new IntersectionObserver(function (es) { es.forEach(function (e) { e.target._seen = e.isIntersecting; }); }).observe(eyes[0]);
-  else eyes[0]._seen = true;
+  if ("IntersectionObserver" in window) new IntersectionObserver(function (es) { es.forEach(function (e) { eyeSeen = e.isIntersecting; }); }).observe(eye);
+  else eyeSeen = true;
   function lookAt(x, y) {
-    eyes.forEach(function (eye) {
-      if (!eye._seen) return;
-      var r = eye.getBoundingClientRect(); if (!r.width) return;
-      var dx = x - (r.left + r.width / 2), dy = y - (r.top + r.height / 2);
-      var d = Math.hypot(dx, dy) || 1, m = Math.min(d / 40, 1) * 18;
-      eye.querySelector(".look").style.transform = "translate(" + (dx / d * m) + "px," + (dy / d * m) + "px)";
-    });
+    if (!eyeSeen) return;
+    var r = eye.getBoundingClientRect(); if (!r.width) return;
+    var dx = x - (r.left + r.width / 2), dy = y - (r.top + r.height / 2);
+    var d = Math.hypot(dx, dy) || 1, m = Math.min(d / 40, 1) * 18;
+    eye.querySelector(".look").style.transform = "translate(" + (dx / d * m) + "px," + (dy / d * m) + "px)";
   }
   /* ---- the fan: the front card says its line, then goes to the back of the hand ---- */
   var FANL = { Gentle: "Come on back, you were doing well.", Mom: "Close it, or you're grounded. Don't test me.", "Gen Z": "Bro, lock in.", Stern: "You're wasting your own time. Back to it." };
   var first = document.querySelector(".first");
   var fcards = Array.from(document.querySelectorAll(".fcard")), fanOrder = [0, 1, 2, 3], fanTimer = null;
   fcards.forEach(function (c, i) {
-    drawWave(c.querySelector(".wave"), c.dataset.tone); c.classList.add("in");
+    drawWave(c.querySelector(".wave"), c.dataset.tone);
     setWords(c.querySelector(".quote"), "\u201c" + FANL[c.dataset.tone] + "\u201d");
     /* a click is the only thing that makes a card speak: a back card comes to the front and
        speaks, the front card speaks again */
@@ -115,7 +110,7 @@
     });
     c.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } });
   });
-  function layoutFan() { fanOrder.forEach(function (idx, pos) { var c = fcards[idx]; c.classList.remove("r0", "r1", "r2", "r3"); c.classList.add("r" + pos); }); }
+  function layoutFan(except) { fanOrder.forEach(function (idx, pos) { var c = fcards[idx]; if (c === except) return; c.classList.remove("r0", "r1", "r2", "r3"); c.classList.add("r" + pos); }); }
   function sayFront() { var c = fcards[fanOrder[0]]; setWords(c.querySelector(".quote"), "\u201c" + FANL[c.dataset.tone] + "\u201d"); }
   /* the front card drops below the hand while the others step forward, then slides from there
      into the back slot in one motion; it goes behind at the bottom, where it is furthest from the rest */
@@ -123,17 +118,17 @@
     var front = fcards[fanOrder[0]];
     fanOrder.push(fanOrder.shift());
     /* one continuous motion: the others step forward as the front card drops, which keeps its spot until it is out of sight */
-    fanOrder.forEach(function (idx, pos) { var c = fcards[idx]; if (c !== front) { c.classList.remove("r0", "r1", "r2", "r3"); c.classList.add("r" + pos); } });
+    layoutFan(front);
     front.classList.add("drop"); sayFront();
     setTimeout(function () {
       front.classList.remove("drop"); layoutFan();
     }, 360);
   }
-  function fanTo(i) { clearInterval(fanTimer); while (fanOrder[0] !== i) { fanOrder.push(fanOrder.shift()); } layoutFan(); sayFront(); runFan(); }
+  function fanTo(i) { while (fanOrder[0] !== i) { fanOrder.push(fanOrder.shift()); } layoutFan(); sayFront(); runFan(); }
   function runFan() { clearInterval(fanTimer); if (!reduce) fanTimer = setInterval(function () { if (!audio && first.classList.contains("in")) fanNext(); }, 3800); }
   /* a hidden tab gets no frames, so the hand waits for it to come back */
   document.addEventListener("visibilitychange", function () { if (document.hidden) clearInterval(fanTimer); else runFan(); });
-  layoutFan(); sayFront(); runFan();
+  layoutFan(); runFan();
 
   /* ---- 2 · the demo ---- */
   var secs = 29 * 60 + 58;
@@ -201,14 +196,12 @@
     if (next === "caught") {
       var t = TABS[tab];
       $("kicker").textContent = "Distraction"; $("c-title").textContent = t.title; $("c-who").textContent = t.who;
-      $("c-voice").classList.remove("muted");
       setWords($("c-line"), "“" + t.line + "”");
       card.className = "card on-color caught"; face("caught");
       stop(); if (opts.speak) play(t.clip, [$("c-voice")]);
     }
     if (next === "phone") {
       $("kicker").textContent = "Phone in view"; $("c-title").textContent = "Your phone is out."; $("c-who").textContent = "Elise said";
-      $("c-voice").classList.remove("muted");
       setWords($("c-line"), "“Put the phone down for a bit, you can check it after.”");
       card.className = "card on-color phone"; face("caught"); stop();
     }
@@ -294,16 +287,18 @@
      next one has covered it; the voice starts talking when its card is in */
   var sheets = Array.from(document.querySelectorAll(".deal"));
   /* the hand leans to the right; if the lean would reach past the first screen's edge, the whole
-     hand slides left by that much, so no card is ever cut off */
+     hand slides left by that much, so no card is ever cut off. The cards turn into place and take
+     turns at the front, so an unseen one that is already in the last place is measured instead */
   var fanBox = $("fan");
   function fitFan() {
     if (!fanBox || innerWidth <= 920) { if (fanBox) fanBox.style.transform = ""; return; }
     fanBox.style.transform = "";
-    var edge = innerWidth - 12, right = 0;
-    fcards.forEach(function (c) { right = Math.max(right, c.getBoundingClientRect().right); });
+    var last = fcards[0].cloneNode(); last.className = "fcard r3"; last.style.visibility = "hidden"; fanBox.appendChild(last);
+    var edge = innerWidth - 12, right = last.getBoundingClientRect().right;
+    last.remove();
     if (right > edge) fanBox.style.transform = "translateX(" + Math.round(edge - right) + "px)";
   }
-  fitFan(); addEventListener("resize", fitFan); if (document.fonts) document.fonts.ready.then(fitFan);
+  fitFan(); addEventListener("resize", fitFan); if (document.fonts) document.fonts.ready.then(function () { fitFan(); tail(); });
   function tail() {
     var last = sheets[sheets.length - 1], foot = document.querySelector("footer").offsetHeight;
     /* each row parks centred in the window (with the footer's height counted in, so the last

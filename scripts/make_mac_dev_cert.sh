@@ -48,7 +48,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
   -keyout "$tmp/key.pem" -out "$tmp/cert.pem" -subj "/CN=$NAME" \
   -addext "keyUsage=critical,digitalSignature" \
   -addext "extendedKeyUsage=critical,codeSigning" \
-  -addext "basicConstraints=critical,CA:false" 2>/dev/null
+  -addext "basicConstraints=critical,CA:false"
 # The keychain reads only the older PKCS#12 ciphers; OpenSSL 3 defaults to ones it rejects.
 openssl pkcs12 -export -out "$tmp/cert.p12" -inkey "$tmp/key.pem" -in "$tmp/cert.pem" -passout pass:dev \
   -macalg sha1 -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES

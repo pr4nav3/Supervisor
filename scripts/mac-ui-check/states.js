@@ -111,6 +111,10 @@ for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.incl
   try {
     if (setup) await setup(d);
     await sleep(900);
+    // The live bar fills once the session's report is in: wait for it, so no picture shows it empty.
+    if (name.startsWith("live")) {
+      for (let i = 0; !d.querySelector(".live-strip i"); i++) { if (i === 25) throw new Error("the live bar is empty"); await sleep(200); }
+    }
     const sizes = {};
     for (const sel of [".app-shell", ".home-grid", ".modal-panel", ".preflight-panel", ".state-slab", ".interrupt-alert", ".settings-page", ".voice-page", ".webcam-page", ".history-page", ".report-slab", ".overlay-shell", ".cal-grid", ".quote-card", ".first-run-panel", ".history-item", ".voice-card", ".phrase-panel", ".trend-card"]) {
       // The tallest, since one card can lie over another.

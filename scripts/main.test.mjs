@@ -160,6 +160,67 @@ test("a session that ends while a dialog is open opens its report once the dialo
   }
 });
 
+/** The Session tab with its live bar: `poll(id)` runs that session, or none, and its reports wait
+ *  in `asked` for the test to answer. */
+async function liveBar(run) {
+  const { querySelector } = document;
+  const { get_session_report } = backend;
+  const bar = { innerHTML: "" };
+  const asked = [];
+  document.querySelector = (selector) => (selector === ".live-strip" ? bar : querySelector(selector));
+  backend.get_session_report = ({ id }) => new Promise((answer) => {
+    asked.push((state) => answer({ id, spans: [{ started_offset_seconds: 0, seconds: 5, state }] }));
+  });
+  const poll = async (id) => {
+    held.current = id;
+    await main.refreshSnapshotNow();
+    await settle();
+  };
+  state.setActiveTab("session");
+  try {
+    await run({ bar, asked, poll });
+  } finally {
+    document.querySelector = querySelector;
+    backend.get_session_report = get_session_report;
+    await poll(null);
+  }
+}
+
+test("the live bar is filled once the session's report arrives, without another tick", () =>
+  liveBar(async ({ bar, asked, poll }) => {
+    await poll(70);
+    assert.deepEqual([asked.length, bar.innerHTML], [1, ""], "asked for as the tab is drawn");
+    asked[0]("focused");
+    await settle();
+    assert.match(bar.innerHTML, /^<i class="strip-on"/);
+    assert.equal(asked.length, 1, "painting it asks for no second one");
+  }));
+
+test("a report that arrives after its session ended, or for the one before, isn't drawn", () =>
+  liveBar(async ({ bar, asked, poll }) => {
+    await poll(71);
+    await poll(null);
+    bar.innerHTML = "as it was";
+    asked[0]("focused");
+    await settle();
+    assert.equal(bar.innerHTML, "as it was", "ended");
+
+    // The next session gets the id of the deleted one before it.
+    await poll(71);
+    assert.deepEqual([asked.length, bar.innerHTML], [2, ""]);
+    await poll(null);
+    await poll(71);
+    asked[1]("distracted");
+    await settle();
+    assert.equal(bar.innerHTML, "", "the one before");
+    asked[2]("focused");
+    await settle();
+    assert.match(bar.innerHTML, /^<i class="strip-on"/);
+
+    await poll(72);
+    assert.equal(bar.innerHTML, "", "another session, another id");
+  }));
+
 test("Home is drawn again when the day turns over", async () => {
   mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 20, 23, 59) });
   try {

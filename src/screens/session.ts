@@ -183,9 +183,17 @@ export function renderRoundDots(pomodoro: PomodoroStatus): string {
  *  while the Session tab shows it. */
 let liveReport: SessionReport | null = null;
 let liveReportFetchedAt = 0;
-let liveReportFetching = false;
+let liveReportFetch: Promise<SessionReport> | null = null;
 
-/** The live bar and the So far numbers, repainted in place; a fresh report every 5 s. */
+/** Another session began, perhaps with a deleted one's id: what was read before isn't about it. */
+export function forgetLiveReport(): void {
+  liveReport = null;
+  liveReportFetchedAt = 0;
+  liveReportFetch = null;
+}
+
+/** The live bar and the So far numbers, repainted in place; a fresh report every 5 s, painted
+ *  as it arrives. */
 export function paintSoFar(current: CurrentSession): void {
   const strip = document.querySelector<HTMLElement>(".live-strip");
   if (!strip) {
@@ -196,18 +204,28 @@ export function paintSoFar(current: CurrentSession): void {
   if (tiles) {
     tiles.innerHTML = renderSoFarTiles(current);
   }
-  if (liveReportFetching || Date.now() - liveReportFetchedAt < 5000) {
+  if (liveReportFetch || Date.now() - liveReportFetchedAt < 5000) {
     return;
   }
-  liveReportFetching = true;
   liveReportFetchedAt = Date.now();
-  void invoke<SessionReport>("get_session_report", { id: current.id })
+  const asked = invoke<SessionReport>("get_session_report", { id: current.id });
+  liveReportFetch = asked;
+  void asked
     .then((report) => {
+      if (liveReportFetch !== asked) {
+        return;
+      }
       liveReport = report;
+      const now = snapshot?.current;
+      if (now?.id === report.id) {
+        paintSoFar(now);
+      }
     })
     .catch(() => {})
     .finally(() => {
-      liveReportFetching = false;
+      if (liveReportFetch === asked) {
+        liveReportFetch = null;
+      }
     });
 }
 

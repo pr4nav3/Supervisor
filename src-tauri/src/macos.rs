@@ -188,6 +188,26 @@ pub fn available_ram_bytes() -> Option<u64> {
     Some(pages.saturating_mul(page_size))
 }
 
+/// Memory macOS can hand out by dropping what it can read again: free pages, cached files and
+/// what apps marked as purgeable. Unlike `available_ram_bytes` it leaves out what idle apps hold,
+/// which has to be compressed or swapped out first.
+pub fn droppable_ram_bytes() -> Option<u64> {
+    let stats = vm_statistics()?;
+    let pages = droppable_pages(
+        stats.free_count.into(),
+        stats.speculative_count.into(),
+        stats.external_page_count.into(),
+        stats.purgeable_count.into(),
+    );
+    Some(pages.saturating_mul(sysctl_u64("hw.pagesize")?))
+}
+
+/// No page counts twice. Speculative pages are file pages read ahead: `free` and `file_backed`
+/// both hold them, so they are taken off once. Purgeable pages are apps' own memory, never a file's.
+fn droppable_pages(free: u64, speculative: u64, file_backed: u64, purgeable: u64) -> u64 {
+    free.saturating_sub(speculative) + file_backed + purgeable
+}
+
 fn vm_statistics() -> Option<libc::vm_statistics64> {
     #[allow(deprecated)]
     let host = unsafe { libc::mach_host_self() };
@@ -328,6 +348,17 @@ fn media_access(kind: &objc2_av_foundation::AVMediaType, denied: &str) -> Result
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pages_read_ahead_from_files_count_once() {
+        // One vm_stat of a real Mac. Its file-backed and anonymous pages add up to its active,
+        // inactive and speculative ones, so the speculative pages are among the file-backed.
+        let (free, active, inactive, speculative) = (11_518 + 2_471, 189_464, 186_866, 2_471);
+        let (file_backed, anonymous, purgeable) = (220_457, 158_344, 1_728);
+        assert_eq!(file_backed + anonymous, active + inactive + speculative);
+        assert_eq!(super::droppable_pages(free, speculative, file_backed, purgeable), 11_518 + 220_457 + 1_728);
+        assert!(super::droppable_ram_bytes().unwrap() < super::total_ram_bytes().unwrap());
+    }
+
     #[test]
     fn free_space_counts_what_finder_counts() {
         let dir = std::env::temp_dir();
