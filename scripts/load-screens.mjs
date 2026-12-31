@@ -86,5 +86,6 @@ Object.assign(globalThis, {
       return backend[command](args);
     },
     transformCallback: () => 0,
+    convertFileSrc: (path) => path,
   },
 });

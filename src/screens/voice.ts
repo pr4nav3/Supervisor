@@ -1850,12 +1850,7 @@ export function bumpClipAsset(path: string): void {
 }
 
 function clipAssetUrl(path: string): string {
-  let src = path;
-  try {
-    src = convertFileSrc(path);
-  } catch {
-    src = path;
-  }
+  const src = convertFileSrc(path);
   const rev = clipAssetRevision.get(path);
   return rev ? `${src}?v=${rev}` : src;
 }
