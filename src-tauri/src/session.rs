@@ -4,7 +4,7 @@ use crate::focus::{
     starter_rules, AppRule, FocusConfig, FocusEngine, FocusSnapshot, FocusState,
     RuleTarget,
 };
-use crate::storage::{focus_state_from_key, focus_state_key, open_or_reset, SessionReport, SessionStorage, StorageNotice};
+use crate::storage::{focus_state_from_key, focus_state_key, open_or_reset, plain_failure, SessionReport, SessionStorage, StorageNotice};
 use crate::website;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -411,12 +411,7 @@ impl SessionManager {
     }
 
     pub fn should_poll_activity(&self) -> bool {
-        self.current.as_ref().is_some_and(|session| {
-            matches!(
-                session.status,
-                SessionStatus::Active | SessionStatus::Snoozed
-            )
-        })
+        self.current.as_ref().is_some_and(Session::is_recording)
     }
 
     pub fn has_current(&self) -> bool {
@@ -561,7 +556,10 @@ impl SessionManager {
         self.settings.clone()
     }
 
-    pub fn update_settings(&mut self, update: SettingsUpdate) -> SessionSettings {
+    /// A setting that can't be saved stays as it was: in use, it would look saved and be gone
+    /// after a restart.
+    pub fn update_settings(&mut self, update: SettingsUpdate) -> Result<SessionSettings, String> {
+        let before = self.settings.clone();
         if let Some(strictness) = update.default_strictness {
             self.settings.default_strictness = strictness;
         }
@@ -583,8 +581,12 @@ impl SessionManager {
                 self.settings.voice_profile = voice_profile.chars().take(120).collect();
             }
         }
-        self.save_settings();
-        self.settings.clone()
+        if let Some(Err(error)) = self.storage.as_ref().map(|storage| storage.save_settings(&self.settings)) {
+            self.settings = before;
+            let reason = plain_failure("save settings", &error);
+            return Err(crate::plain(&format!("That couldn't be saved because {reason}."), error));
+        }
+        Ok(self.settings.clone())
     }
 
     pub fn set_status_window_on_top(&mut self, enabled: bool, now: Duration) -> SessionSnapshot {
@@ -1097,7 +1099,7 @@ impl Session {
             return;
         }
         self.account_current(now);
-        self.start_timer_hold(now);
+        self.timer_hold_started_at_seconds = Some(now.as_secs());
         // A pause is cut out of the session: offsets stop with the timer, nothing is recorded.
         self.close_open_span(now, storage);
         self.camera.forget_view();
@@ -1756,12 +1758,6 @@ impl Session {
             live: self.camera_live(now),
             phone: self.phone_active(),
             phone_distracted: self.phone_active() && phone_seconds >= self.phone_grace_seconds(),
-        }
-    }
-
-    fn start_timer_hold(&mut self, now: Duration) {
-        if self.timer_hold_started_at_seconds.is_none() {
-            self.timer_hold_started_at_seconds = Some(now.as_secs());
         }
     }
 
@@ -2471,7 +2467,7 @@ mod tests {
             webcam_gpu: None,
             webcam_enabled: Some(true),
             webcam_camera: None,
-        });
+        }).unwrap();
         manager
     }
 
@@ -3853,6 +3849,36 @@ mod tests {
             // Strict: first after the 5 s grace, the next when the 90 s cooldown is over.
             assert_eq!(reminders, [5, 95], "sleep {sleep}");
         }
+    }
+
+    #[test]
+    fn a_setting_that_could_not_be_saved_does_not_look_saved() {
+        let mut manager = test_manager();
+        let strict = || SettingsUpdate {
+            default_strictness: Some(Strictness::Strict),
+            status_window_on_top: None,
+            voice_profile: None,
+            webcam_gpu: None,
+            webcam_enabled: None,
+            webcam_camera: None,
+        };
+        manager.storage().unwrap().refuse_writes(true);
+        assert_eq!(manager.update_settings(strict()).unwrap_err(), "That couldn't be saved because a write failed.");
+        assert_eq!(manager.settings().default_strictness, Strictness::Normal, "it would be back to this after a restart");
+        manager.storage().unwrap().refuse_writes(false);
+        manager.update_settings(strict()).unwrap();
+        assert_eq!(manager.settings().default_strictness, Strictness::Strict);
+    }
+
+    #[test]
+    fn the_page_is_not_sent_the_raw_window() {
+        let mut manager = test_manager();
+        manager.start(input("Write tests", Strictness::Normal), seconds(0));
+        let snapshot = record(&mut manager, sample("Code", "plan.md", 0.0), seconds(1));
+        let json = serde_json::to_value(snapshot).unwrap();
+        let focus = &json["current"]["focus"];
+        assert_eq!(focus["activity"]["key"], "code");
+        assert!(focus.get("sample").is_none(), "its path and process id cross over every second: {focus}");
     }
 
     #[test]

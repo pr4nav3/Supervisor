@@ -322,7 +322,7 @@ fn should_retry(reason: &str) -> bool {
     ["locked", "busy"].iter().any(|word| reason.contains(word))
 }
 
-fn plain_failure(what: &str, error: &str) -> &'static str {
+pub fn plain_failure(what: &str, error: &str) -> &'static str {
     let error = error.to_ascii_lowercase();
     if error.contains("full") {
         "the disk is full"
@@ -584,8 +584,8 @@ impl SessionStorage {
         };
         storage.apply_pragmas(check)?;
         storage.migrate()?;
-        storage.load_site_names()?;
-        storage.load_app_names()?;
+        storage.load_names("site_name", &storage.site_names)?;
+        storage.load_names("app_name", &storage.app_names)?;
         storage.load_app_identities()?;
         Ok(storage)
     }
@@ -656,28 +656,18 @@ impl SessionStorage {
         ).optional().map_err(|error| error.to_string())
     }
 
-    fn load_site_names(&self) -> Result<(), String> {
+    /// Fills `names` from `site_name` or `app_name`.
+    fn load_names(&self, table: &str, names: &RefCell<HashMap<String, String>>) -> Result<(), String> {
         let mut stmt = self
             .conn
-            .prepare("SELECT key, name FROM site_name")
+            .prepare(&format!("SELECT key, name FROM {table}"))
             .map_err(|error| error.to_string())?;
-        let names = stmt
+        let loaded = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(|error| error.to_string())?
             .collect::<Result<HashMap<String, String>, _>>()
             .map_err(|error| error.to_string())?;
-        *self.site_names.borrow_mut() = names;
-        Ok(())
-    }
-
-    fn load_app_names(&self) -> Result<(), String> {
-        let mut stmt = self.conn.prepare("SELECT key, name FROM app_name")
-            .map_err(|error| error.to_string())?;
-        let names = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .map_err(|error| error.to_string())?
-            .collect::<Result<HashMap<String, String>, _>>()
-            .map_err(|error| error.to_string())?;
-        *self.app_names.borrow_mut() = names;
+        *names.borrow_mut() = loaded;
         Ok(())
     }
 
@@ -741,24 +731,7 @@ impl SessionStorage {
     }
 
     pub fn set_app_name(&self, key: &str, name: &str) -> Result<(), String> {
-        let key = key.trim().to_lowercase();
-        let name: String = name.trim().chars().take(60).collect();
-        if key.is_empty() {
-            return Err("No app to name".to_string());
-        }
-        if name.is_empty() {
-            self.conn.execute("DELETE FROM app_name WHERE key = ?1", [&key])
-                .map_err(|error| error.to_string())?;
-            self.app_names.borrow_mut().remove(&key);
-        } else {
-            self.conn.execute(
-                "INSERT INTO app_name (key, name) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET name = excluded.name",
-                [&key, &name],
-            ).map_err(|error| error.to_string())?;
-            self.app_names.borrow_mut().insert(key, name);
-        }
-        Ok(())
+        self.save_name("app_name", &self.app_names, key, name, |_| String::new())
     }
 
     /// The user's name for a site, then the built-in name, then the domain.
@@ -783,10 +756,7 @@ impl SessionStorage {
     /// and an app with the same name show as one chip. Only the chips read these: matching,
     /// reports and history never do.
     pub fn rule_names(&self) -> Result<HashMap<String, String>, String> {
-        Ok(self
-            .setting(RULE_NAMES_KEY)?
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default())
+        self.json_setting(RULE_NAMES_KEY)
     }
 
     pub fn set_rule_names(&self, names: HashMap<String, String>) -> Result<HashMap<String, String>, String> {
@@ -801,27 +771,40 @@ impl SessionStorage {
         Ok(names)
     }
 
-    /// An empty name, or the built-in name, clears the user's name.
     pub fn set_site_name(&self, key: &str, name: &str) -> Result<(), String> {
+        self.save_name("site_name", &self.site_names, key, name, website::site_label)
+    }
+
+    /// An empty name, or the built-in name, clears the user's name.
+    fn save_name(
+        &self,
+        table: &str,
+        names: &RefCell<HashMap<String, String>>,
+        key: &str,
+        name: &str,
+        built_in: fn(&str) -> String,
+    ) -> Result<(), String> {
         let key = key.trim().to_lowercase();
         let name: String = name.trim().chars().take(60).collect();
         if key.is_empty() {
-            return Err("No website to name".to_string());
+            return Err("Nothing to name".to_string());
         }
-        if name.is_empty() || name == website::site_label(&key) {
+        if name.is_empty() || name == built_in(&key) {
             self.conn
-                .execute("DELETE FROM site_name WHERE key = ?1", [&key])
+                .execute(&format!("DELETE FROM {table} WHERE key = ?1"), [&key])
                 .map_err(|error| error.to_string())?;
-            self.site_names.borrow_mut().remove(&key);
+            names.borrow_mut().remove(&key);
         } else {
             self.conn
                 .execute(
-                    "INSERT INTO site_name (key, name) VALUES (?1, ?2)
-                     ON CONFLICT(key) DO UPDATE SET name = excluded.name",
+                    &format!(
+                        "INSERT INTO {table} (key, name) VALUES (?1, ?2)
+                         ON CONFLICT(key) DO UPDATE SET name = excluded.name"
+                    ),
                     [&key, &name],
                 )
                 .map_err(|error| error.to_string())?;
-            self.site_names.borrow_mut().insert(key, name);
+            names.borrow_mut().insert(key, name);
         }
         Ok(())
     }
@@ -1044,24 +1027,34 @@ impl SessionStorage {
             .optional().map_err(|error| error.to_string())
     }
 
+    /// A saved value kept as JSON. One that can't be read is an error once: it moves to
+    /// `<key>.unreadable`, where no save writes over it, and the next read starts afresh.
+    fn json_setting<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> Result<T, String> {
+        let Some(text) = self.setting(key)? else {
+            return Ok(T::default());
+        };
+        serde_json::from_str(&text).map_err(|error| {
+            let moved = self.conn.execute("UPDATE OR REPLACE setting SET key = key || '.unreadable' WHERE key = ?1", [key]);
+            crate::plain("Something Supervisor had saved couldn't be read. Try again.", format!("{key}: {error}; set aside: {moved:?}"))
+        })
+    }
+
     /// Activity keys the user answered "work" for after a session.
     pub fn known_work(&self) -> Result<Vec<String>, String> {
-        match self.setting(KNOWN_WORK_KEY)? {
-            Some(value) => serde_json::from_str(&value).map_err(|error| error.to_string()),
-            None => Ok(Vec::new()),
-        }
+        self.json_setting(KNOWN_WORK_KEY)
     }
 
     /// The answers to "were any of these a distraction?": this session's time on each named
     /// distraction becomes distracted time, and the rest is remembered as work.
     pub fn review_session(&self, session_id: u64, distractions: &[(String, String)], work: &[String]) -> Result<(), String> {
+        // Before the transaction: one that can't be read is set aside, which must not be undone.
+        let mut known = self.known_work()?;
         let tx = self.conn.unchecked_transaction().map_err(|error| error.to_string())?;
         for (kind, key) in distractions {
             tx.execute("UPDATE span SET state = 'distracted'
                         WHERE session_id = ?1 AND kind = ?2 AND activity_key = ?3 AND state = 'focused'",
                 params![session_id, kind, key]).map_err(|error| error.to_string())?;
         }
-        let mut known = self.known_work()?;
         for key in work {
             if !known.contains(key) {
                 known.push(key.clone());
@@ -1077,6 +1070,7 @@ impl SessionStorage {
     /// session only; the rules are untouched. Moved to work it is remembered as work, so the
     /// review never asks about it; moved to distraction it is forgotten as work.
     pub fn set_session_app_distraction(&self, session_id: u64, kind: &str, key: &str, distraction: bool) -> Result<(), String> {
+        let mut known = self.known_work()?;
         let tx = self.conn.unchecked_transaction().map_err(|error| error.to_string())?;
         let sql = if distraction {
             "UPDATE span SET state = 'distracted'
@@ -1086,7 +1080,6 @@ impl SessionStorage {
              WHERE session_id = ?1 AND kind = ?2 AND activity_key = ?3 AND state IN ('distracted', 'suspicious')"
         };
         tx.execute(sql, params![session_id, kind, key]).map_err(|error| error.to_string())?;
-        let mut known = self.known_work()?;
         known.retain(|item| item != key);
         if !distraction {
             known.push(key.to_string());
@@ -1097,11 +1090,7 @@ impl SessionStorage {
     }
 
     pub fn load_phrase_library(&self) -> Result<StoredPhraseLibrary, String> {
-        let library = match self.setting(PHRASE_LIBRARY_KEY)? {
-            Some(value) => serde_json::from_str(&value).map_err(|error| error.to_string())?,
-            None => StoredPhraseLibrary::default(),
-        };
-        clean_phrase_library(library)
+        clean_phrase_library(self.json_setting(PHRASE_LIBRARY_KEY)?)
     }
 
     pub fn save_phrase_library(
@@ -1422,16 +1411,10 @@ impl SessionStorage {
                 let kind: String = row.get(0)?;
                 let key: String = row.get(1)?;
                 let label: String = row.get(2)?;
-                let total: i64 = row.get(3)?;
-                Ok((self.display_label(&kind, &key, label), total))
+                Ok(self.display_label(&kind, &key, label))
             })
             .map_err(|error| error.to_string())?;
-        let mut hints = Vec::new();
-        for row in rows {
-            let (hint, _) = row.map_err(|error| error.to_string())?;
-            hints.push(hint);
-        }
-        Ok(hints)
+        rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
     }
 
     pub fn get_session_report(&self, id: u64) -> Result<SessionReport, String> {
@@ -1743,12 +1726,7 @@ impl SessionStorage {
         ).optional().map_err(|error| error.to_string())?;
         match ended_at {
             Some(None) => Err("Stop the session before deleting it.".to_string()),
-            Some(Some(_)) => {
-                self.conn
-                    .execute("DELETE FROM session WHERE id = ?1", [id])
-                    .map_err(|error| error.to_string())?;
-                Ok(())
-            }
+            Some(Some(_)) => self.delete_waiting(id),
             None => Ok(()),
         }
     }
@@ -1766,7 +1744,7 @@ impl SessionStorage {
             .map_err(|error| error.to_string())
     }
 
-    /// Deletes a session that ended but whose end could not be saved.
+    /// Deletes a session whatever its row says: one that ended may still look open, its end unsaved.
     pub fn delete_waiting(&self, id: u64) -> Result<(), String> {
         self.conn.execute("DELETE FROM session WHERE id = ?1", [id]).map_err(|error| error.to_string())?;
         Ok(())
@@ -1787,7 +1765,7 @@ impl SessionStorage {
         // give an app a second key mid-session.
         tx.execute_batch(&format!(
             "DELETE FROM session WHERE ended_at IS NOT NULL;
-             DELETE FROM setting WHERE key IN ('{KNOWN_WORK_KEY}', '{RESET_KEY}');
+             DELETE FROM setting WHERE key IN ('{KNOWN_WORK_KEY}', '{KNOWN_WORK_KEY}.unreadable', '{RESET_KEY}');
              DELETE FROM app_name WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
                                     AND key NOT IN (SELECT activity_key FROM span);
              DELETE FROM app_identity WHERE key NOT IN (SELECT lower(value) FROM rule WHERE target = 'app')
@@ -1797,8 +1775,8 @@ impl SessionStorage {
         .map_err(|error| error.to_string())?;
         tx.commit().map_err(|error| error.to_string())?;
         // The delete stands either way: a failed reload is a failed read, not a failed delete.
-        if let Err(error) = self.load_site_names()
-            .and_then(|()| self.load_app_names())
+        if let Err(error) = self.load_names("site_name", &self.site_names)
+            .and_then(|()| self.load_names("app_name", &self.app_names))
             .and_then(|()| self.load_app_identities())
             .and_then(|()| self.refresh_native_app_names())
         {
@@ -3651,6 +3629,58 @@ mod tests {
         }
         assert_eq!(crate::website::website_from_input("Hulu"), None);
         assert_eq!(crate::website::site_from_title("Watch something - Max"), None);
+    }
+
+    /// What was set aside for `key`.
+    fn aside(storage: &SessionStorage, key: &str) -> Option<String> {
+        storage.setting(&format!("{key}.unreadable")).unwrap()
+    }
+
+    #[test]
+    fn lines_that_cannot_be_read_do_not_lock_editing_for_good() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        storage.set_setting(PHRASE_LIBRARY_KEY, "{\"custom_phrases\":[{").unwrap();
+        // Said once, so the page can tell the user; the restart it asks for then helps.
+        assert!(storage.load_phrase_library().is_err());
+        let library = storage.load_phrase_library().expect("a fresh start");
+        assert!(library.custom_phrases.is_empty());
+        storage.save_phrase_library(library).expect("save");
+        assert_eq!(aside(&storage, PHRASE_LIBRARY_KEY).as_deref(), Some("{\"custom_phrases\":[{"), "nothing is thrown away");
+    }
+
+    #[test]
+    fn names_that_cannot_be_read_are_not_taken_for_none() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        storage.set_setting(RULE_NAMES_KEY, "{\"website:x.com\":").unwrap();
+        // Taken for none, the next name saved would be written over them.
+        assert!(storage.rule_names().is_err());
+        assert!(storage.rule_names().expect("a fresh start").is_empty());
+        storage.set_rule_names(HashMap::from([("app:steam".to_string(), "Steam".to_string())])).unwrap();
+        assert_eq!(aside(&storage, RULE_NAMES_KEY).as_deref(), Some("{\"website:x.com\":"), "nothing is thrown away");
+    }
+
+    #[test]
+    fn work_answers_that_cannot_be_read_do_not_lock_a_report_for_good() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        let id = storage.insert_session("Move", Strictness::Normal, "2026-09-22T12:00:00Z", 300).unwrap();
+        storage.insert_span(id, &app("Spotify"), "focused", 0, 300).unwrap();
+        storage.close_session(id, "2026-09-22T12:05:00Z", "stopped", 300).unwrap();
+        for from_history in [true, false] {
+            let answer = || {
+                if from_history {
+                    storage.set_session_app_distraction(id, "app", "spotify", false)
+                } else {
+                    storage.review_session(id, &[], &["spotify".to_string()])
+                }
+            };
+            storage.set_setting(KNOWN_WORK_KEY, "[\"code").unwrap();
+            assert!(answer().is_err());
+            answer().expect("the next try works");
+            assert_eq!(storage.known_work().unwrap(), vec!["spotify".to_string()]);
+            assert_eq!(aside(&storage, KNOWN_WORK_KEY).as_deref(), Some("[\"code"), "nothing is thrown away");
+        }
+        storage.delete_all_history(&[]).unwrap();
+        assert_eq!(aside(&storage, KNOWN_WORK_KEY), None, "but Delete all history means all of it");
     }
 
     #[test]

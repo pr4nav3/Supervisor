@@ -291,6 +291,7 @@ impl Default for FocusConfig {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct FocusSnapshot {
+    #[serde(skip)]
     pub sample: ActivitySample,
     pub activity: Activity,
     /// Whether "mark current" can name exactly this (see `is_markable`).
@@ -446,16 +447,8 @@ pub fn is_markable(activity: &Activity) -> bool {
     }
 }
 
-/// Website rules first: a site rule beats a rule on the browser showing it.
 fn matching_rule<'a>(rules: &'a [AppRule], activity: &Activity) -> Option<&'a AppRule> {
-    rules
-        .iter()
-        .find(|rule| rule.target == RuleTarget::Website && rule.matches(activity))
-        .or_else(|| {
-            rules
-                .iter()
-                .find(|rule| rule.target == RuleTarget::App && rule.matches(activity))
-        })
+    rules.iter().find(|rule| rule.matches(activity))
 }
 
 /// A rule on a known app, by its key or by its name. Keys may contain dots (WhatsApp.Root), so

@@ -30,11 +30,6 @@ export interface CapturePermissions {
   accessibility: PermissionState;
 }
 
-/** The window in front; the backend sends more than the screens read. */
-interface ActivitySample {
-  app_name: string;
-}
-
 /** What is being supervised: an app, a website, or one of the browser's own rows. */
 interface Activity {
   kind: ActivityKind;
@@ -49,7 +44,6 @@ export interface AppRule {
 }
 
 interface FocusSnapshot {
-  sample: ActivitySample;
   activity: Activity;
   /** A website or a non-browser app: something a rule can name. */
   markable: boolean;
