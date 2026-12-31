@@ -67,7 +67,6 @@
     })();
   }
   function play(key, rows) {
-    if (!CLIPS[key]) return;
     if (speaking.length && speaking[0] === rows[0]) return stop();
     stop();
     audio = new Audio(CLIPS[key]); speaking = rows;
