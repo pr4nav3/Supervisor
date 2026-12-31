@@ -66,7 +66,7 @@ class Driver:
         result.unlink(missing_ok=True)
         part = self.hook / "cmd.part"
         part.write_text("const invoke = window.__TAURI_INTERNALS__.invoke; const q = (s) => document.querySelector(s);"
-                        "const flat = (e) => e?.innerText.replace(/\\n+/g, ' / ') ?? null;\n" + body, encoding="utf-8")
+                        "const flat = (e) => e?.textContent.replace(/\\s+/g, ' ').trim() ?? null;\n" + body, encoding="utf-8")
         part.replace(self.hook / "cmd.js")
         until = time.time() + timeout
         while time.time() < until:
@@ -310,11 +310,16 @@ class Driver:
         time.sleep(3)
         after = self.foot()
         self.check("Cancel while the files are checked stops it and deletes nothing",
-                   "Stop after this line" in (during or "") and "damaged" not in after and "Stop after" not in after and DAMAGED.exists(), f"during: {during} | after: {after}")
+                   "Stop after this line" in (during or "") and "damaged" not in after and "Stop" not in after and DAMAGED.exists(), f"during: {during} | after: {after}")
         self.press("generate-missing")
-        message = self.wait("the message", lambda: "Last line failed" in (self.foot() or "") and self.foot(), 400)
-        self.check("a damaged file is deleted and the page says what to do",
-                   "Part of the voice engine is damaged. Download it again, then press Generate." in message and not DAMAGED.exists(), message)
+        row = "[...document.querySelectorAll('.line-row')].find((e) => /Failed/.test(e.textContent))"
+        self.wait("the line to fail", lambda: self.js(f"return !!{row}"), 400)
+        time.sleep(3)
+        self.check("the damaged file is deleted", not DAMAGED.exists(), DAMAGED)
+        tip = self.js(f"return {row}.querySelector('.is-bad').title")
+        shown = self.js("q('.clips-foot').scrollIntoView({block: 'center'}); return document.body.innerText")
+        words = "Part of the voice engine is damaged. Download it again, then press Generate."
+        self.check("the page says what happened and what to do", words in shown, f"under the lines: {self.foot()} | only when hovering over Failed: {tip}")
         self.nothing_left("no engine is left after it")
         self.picture("damaged")
         offer = self.popup()
@@ -368,7 +373,15 @@ class Driver:
                 return
             for name in scenarios:
                 self.log("==", name)
-                getattr(self, name)()
+                try:
+                    getattr(self, name)()
+                except Exception:
+                    self.check(f"{name} got to its end", False, traceback.format_exc())
+                    self.picture(f"{name}-failed")
+                    if self.pid():
+                        self.force_quit()
+                    self.start()
+                    self.choose_voice()
                 self.room()
         except Exception:
             self.check("the run got to its end", False, traceback.format_exc())
