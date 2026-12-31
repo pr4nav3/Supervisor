@@ -731,24 +731,7 @@ impl SessionStorage {
     }
 
     pub fn set_app_name(&self, key: &str, name: &str) -> Result<(), String> {
-        let key = key.trim().to_lowercase();
-        let name: String = name.trim().chars().take(60).collect();
-        if key.is_empty() {
-            return Err("No app to name".to_string());
-        }
-        if name.is_empty() {
-            self.conn.execute("DELETE FROM app_name WHERE key = ?1", [&key])
-                .map_err(|error| error.to_string())?;
-            self.app_names.borrow_mut().remove(&key);
-        } else {
-            self.conn.execute(
-                "INSERT INTO app_name (key, name) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET name = excluded.name",
-                [&key, &name],
-            ).map_err(|error| error.to_string())?;
-            self.app_names.borrow_mut().insert(key, name);
-        }
-        Ok(())
+        self.save_name("app_name", &self.app_names, key, name, |_| String::new())
     }
 
     /// The user's name for a site, then the built-in name, then the domain.
@@ -788,27 +771,40 @@ impl SessionStorage {
         Ok(names)
     }
 
-    /// An empty name, or the built-in name, clears the user's name.
     pub fn set_site_name(&self, key: &str, name: &str) -> Result<(), String> {
+        self.save_name("site_name", &self.site_names, key, name, website::site_label)
+    }
+
+    /// An empty name, or the built-in name, clears the user's name.
+    fn save_name(
+        &self,
+        table: &str,
+        names: &RefCell<HashMap<String, String>>,
+        key: &str,
+        name: &str,
+        built_in: fn(&str) -> String,
+    ) -> Result<(), String> {
         let key = key.trim().to_lowercase();
         let name: String = name.trim().chars().take(60).collect();
         if key.is_empty() {
-            return Err("No website to name".to_string());
+            return Err("Nothing to name".to_string());
         }
-        if name.is_empty() || name == website::site_label(&key) {
+        if name.is_empty() || name == built_in(&key) {
             self.conn
-                .execute("DELETE FROM site_name WHERE key = ?1", [&key])
+                .execute(&format!("DELETE FROM {table} WHERE key = ?1"), [&key])
                 .map_err(|error| error.to_string())?;
-            self.site_names.borrow_mut().remove(&key);
+            names.borrow_mut().remove(&key);
         } else {
             self.conn
                 .execute(
-                    "INSERT INTO site_name (key, name) VALUES (?1, ?2)
-                     ON CONFLICT(key) DO UPDATE SET name = excluded.name",
+                    &format!(
+                        "INSERT INTO {table} (key, name) VALUES (?1, ?2)
+                         ON CONFLICT(key) DO UPDATE SET name = excluded.name"
+                    ),
                     [&key, &name],
                 )
                 .map_err(|error| error.to_string())?;
-            self.site_names.borrow_mut().insert(key, name);
+            names.borrow_mut().insert(key, name);
         }
         Ok(())
     }
