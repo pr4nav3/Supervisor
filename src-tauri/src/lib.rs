@@ -1162,7 +1162,7 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
                         // The keyboard's way to the card: Supervisor, then Cmd-`.
                         | NSWindowCollectionBehavior::ParticipatesInCycle,
                 );
-                probe::watch_spaces();
+                probe::watch_spaces(&window);
                 probe::window(&window, "just made, our behaviour set");
             }
         })?;
@@ -2297,12 +2297,55 @@ mod probe {
         });
     }
 
-    pub fn watch_spaces() {
+    /// One way after the other of bringing the window into the Space that came into view, the
+    /// smallest first, with time between them to see which one did it.
+    fn try_step(window: &tauri::WebviewWindow, step: &'static str) {
+        use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior as Behaviour};
+        let shown = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(pointer) = shown.ns_window() else { return };
+            let ns_window: &NSWindow = unsafe { &*pointer.cast() };
+            if !ns_window.isVisible() {
+                return;
+            }
+            eprintln!("probe {} step: {step}", now());
+            #[allow(unused_unsafe)]
+            unsafe { match step {
+                "ordered front" => ns_window.orderFrontRegardless(),
+                "out and in" => {
+                    ns_window.orderOut(None);
+                    ns_window.orderFrontRegardless();
+                }
+                "moved to this Space" => {
+                    let ours = ns_window.collectionBehavior();
+                    ns_window.setCollectionBehavior(Behaviour::MoveToActiveSpace | Behaviour::FullScreenAuxiliary);
+                    ns_window.orderFrontRegardless();
+                    ns_window.setCollectionBehavior(ours);
+                }
+                _ => {}
+            } }
+        });
+    }
+
+    pub fn watch_spaces(window: &tauri::WebviewWindow) {
         use objc2::{msg_send, runtime::AnyObject};
-        let changed = block2::RcBlock::new(|_: *mut AnyObject| {
+        let window = window.clone();
+        let changed = block2::RcBlock::new(move |_: *mut AnyObject| {
             let at = now();
             SPACE_CHANGED.store(at, Ordering::SeqCst);
             eprintln!("probe {at} the Space in view changed");
+            let window = window.clone();
+            std::thread::spawn(move || {
+                for (wait, step) in [(100, "left alone"), (2900, "ordered front"), (2500, "out and in"), (2500, "moved to this Space")] {
+                    std::thread::sleep(std::time::Duration::from_millis(wait));
+                    if SPACE_CHANGED.load(Ordering::SeqCst) != at {
+                        return; // changed again: that change has a round of its own
+                    }
+                    try_step(&window, step);
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    self::window(&window, &format!("0.5 s after: {step}"));
+                }
+            });
         });
         let name = objc2_foundation::NSString::from_str("NSWorkspaceActiveSpaceDidChangeNotification");
         unsafe {
