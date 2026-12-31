@@ -2899,7 +2899,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("good.bin"), b"good").unwrap();
         fs::write(dir.join("bad.bin"), b"evil").unwrap();
-        let good = Box::leak(sha256_file(&dir.join("good.bin"), &AtomicBool::new(false)).unwrap().into_boxed_str());
+        let good: &'static str = Box::leak(sha256_file(&dir.join("good.bin"), &AtomicBool::new(false)).unwrap().into_boxed_str());
         let table = [
             ModelFile { path: "good.bin", bytes: 4, sha256: good },
             ModelFile { path: "bad.bin", bytes: 4, sha256: good },
