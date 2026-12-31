@@ -411,12 +411,7 @@ impl SessionManager {
     }
 
     pub fn should_poll_activity(&self) -> bool {
-        self.current.as_ref().is_some_and(|session| {
-            matches!(
-                session.status,
-                SessionStatus::Active | SessionStatus::Snoozed
-            )
-        })
+        self.current.as_ref().is_some_and(Session::is_recording)
     }
 
     pub fn has_current(&self) -> bool {
