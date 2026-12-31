@@ -1,5 +1,6 @@
 // The timer window's own page, on main.ts itself: one session after another, with and without a
 // look at the app in between. The page and the backend are stand-ins (load-screens.mjs).
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
@@ -45,12 +46,24 @@ async function look(session) {
   await main.refreshSnapshotNow();
   await wait(20);
 }
+async function wanted(began) {
+  asked.length = 0;
+  await pushes["session-start"]({ event: "session-start", id: 0, payload: began });
+  await wait(20);
+}
 /** One session ends, which takes the window down, and the next starts before the page looks. */
 async function next(session) {
-  asked.length = 0;
   current = session;
-  await pushes["session-start"]({ event: "session-start", id: 0, payload: null });
-  await wait(20);
+  await wanted(true);
+}
+/** The timer is turned off in Settings, and on again, in the middle of a session. */
+async function offAndOn(looksBetween) {
+  if (looksBetween) {
+    settings.status_window_enabled = false;
+    await look(current);
+    settings.status_window_enabled = true;
+  }
+  await wanted(false);
 }
 
 // Without History every session has the id 0.
@@ -102,3 +115,33 @@ for (const [history, first, second] of [["History on", 7, 8], ["History off", 0,
     }
   });
 }
+
+for (const looksBetween of [true, false]) {
+  const how = looksBetween ? "" : ", both before the page looks";
+
+  test(`a closed card stays closed when the timer is turned off and on${how}`, async () => {
+    await look(null);
+    await look(running(7, onVideos(true)));
+    await overlay.overlayAction("dismiss-distraction");
+    await wait(20);
+    await offAndOn(looksBetween);
+    assert.equal(asked.at(-1), "timer");
+    assert.doesNotMatch(dom.app.innerHTML, /You opened Videos/);
+  });
+
+  test(`a closed Round 1 done card stays closed when the timer is turned off and on${how}`, async () => {
+    await look(null);
+    await look(running(7, roundOver));
+    await overlay.overlayAction("dismiss-moment");
+    await wait(20);
+    await offAndOn(looksBetween);
+    assert.equal(asked.at(-1), "timer");
+    assert.doesNotMatch(dom.app.innerHTML, /Round 1 done/);
+  });
+}
+
+test("the app says which of the two it is: a session began, or the timer was turned on", () => {
+  const rust = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
+  const sent = (name) => rust.slice(rust.indexOf(`fn ${name}(`)).match(/emit\(SESSION_START_EVENT, (\w+)\)/)[1];
+  assert.deepEqual([sent("start_session"), sent("set_status_window_enabled")], ["began", "false"]);
+});
