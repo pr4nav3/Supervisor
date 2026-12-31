@@ -22,9 +22,8 @@ concurrency:
   group: mac-app-${{ github.sha }}
 
 # The driver is tried on a pretend Mac first, so a mistake in it costs no Mac. Each app is built
-# once per processor and driven by this branch's one driver. The card comes first on Apple silicon,
-# of which GitHub is short; what can wait is built after it. At most four Macs at once: the
-# account gets five, and main's own checks need one.
+# once per processor and driven by this branch's one driver. At most two Macs at once: GitHub
+# is short of them, the account gets five, and main's own checks need one.
 jobs:
   pretend:
     runs-on: ubuntu-latest
@@ -42,8 +41,10 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # main with the card made as a panel (mac-card)
-          - { app: card, commit: 606b5fd8c402d9c1674119c10e366b4342720253 }
+          # mac-fixed saying when each part of the start is in, with a switch for the 50 ms timer
+          - { app: timed, commit: 6e8c943821c232e5620859120b27b6ebc31d74f2 }
+          # mac-card saying what macOS makes of the timer window at each change of Space
+          - { app: spaces, commit: 3ca5a4bc60b3ae17fa2cd75b0c6a78c7b733067c }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -88,8 +89,13 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26, app: card, accessibility: granted, scenarios: card_buttons live_bar card_buttons card_leaves_all card_reached timer_in_use card_over_full_screen sites corner_timer after_sleep quits_clean }
-          - { os: macos-15, app: card, accessibility: granted, scenarios: card_buttons live_bar card_buttons card_leaves_all card_reached timer_in_use card_over_full_screen sites corner_timer after_sleep quits_clean }
+          # The same drive on four Macs: some fall back at every start and some at none.
+          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch starts, copy: -1 }
+          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch starts, copy: -2 }
+          - { os: macos-26, app: spaces, accessibility: granted, scenarios: safari_at_once }
+          - { os: macos-15, app: spaces, accessibility: granted, scenarios: safari_at_once }
+          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch starts, copy: -3 }
+          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch starts, copy: -4 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps: &drive
@@ -110,73 +116,9 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: drive-${{ matrix.os }}-${{ matrix.app }}-${{ matrix.accessibility }}
+          name: drive-${{ matrix.os }}-${{ matrix.app }}-${{ matrix.accessibility }}${{ matrix.copy }}
           path: |
             ${{ runner.temp }}/out
             !${{ runner.temp }}/out/look
             !${{ runner.temp }}/out/Neutral.app
           retention-days: 14
-
-  build-apple-more:
-    needs: drive-apple
-    if: ${{ !cancelled() && needs.drive-apple.result != 'skipped' }}
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          # mac-fixed saying when each part of the start is in
-          - { app: timed, commit: 85718be18561bedb2f067176173123e22d414d44 }
-          # mac-fixed without the 50 ms timer at launch, and with it, to compare
-          - { app: nofix, commit: 1460c9bf0930ca2f56f1a974f91c235d13ea39cf }
-          - { app: after, commit: f41476e56571c833e45ed8cb178f3459568c126a }
-          # mac-card saying what macOS makes of the timer window at each change of Space
-          - { app: spaces, commit: 3ca5a4bc60b3ae17fa2cd75b0c6a78c7b733067c }
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps: *build
-
-  drive-apple-more:
-    needs: build-apple-more
-    if: ${{ !cancelled() && needs.build-apple-more.result != 'skipped' }}
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch }
-          - { os: macos-26, app: nofix, accessibility: granted, scenarios: launch first_moments }
-          - { os: macos-26, app: after, accessibility: granted, scenarios: launch first_moments }
-          - { os: macos-26, app: spaces, accessibility: granted, scenarios: safari_at_once }
-          - { os: macos-15, app: spaces, accessibility: granted, scenarios: safari_at_once }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 80
-    steps: *drive
-
-  build-intel:
-    needs: pretend
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { app: card, commit: 606b5fd8c402d9c1674119c10e366b4342720253 }
-          - { app: spaces, commit: 3ca5a4bc60b3ae17fa2cd75b0c6a78c7b733067c }
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    steps: *build
-
-  drive-intel:
-    needs: build-intel
-    if: ${{ !cancelled() && needs.build-intel.result != 'skipped' }}
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: card_buttons live_bar card_buttons corner_timer }
-          # Where the session begun just before full screen lost its timer and card.
-          - { os: macos-15-intel, app: spaces, accessibility: granted, scenarios: safari_at_once sites }
-          - { os: macos-26-intel, app: card, accessibility: granted, scenarios: card_buttons live_bar card_buttons }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 80
-    steps: *drive
