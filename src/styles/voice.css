@@ -244,12 +244,19 @@ button.personality-more:active {
   font-weight: 650;
 }
 
-/* Each card is as tall as its lines; a short one does not stretch to its neighbour. */
+/* Each card is as tall as its lines; a short one does not stretch to its neighbour. Not a grid: in
+   WebKit its rows keep their old heights when the window gets narrower, and the cards ran into
+   each other. */
 .moment-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 12px;
+}
+
+.moment-card {
+  flex: 1 1 40%;
+  min-width: 0;
 }
 
 .clips-card {
