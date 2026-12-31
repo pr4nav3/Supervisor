@@ -35,7 +35,7 @@ jobs:
       - run: python3 scripts/mac-drive/pretend.py
 
   build-apple:
-    # Intel only: one Mac is enough for the timer's words.
+    # Intel only: that is where the keyboard did not seem to reach the card.
     if: false
     needs: pretend
     strategy:
@@ -91,7 +91,8 @@ jobs:
           - { os: macos-26, app: main, accessibility: granted, scenarios: quick_restart timer_switch comes_along }
           - { os: macos-15, app: main, accessibility: granted, scenarios: quick_restart timer_switch comes_along }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 80
+    # Every scenario in one go takes under two hours.
+    timeout-minutes: 150
     steps: &drive
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -123,9 +124,8 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          # mac-timer-permission, and main without it
-          - { app: timer, commit: eed3ed55aa1a40c53eb6ade1cf881aa302551044 }
-          - { app: main, commit: b6e78780bfecd41a33143c15be06ce68bf55ae99 }
+          # main
+          - { app: main, commit: be3360f792baaadd601c30daddfb9d16cade5ff7 }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *build
@@ -137,9 +137,9 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { os: macos-15-intel, app: timer, accessibility: missing, scenarios: unseen_site }
-          # The same without the change has to fail over a website.
-          - { os: macos-15-intel, app: main, accessibility: missing, scenarios: unseen_site }
+          # The way to the card without a mouse, twelve times.
+          - { os: macos-15-intel, app: main, accessibility: granted, scenarios: keyboard_to_the_card }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 80
+    # Every scenario in one go takes under two hours.
+    timeout-minutes: 150
     steps: *drive
