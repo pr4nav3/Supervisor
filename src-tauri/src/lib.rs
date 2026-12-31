@@ -793,11 +793,9 @@ fn sync_session_webcam(app: &AppHandle) {
         let sessions = sessions(&state);
         (sessions.wants_webcam(), sessions.settings())
     };
-    let gpu = settings.webcam_gpu;
-    let camera = settings.webcam_camera;
     let webcam = &state.webcam;
     // GPU mode that failed once this run would fail again every 30 s; CPU always works.
-    let gpu = gpu && !webcam.gpu_failed();
+    let gpu = settings.webcam_gpu && !webcam.gpu_failed();
     if wants && webcam.is_stalled() {
         // Frozen, not crashed: kill it so the next tick starts a fresh one.
         eprintln!("webcam: worker sent nothing for a while; restarting it");
@@ -809,7 +807,7 @@ fn sync_session_webcam(app: &AppHandle) {
             let app = app.clone();
             std::thread::spawn(move || {
                 let state = app.state::<AppState>();
-                if let Err(error) = webcam::start_worker(app.clone(), &state.webcam, gpu, camera, false) {
+                if let Err(error) = webcam::start_worker(app.clone(), &state.webcam, gpu, settings.webcam_camera, false) {
                     eprintln!("webcam: {error}");
                     webcam::report_error(&app, error);
                 }
