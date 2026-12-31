@@ -22,6 +22,7 @@
   --sv-soft-white: #fff7df;
   --sv-grid-line: rgba(16, 16, 16, 0.1);
   --border: 2px solid var(--sv-border);
+  --grid: linear-gradient(var(--sv-grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--sv-grid-line) 1px, transparent 1px);
   --font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* The app's one curve for things that arrive: out, no overshoot. */
@@ -64,9 +65,7 @@ body {
   margin: 0;
   color: var(--sv-ink);
   background-color: var(--sv-canvas);
-  background-image:
-    linear-gradient(var(--sv-grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--sv-grid-line) 1px, transparent 1px);
+  background-image: var(--grid);
   background-size: 18px 18px;
   font-family: var(--font-sans);
   line-height: 1.4;
@@ -369,7 +368,7 @@ button.orb:active .orb-core {
 .shell { width: min(100%, 1180px); margin: 0 auto; padding: 0 24px; }
   /* the top bar is a piece of the canvas itself: the page's grid is pinned to the window, the
      bar draws the same grid, and a soft edge under it is where passing things fade out */
-  header { position: fixed; top: 0; left: 0; right: 0; z-index: 40; background: var(--sv-canvas); background-image: linear-gradient(var(--sv-grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--sv-grid-line) 1px, transparent 1px); background-size: 18px 18px; background-position: 0 var(--sy, 0px); }
+  header { position: fixed; top: 0; left: 0; right: 0; z-index: 40; background: var(--sv-canvas); background-image: var(--grid); background-size: 18px 18px; background-position: 0 var(--sy, 0px); }
   /* a short soft edge: things disappear at the bar's line, with the cut just taken off */
   header::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 18px; background: inherit; -webkit-mask-image: linear-gradient(#000, transparent); mask-image: linear-gradient(#000, transparent); pointer-events: none; }
   header .shell { display: flex; align-items: center; justify-content: space-between; height: 72px; }
@@ -434,7 +433,7 @@ button.orb:active .orb-core {
   .face .tile { padding: 8px; background: #fff7df; color: #141410; cursor: help; transition: transform 120ms ease-out, box-shadow 120ms ease-out; }
   .face .tile strong { font: 750 1.05rem/1.1 var(--font-sans); letter-spacing: -0.02em; white-space: nowrap; }
   /* the status window's frame, for the card that has buttons under it */
-  .win { display: grid; gap: 8px; padding: 8px; border: var(--border); border-radius: 7px; background-color: var(--sv-canvas); background-image: linear-gradient(var(--sv-grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--sv-grid-line) 1px, transparent 1px); background-size: 18px 18px; box-shadow: 4px 4px 0 var(--sv-shadow-color); }
+  .win { display: grid; gap: 8px; padding: 8px; border: var(--border); border-radius: 7px; background-color: var(--sv-canvas); background-image: var(--grid); background-size: 18px 18px; box-shadow: 4px 4px 0 var(--sv-shadow-color); }
   .win .actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
   .win .actions[hidden], .win .actions .btn[hidden] { display: none; }
   .win .actions .btn { min-height: 34px; font-size: 0.68rem; }
