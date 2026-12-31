@@ -1,8 +1,6 @@
 # Testing branch only, never merged: does the hand change under the pointer, and do the words light up? Before today, now, and with an idea.
 name: site-turn
-on:
-  push:
-    branches: [test-site-pictures]
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
