@@ -1391,7 +1391,7 @@ fn show_animation(window: &tauri::WebviewWindow, on: bool) {
         let disabled = i32::from(!on);
         unsafe {
             let _ = DwmSetWindowAttribute(
-                windows::Win32::Foundation::HWND(handle.0 as *mut _),
+                handle,
                 DWMWA_TRANSITIONS_FORCEDISABLED,
                 &disabled as *const i32 as *const _,
                 std::mem::size_of::<i32>() as u32,
@@ -1699,7 +1699,7 @@ fn cloak(window: &tauri::WebviewWindow, on: bool) {
         let value = i32::from(on);
         unsafe {
             let _ = DwmSetWindowAttribute(
-                windows::Win32::Foundation::HWND(handle.0 as *mut _),
+                handle,
                 DWMWA_CLOAK,
                 &value as *const i32 as *const _,
                 std::mem::size_of::<i32>() as u32,
@@ -1715,17 +1715,15 @@ fn cloak(window: &tauri::WebviewWindow, on: bool) {
 /// would cover the card: it is put on top again, without taking activation.
 #[cfg(windows)]
 fn bring_card_forward(window: &tauri::WebviewWindow) {
-    use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
     use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     };
 
-    let Ok(handle) = window.hwnd() else {
+    let Ok(hwnd) = window.hwnd() else {
         return;
     };
-    let hwnd = HWND(handle.0 as *mut _);
     unsafe {
         if let Ok(manager) = CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) {
             let here = manager.IsWindowOnCurrentVirtualDesktop(hwnd).map(|on| on.as_bool()).unwrap_or(true);
@@ -1874,9 +1872,9 @@ fn move_and_resize(
     page: tauri::PhysicalSize<u32>,
     center: bool,
 ) -> Result<(), String> {
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
-    let hwnd = HWND(window.hwnd().map_err(|error| error.to_string())?.0 as *mut _);
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     let mut rect = RECT::default();
     unsafe { GetWindowRect(hwnd, &mut rect) }.map_err(|error| error.to_string())?;
     let inner = window.inner_size().map_err(|error| error.to_string())?;
@@ -1919,9 +1917,9 @@ fn visible_frame(window: &tauri::WebviewWindow) -> Option<FrameEdges> {
     }
     #[cfg(windows)]
     {
-        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::Foundation::RECT;
         use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
-        let hwnd = HWND(window.hwnd().ok()?.0 as *mut _);
+        let hwnd = window.hwnd().ok()?;
         let mut rect = RECT::default();
         let dwm = unsafe {
             DwmGetWindowAttribute(
