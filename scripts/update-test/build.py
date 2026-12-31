@@ -40,20 +40,20 @@ config["plugins"]["updater"] |= {
 }
 path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
-if bundle == "app":
-    # A Mac's webview has no debugging port, so drive.py steers the app through the hook debug
-    # builds have. Only that hook changes; the updater refuses to run in a debug build.
-    source = ROOT / "src-tauri/src/lib.rs"
-    text = source.read_text(encoding="utf-8")
-    for old, new in [
-        ("#[cfg(debug_assertions)]\nfn start_automation", "fn start_automation"),
-        ("#[cfg(debug_assertions)]\n            start_automation(", "start_automation("),
-        ("        .filter(|_| cfg!(debug_assertions))\n", ""),
-    ]:
-        if text.count(old) != 1:
-            sys.exit(f"lib.rs has changed; not found once: {old!r}")
-        text = text.replace(old, new)
-    source.write_text(text, encoding="utf-8")
+# drive.py steers the app through the hook debug builds have: a Mac's webview has no debugging
+# port, and WebView2 ignored one on the runner. Only that hook changes; the updater refuses to
+# run in a debug build.
+source = ROOT / "src-tauri/src/lib.rs"
+text = source.read_text(encoding="utf-8")
+for old, new in [
+    ("#[cfg(debug_assertions)]\nfn start_automation", "fn start_automation"),
+    ("#[cfg(debug_assertions)]\n            start_automation(", "start_automation("),
+    ("        .filter(|_| cfg!(debug_assertions))\n", ""),
+]:
+    if text.count(old) != 1:
+        sys.exit(f"lib.rs has changed; not found once: {old!r}")
+    text = text.replace(old, new)
+source.write_text(text, encoding="utf-8")
 
 (ROOT / "build/webcam").mkdir(parents=True, exist_ok=True)
 built = ROOT / "src-tauri/target/release/bundle"

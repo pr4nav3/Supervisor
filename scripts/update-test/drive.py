@@ -12,7 +12,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
     sys.exit("only on a GitHub-hosted machine")
 WINDOWS = sys.platform == "win32"
-HERE = pathlib.Path(__file__).resolve().parent
 NAME, IDENTIFIER = "Supervisor Updater Test", "app.supervisor.updatertest"
 built, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 hook = out / "hook"
@@ -22,7 +21,6 @@ if WINDOWS:
     EXE = APP / "supervisor.exe"
     WORKER = APP / "webcam/version.txt"
     DATA = pathlib.Path(os.environ["APPDATA"]) / IDENTIFIER
-    PORT = "--remote-debugging-port=9377"
 else:
     APP = pathlib.Path("/Applications") / f"{NAME}.app"
     EXE = APP / "Contents/MacOS/supervisor"
@@ -82,12 +80,7 @@ def app_log():
 
 
 def js(body, timeout=20):
-    """Runs `body` in the main page: over the debugging port on Windows, the app's hook on a Mac."""
-    if WINDOWS:
-        done = subprocess.run(["node", str(HERE / "cdp.mjs"), "eval", f"return JSON.stringify({{ok: await (async () => {{{body}}})()}})"], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
-        if not done.stdout.startswith('{"ok"') and done.stdout.strip() != "{}":
-            raise RuntimeError((done.stdout + done.stderr).strip()[:300])
-        return json.loads(done.stdout).get("ok")
+    """Runs `body` in the main page through the app's own hook (see build.py)."""
     (hook / "result.json").unlink(missing_ok=True)
     (hook / "part").write_text("const inv = window.__TAURI_INTERNALS__.invoke;\n" + body + "\n", encoding="utf-8")
     (hook / "part").replace(hook / "cmd.js")
@@ -110,7 +103,7 @@ def wait(what, ready, seconds):
             value = ready()
             if value:
                 return value
-        except (RuntimeError, TimeoutError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
             last = error
         time.sleep(0.3)
     log("not within", seconds, "s:", what, last or "")
@@ -120,7 +113,7 @@ def wait(what, ready, seconds):
 def picture(name):
     try:
         if WINDOWS:
-            subprocess.run(["node", str(HERE / "cdp.mjs"), "shot", str(out / f"{name}.png")], timeout=30)
+            shell("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('" + str(out / f"{name}.png") + "')")
         else:
             subprocess.run(["screencapture", "-x", str(out / f"{name}.png")], timeout=30)
     except subprocess.SubprocessError as error:
@@ -147,23 +140,21 @@ started = []
 
 def explain():
     """Why a page can't be reached: what runs, what it was started with, and the screen."""
+    picture("desktop")
     log("exit codes of what this script started (None: still running):", [process.poll() for process in started])
     log("the app's folder:", [str(path.relative_to(DATA)) for path in list(DATA.rglob("*"))[:30]])
     if WINDOWS:
-        log(shell("Get-CimInstance Win32_Process | Where-Object Name -match 'supervisor|msedgewebview2|setup|installer|WerFault' | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)\".Substring(0, [Math]::Min(700, \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)\".Length)) }"))
-        log(shell("Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 9377,8779 | Format-Table -HideTableHeaders LocalAddress,LocalPort,OwningProcess"))
+        log(shell("Get-CimInstance Win32_Process | Where-Object Name -match 'supervisor|setup|installer|WerFault' | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)\".Substring(0, [Math]::Min(700, \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)\".Length)) }"))
         log(shell("Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2; StartTime=(Get-Date).AddMinutes(-15)} -MaxEvents 5 -ErrorAction SilentlyContinue | ForEach-Object Message"))
         log("WebView2:", shell("Get-ItemProperty 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue | ForEach-Object pv").strip() or "not installed for the machine")
-        shell("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('" + str(out / "desktop.png") + "')")
     else:
         log(subprocess.run(["ps", "-axo", "pid,ppid,command"], capture_output=True, text=True).stdout[-6000:])
-        picture("desktop")
 
 
 def launch():
     if WINDOWS:
         started.append(subprocess.Popen([str(EXE)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": PORT}))
+                         env={**os.environ, "SUPERVISOR_AUTOMATION": str(hook)}))
     else:
         subprocess.run(["open", str(APP), "--env", f"SUPERVISOR_AUTOMATION={hook}"], check=True, timeout=60)
 
@@ -227,8 +218,6 @@ def refused(what):
 
 def main():
     if WINDOWS:
-        # The app the installer starts gets the debugging port from here if not from its parent.
-        subprocess.run(["reg", "add", r"HKCU\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments", "/v", "supervisor.exe", "/t", "REG_SZ", "/d", PORT, "/f"], check=True)
         installer, = (built / "old").glob("*.exe")
         subprocess.run([str(installer), "/S"], check=True, timeout=300)
         wait("1.0.0 installed", EXE.exists, 60)
@@ -275,7 +264,9 @@ def main():
         signed = subprocess.run(["codesign", "--verify", "--deep", "--strict", str(APP)], capture_output=True, text=True)
         check("the new app's code signature is whole", signed.returncode == 0, signed.stderr.strip())
     if not wait("its page", lambda: js("return await inv('app_version')"), 60):
-        log("the page of the app the update started can't be reached; closing it and starting it again")
+        # The installer may start it without this script's environment, so without the hook.
+        log("the app the update started has no hook; closing it and starting it again to ask it")
+        picture("started-by-the-update")
         subprocess.run([str(EXE), "--quit"], timeout=60)
         wait("closed", lambda: not running(), 30)
         launch()
