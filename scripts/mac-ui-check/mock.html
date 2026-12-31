@@ -19,6 +19,7 @@
       const liveElapsed = Number(q.get("elapsed") || 700);
       const liveReport = () => { const at = [[0,400,"focused"],[400,70,"distracted"],[470,130,"focused"],[600,40,"idle"],[640,45,"distracted"]].filter(([o]) => o < liveElapsed); return {...report(hist[0]), id: 1, spans: at.map(([o,len,state]) => ({started_offset_seconds:o, seconds:Math.min(len, liveElapsed-o), kind:"app", activity_key:"x", label:"x", state}))}; };
       const fire = (event, payload) => (listeners[event] || []).forEach(id => window[`_${id}`]?.({event, id: 0, payload}));
+      window.__fire = fire; // for the states: an event from the app's own side, such as Quit
       const pad = n => String(n).padStart(2, "0");
       const key = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
       // A day key is local; new Date("2026-11-16") would be UTC midnight, the evening before west of Greenwich.
