@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
 import { cardLineComing, formatHours } from "../core/format";
-import { app, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
+import { afterPointer, app, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
@@ -99,12 +99,18 @@ export function overlayVoiceArrived(news: NudgeVoice): void {
     render();
     return;
   }
-  const row = document.querySelector(".interrupt-voice");
-  if (!row || !cardVoice.voice || news.moment !== cardVoice.voice.moment || !news.line) {
+  if (!document.querySelector(".interrupt-voice") || !cardVoice.voice || news.moment !== cardVoice.voice.moment || !news.line) {
     return;
   }
   cardVoice.voice = news;
-  row.outerHTML = renderVoiceRow(news, cardVoice.lines).trim();
+  afterPointer(drawVoiceRow);
+}
+
+function drawVoiceRow(): void {
+  const row = document.querySelector(".interrupt-voice");
+  if (row && cardVoice.voice) {
+    row.outerHTML = renderVoiceRow(cardVoice.voice, cardVoice.lines).trim();
+  }
 }
 
 function renderCornerOverlay(current: CurrentSession | null): string {
@@ -349,11 +355,27 @@ function closeCard(): void {
   overlayMoreOpen = false;
 }
 
+/** The app took the window down before and wants it back, so the page asks for it again. */
+export function windowWanted(sessionBegan: boolean): void {
+  lastOverlayFit = "";
+  if (sessionBegan) {
+    forgetSession();
+  }
+}
+
+/** Nothing carries into the next session: not the card, the open More menu, a Back to my task or
+ *  a Got it (without History every session has the id 0). */
+function forgetSession(): void {
+  overlayMoreOpen = false;
+  distractionDismissedFor = "";
+  momentKey = "";
+  momentDismissed = "";
+  clearLatch();
+}
+
 function updateDistractionLatch(current: CurrentSession | null): void {
   if (!current) {
-    // Nothing carries into the next session: not the open More menu, not a Back to my task.
-    overlayMoreOpen = false;
-    distractionDismissedFor = "";
+    forgetSession();
   }
   if (!current || current.status !== "active") {
     clearLatch();

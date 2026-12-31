@@ -7,7 +7,7 @@ use crate::website;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 const SCHEMA_VERSION: i32 = 16;
@@ -19,6 +19,8 @@ const KNOWN_WORK_KEY: &str = "review.known_work";
 /// What a repair has to tell the user. Kept in the repaired file until they dismiss it, so an
 /// app that stops right after the repair still says so at the next launch.
 const RESET_KEY: &str = "storage.reset";
+/// The version that ran last.
+const LAST_VERSION_KEY: &str = "app.last_version";
 
 /// How long a `session` row's timer actually ran. Sessions that never closed cleanly have no
 /// timer value; their tracked span time is the best record of how long they ran.
@@ -37,6 +39,8 @@ pub struct SessionStorage {
     identity_labels: RefCell<HashMap<String, (String, String)>>,
     /// Seconds of timeline holes filled at close. The recorder should keep this at zero.
     repaired_seconds: std::cell::Cell<u64>,
+    /// The file was in use before this run opened it.
+    had_data: bool,
 }
 
 /// What the user must be told about history storage for this run. Each `reason` is a short
@@ -568,7 +572,7 @@ impl SessionStorage {
     }
 
     fn from_connection(conn: Connection, check: bool) -> Result<Self, String> {
-        let storage = Self {
+        let mut storage = Self {
             conn,
             failure: RefCell::new(None),
             site_names: RefCell::default(),
@@ -577,8 +581,10 @@ impl SessionStorage {
             app_keys: RefCell::default(),
             identity_labels: RefCell::default(),
             repaired_seconds: std::cell::Cell::new(0),
+            had_data: false,
         };
         storage.apply_pragmas(check)?;
+        storage.had_data = storage.schema_version()? > 0;
         storage.migrate()?;
         storage.load_names("site_name", &storage.site_names)?;
         storage.load_names("app_name", &storage.app_names)?;
@@ -845,11 +851,12 @@ impl SessionStorage {
         self.failure.take();
     }
 
+    fn schema_version(&self) -> Result<i32, String> {
+        self.conn.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(|error| error.to_string())
+    }
+
     fn migrate(&self) -> Result<(), String> {
-        let version: i32 = self
-            .conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(|error| error.to_string())?;
+        let version = self.schema_version()?;
         let has_sessions = || self.conn
             .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'session'", [], |row| row.get::<_, i64>(0))
             .map(|count| count > 0)
@@ -1020,6 +1027,18 @@ impl SessionStorage {
             .optional().map_err(|error| error.to_string())
     }
 
+    /// Notes which version runs, and says whether this is its first start over an older one's
+    /// data. Versions from before this was noted count as older. A failure is a no: said yes
+    /// without being noted, it would be yes at every start.
+    pub fn first_start_after_update(&self, version: &str) -> bool {
+        match self.setting(LAST_VERSION_KEY) {
+            Ok(last) if last.as_deref() != Some(version) => {
+                self.set_setting(LAST_VERSION_KEY, version).is_ok() && (last.is_some() || self.had_data)
+            }
+            _ => false,
+        }
+    }
+
     /// A saved value kept as JSON. One that can't be read is an error once: it moves to
     /// `<key>.unreadable`, where no save writes over it, and the next read starts afresh.
     fn json_setting<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> Result<T, String> {
@@ -1084,6 +1103,25 @@ impl SessionStorage {
 
     pub fn load_phrase_library(&self) -> Result<StoredPhraseLibrary, String> {
         clean_phrase_library(self.json_setting(PHRASE_LIBRARY_KEY)?)
+    }
+
+    /// The bundled lines whose words the user changed. A line only moved to another moment or
+    /// personality still says what it came with. `None` when the saved lines can't be read; the
+    /// page's own read is the one that says so, and nothing is set aside here.
+    pub fn rewritten_lines(&self) -> Option<BTreeSet<String>> {
+        #[derive(Deserialize)]
+        struct Bundled {
+            phrases: Vec<StoredPhrase>,
+        }
+        let bundled: Bundled = serde_json::from_str(include_str!("../../scripts/starter_lines.json")).ok()?;
+        let saved = match self.setting(PHRASE_LIBRARY_KEY).ok()? {
+            Some(text) => Some(text),
+            // The page may have read them first.
+            None => self.setting(&format!("{PHRASE_LIBRARY_KEY}.unreadable")).ok()?,
+        };
+        let library: StoredPhraseLibrary = saved.map_or(Ok(Default::default()), |text| serde_json::from_str(&text)).ok()?;
+        let rewritten = |line: &StoredPhrase| bundled.phrases.iter().any(|item| item.id == line.id && item.text != line.text);
+        Some(library.phrase_overrides.into_iter().filter(rewritten).map(|line| line.id).collect())
     }
 
     pub fn save_phrase_library(
@@ -1816,7 +1854,7 @@ impl SessionStorage {
     fn copy_each_session(&self) -> rusqlite::Result<SessionsKept> {
         // A damaged page ends a read, so the ids come from both ends of the table, and from
         // the timelines for those in between.
-        let mut ids = std::collections::BTreeSet::new();
+        let mut ids = BTreeSet::new();
         for query in [
             "SELECT id FROM old.session NOT INDEXED ORDER BY id",
             "SELECT id FROM old.session NOT INDEXED ORDER BY id DESC",
@@ -3603,6 +3641,27 @@ mod tests {
     }
 
     #[test]
+    fn only_a_line_with_other_words_counts_as_rewritten() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        assert_eq!(storage.rewritten_lines(), Some(BTreeSet::new()), "nothing saved yet");
+        let library: StoredPhraseLibrary = serde_json::from_str(
+            r#"{"phrase_overrides":[
+                {"id":"gentle_come_on_back","tone":"gentle","moment":"nudge","text":"Back to your essay."},
+                {"id":"gentle_itll_keep","tone":"mom","moment":"phone","text":"Leave that for later, it'll keep."},
+                {"id":"a_line_no_longer_bundled","tone":"mom","moment":"nudge","text":"Still here."}
+            ]}"#,
+        ).unwrap();
+        storage.save_phrase_library(library).expect("save");
+        assert_eq!(storage.rewritten_lines(), Some(BTreeSet::from(["gentle_come_on_back".to_string()])));
+
+        // Lines that can't be read are not taken for none, whoever reads them first.
+        storage.set_setting(PHRASE_LIBRARY_KEY, "{\"phrase_overrides\":[{").unwrap();
+        assert_eq!(storage.rewritten_lines(), None);
+        assert!(storage.load_phrase_library().is_err(), "the page still hears about it");
+        assert_eq!(storage.rewritten_lines(), None);
+    }
+
+    #[test]
     fn names_that_cannot_be_read_are_not_taken_for_none() {
         let storage = SessionStorage::open_in_memory().expect("open db");
         storage.set_setting(RULE_NAMES_KEY, "{\"website:x.com\":").unwrap();
@@ -3693,6 +3752,30 @@ mod tests {
             .expect("insert");
         storage.close_session(id, "2020-01-06T12:10:00Z", "stopped", 600).expect("close");
         assert!(storage.get_trends().expect("trends").has_earlier);
+    }
+
+    #[test]
+    fn only_the_first_start_of_a_new_version_follows_an_update() {
+        let path = std::env::temp_dir().join(format!("supervisor-last-version-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let start = |version: &str| SessionStorage::open(&path).unwrap().0.first_start_after_update(version);
+        assert!(!start("1.1.0"), "a first install");
+        assert!(!start("1.1.0"), "its next start");
+        assert!(start("1.2.0"), "an update");
+        assert!(!start("1.2.0"), "the start after that");
+
+        // The published version notes nothing.
+        SessionStorage::open(&path).unwrap().0.conn
+            .execute("DELETE FROM setting WHERE key = ?1", [LAST_VERSION_KEY]).unwrap();
+        assert!(start("1.2.0"), "an update from it");
+        assert!(!start("1.2.0"));
+
+        // It can't be noted: not an update, or every start would be one.
+        let (storage, _) = SessionStorage::open(&path).unwrap();
+        storage.conn.execute_batch("PRAGMA query_only = ON").unwrap();
+        assert!(!storage.first_start_after_update("1.3.0"));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

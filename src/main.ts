@@ -6,7 +6,7 @@ import type {
   SessionSummary, StorageNotice, Strictness, Tab, WebcamFrame,
 } from "./core/types";
 import { dayKey } from "./core/format";
-import { app, appView, composing, errorText, escapeHtml, showFeedback, showProblem } from "./core/dom";
+import { afterPointer, app, appView, composing, errorText, escapeHtml, showFeedback, showProblem } from "./core/dom";
 import {
   activeTab, clearLastError, draft, history, knownHistoryIds, lastError, setActiveTab, setAppNames,
   setHistory, setLastError, setLastSessionId, setSiteNames,
@@ -25,7 +25,7 @@ import {
 } from "./screens/webcam";
 import {
   distractionDismissedFor, distractionIsActive, distractionLatchKey, overlayAction, overlayMayDraw,
-  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement,
+  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement, windowWanted,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -147,9 +147,11 @@ async function loadMainState(): Promise<void> {
   window.addEventListener("focus", () => {
     void refreshCaptureAccess();
     // Idle, nothing polls: a window left open overnight still shows yesterday.
-    if (!editorIsOpen() && !typingInField() && viewKey() !== paintedViewKey) {
-      render();
-    }
+    afterPointer(() => {
+      if (!editorIsOpen() && !typingInField() && viewKey() !== paintedViewKey) {
+        render();
+      }
+    });
   });
   // A practice the app closed on: never offered as a report, ended and removed now.
   const stalePractice = Number(localStorage.getItem(PRACTICE_KEY) ?? "0");
@@ -240,9 +242,15 @@ async function init(): Promise<void> {
   if (appView === "overlay") {
     // A card due while this window is hidden: its own 1 s timer is throttled, the push is not.
     // Idle, this window doesn't poll: a session starting is a push too.
-    for (const name of ["session-start", "session-nudge", "session-moment"]) {
+    for (const name of ["session-nudge", "session-moment"]) {
       await listen(name, () => refreshSnapshotNow());
     }
+    // It can come before this page has seen that the last session ended, or the timer turned off.
+    await listen<boolean>("session-start", ({ payload: began }) => {
+      windowWanted(began);
+      paintedViewKey = "";
+      return refreshSnapshotNow();
+    });
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
   }
   await refreshSnapshot();
@@ -386,18 +394,21 @@ export async function refreshSnapshotNow(): Promise<void> {
     setLastError(pollError);
   }
 
-  const webcamOpen = appView === "main" && activeTab === "settings" && settingsView === "webcam";
-  if (!webcamOpen) {
-    const current = snapshot?.current ?? null;
-    // While something is being edited or typed into, only paint in place. The rebuild
-    // waits for the next tick after the editor closes or the field loses focus.
-    if (editorIsOpen() || typingInField() || viewKey() === paintedViewKey) {
-      paintLive(current);
-    } else {
-      render();
-    }
-  }
+  afterPointer(drawReading);
   reconcilePolling();
+}
+
+function drawReading(): void {
+  if (appView === "main" && activeTab === "settings" && settingsView === "webcam") {
+    return;
+  }
+  // While something is being edited or typed into, only paint in place. The rebuild
+  // waits for the next tick after the editor closes or the field loses focus.
+  if (editorIsOpen() || typingInField() || viewKey() === paintedViewKey) {
+    paintLive(snapshot?.current ?? null);
+  } else {
+    render();
+  }
 }
 
 /** Escape closes what is on top, by the action of its own button where that does the same. */
@@ -514,7 +525,6 @@ function sessionViewKey(current: CurrentSession | null): string {
     current.supervisor_in_front ? 1 : 0,
     current.unreadable_browser ?? "",
     focus?.distracting ? 1 : 0,
-    focus?.should_nudge ? 1 : 0,
     focus?.interrupt ? 1 : 0,
     focus?.matched_rule?.value ?? "",
     focus?.activity.key ?? "",

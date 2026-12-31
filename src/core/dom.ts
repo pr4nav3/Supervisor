@@ -51,29 +51,49 @@ export function confirmModal(titleId: string, eyebrow: string, title: string, bo
       `);
 }
 
-/** Whether a mouse or pen is held down, so a rebuild can wait for its click. */
-let pointerHeld = false;
-window.addEventListener("pointerdown", () => (pointerHeld = true), true);
-window.addEventListener("pointerup", () => (pointerHeld = false), true);
-window.addEventListener("pointercancel", () => (pointerHeld = false), true);
+/** Whether the mouse, a pen or the space bar is held down: its click comes with the release. */
+let pressed = false;
+let pressTimer = 0;
+const waiting = new Set<() => void>();
+
+function press(): void {
+  pressed = true;
+  window.clearTimeout(pressTimer);
+  // A release can go unseen (the pointer left the window): nothing waits longer than this.
+  pressTimer = window.setTimeout(release, 5000);
+}
+
+function release(): void {
+  pressed = false;
+  window.clearTimeout(pressTimer);
+  // The click comes right behind the release; a new press already down keeps them waiting.
+  window.setTimeout(() => {
+    if (!pressed) {
+      const due = [...waiting];
+      waiting.clear();
+      due.forEach((paint) => paint());
+    }
+  });
+}
+
+window.addEventListener("pointerdown", (event) => !event.button && press(), true);
+window.addEventListener("pointerup", release, true);
+window.addEventListener("pointercancel", release, true);
+window.addEventListener("keydown", (event) => event.key === " " && press(), true);
+window.addEventListener("keyup", (event) => event.key === " " && release(), true);
+// Not in the capture phase: there it would also hear a field losing focus to the press itself.
+window.addEventListener("blur", release);
 
 /**
- * Runs `paint` now, or once the held pointer is released and its click has landed. A field's blur
- * fires on the press, so a rebuild it starts would replace the button before the release and
- * swallow the click.
+ * Runs `paint` now, or once what is held down is released and its click has landed: a button
+ * replaced between the press and the release gets no click.
  */
 export function afterPointer(paint: () => void): void {
-  if (!pointerHeld) {
+  if (pressed) {
+    waiting.add(paint);
+  } else {
     paint();
-    return;
   }
-  const release = () => {
-    window.removeEventListener("pointerup", release);
-    window.removeEventListener("pointercancel", release);
-    window.setTimeout(paint);
-  };
-  window.addEventListener("pointerup", release);
-  window.addEventListener("pointercancel", release);
 }
 
 export function showFeedback(message: string, durationMs = feedbackDuration(message)): void {

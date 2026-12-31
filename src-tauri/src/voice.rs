@@ -2,6 +2,7 @@ use crate::voice_runtime::{self, sha256_file, write_json, DownloadProgress, Down
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,6 +28,9 @@ const MIN_REQUIRED_RAM_BYTES: u64 = 7 * GIBIBYTE;
 // model spikes to 4.1 GB working set (5.4 GB commit) for a few seconds, which may page. So
 // 4 GiB free covers the resident model with a 1 GiB margin and lets that spike through.
 const MIN_AVAILABLE_RAM_BYTES: u64 = 4 * GIBIBYTE;
+// Measured 2026-12 on a 7 GB Mac: the engine peaks at 2.9 GB. With 3.6 GB to drop nothing was
+// swapped; with 1.9 GB the lines were made too, but slower and with 0.8 GB swapped.
+const MIN_DROPPABLE_RAM_BYTES: u64 = 3 * GIBIBYTE;
 // Model already resident: only refuse when the machine is nearly out of memory.
 const LOADED_WORKER_HEADROOM_BYTES: u64 = GIBIBYTE;
 const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -737,7 +741,14 @@ fn prepare_voice_folder(root: &Path, app: Option<&AppHandle>) {
     static PREPARED: std::sync::Once = std::sync::Once::new();
     PREPARED.call_once(|| {
         remove_generation_leftovers(root);
-        seed_starter_profiles(root, app);
+        let rewritten = match app {
+            Some(app) => crate::sessions(&app.state::<crate::AppState>())
+                .storage()
+                .ok()
+                .and_then(|storage| storage.rewritten_lines()),
+            None => Some(BTreeSet::new()),
+        };
+        seed_starter_profiles(root, app, rewritten.as_ref());
         // The asset scope was built at launch; on a first launch this folder did not exist
         // yet, and its lines were refused (403) until a restart.
         if let Some(app) = app {
@@ -1898,31 +1909,35 @@ fn clean_id(value: &str) -> Result<String, String> {
 
 fn system_info(root: &Path, worker_loaded: bool) -> VoiceSystemInfo {
     let total_ram_bytes = total_ram_bytes();
-    let available_ram_bytes = available_ram_bytes();
+    let (available_ram_bytes, need) = memory_gate(worker_loaded, available_ram_bytes(), droppable_ram_bytes());
     VoiceSystemInfo {
         total_ram_bytes,
         available_ram_bytes,
-        min_free_ram_bytes: required_ram_for_gate(worker_loaded),
+        min_free_ram_bytes: need,
         last_peak_ram_bytes: load_generation_budget(root).last_peak_ram_bytes,
-        has_enough_ram: ram_allows_job(available_ram_bytes, total_ram_bytes, worker_loaded)
+        has_enough_ram: ram_allows_job(available_ram_bytes, total_ram_bytes, need)
             .map(|ok| ok && macos_pressure_allows()),
     }
 }
 
-fn required_ram_for_gate(worker_loaded: bool) -> u64 {
+/// The free memory that decides whether a line may be made, and how much of it is needed.
+/// `droppable` is the Mac's better count, for the engine's start. `available` still decides where
+/// it is enough by itself, so no Mac that could make lines before that count is refused now.
+fn memory_gate(worker_loaded: bool, available: Option<u64>, droppable: Option<u64>) -> (Option<u64>, u64) {
     if worker_loaded {
-        LOADED_WORKER_HEADROOM_BYTES
+        (available, LOADED_WORKER_HEADROOM_BYTES)
+    } else if droppable.is_some() && available < Some(MIN_AVAILABLE_RAM_BYTES) {
+        (droppable, MIN_DROPPABLE_RAM_BYTES)
     } else {
-        MIN_AVAILABLE_RAM_BYTES
+        (available, MIN_AVAILABLE_RAM_BYTES)
     }
 }
 
 fn ram_allows_job(
     available_ram_bytes: Option<u64>,
     total_ram_bytes: Option<u64>,
-    worker_loaded: bool,
+    need: u64,
 ) -> Option<bool> {
-    let need = required_ram_for_gate(worker_loaded);
     let available_ok = available_ram_bytes.map(|bytes| bytes >= need)?;
     let machine_ok = total_ram_bytes
         .map(|bytes| bytes >= MIN_REQUIRED_RAM_BYTES)
@@ -1953,10 +1968,8 @@ fn ensure_generation_ram(worker_loaded: bool) -> Result<(), String> {
             "macOS is under memory pressure. Close other apps, then try again.".into(),
         );
     }
-    let available = available_ram_bytes();
-    let total = total_ram_bytes();
-    let need = required_ram_for_gate(worker_loaded);
-    match ram_allows_job(available, total, worker_loaded) {
+    let (available, need) = memory_gate(worker_loaded, available_ram_bytes(), droppable_ram_bytes());
+    match ram_allows_job(available, total_ram_bytes(), need) {
         Some(true) => Ok(()),
         Some(false) => Err(format!(
             "Not enough free memory to generate lines. Supervisor needs about {} and this computer has {} available. Close other apps and try again.",
@@ -2273,7 +2286,13 @@ fn available_disk_bytes(path: &Path) -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-use crate::macos::{available_disk_bytes, available_ram_bytes, total_ram_bytes};
+use crate::macos::{available_disk_bytes, available_ram_bytes, droppable_ram_bytes, total_ram_bytes};
+
+/// Only the Mac has a second count; see macos.rs.
+#[cfg(not(target_os = "macos"))]
+fn droppable_ram_bytes() -> Option<u64> {
+    None
+}
 
 #[cfg(target_os = "windows")]
 fn total_ram_bytes() -> Option<u64> {
@@ -2388,17 +2407,32 @@ const STARTER_CLIPS_MARKER: &str = "starter-clips-seeded";
 /// recording is a new voice, and its bundled lines replace the ones made from the old one.
 const STARTER_RECORDING_MARKER: &str = "starter-recording";
 
+/// The takes 1.0 shipped for Elise, before her new recording; Derek's are still the bundled ones.
+/// A release that changes a starter voice's takes adds the ones it replaces here.
+const ELISE_1_0_TAKES: &str = include_str!("elise_1_0_takes.sha256");
+
+/// Whether this audio is, byte for byte, a take the app shipped rather than one the user made.
+fn came_with_the_app(clip: &Path, bundled: &Path) -> bool {
+    let sha256 = |path: &Path| sha256_file(path, &AtomicBool::new(false)).ok();
+    let Some(clip) = sha256(clip) else {
+        return false;
+    };
+    ELISE_1_0_TAKES.lines().any(|line| line.starts_with(&clip)) || sha256(bundled).is_some_and(|take| take == clip)
+}
+
 /// The bundled phrase clips (`voices/<id>/<phrase_id>.wav`), so a first session with a starter
 /// voice already speaks. Each is offered once; a clip the profile already has for it is kept,
 /// unless the voice changed (`replace`): then every bundled line still in the folder is made
 /// from the new recording. A line the user deleted stays deleted, their own lines stay theirs.
-fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandle>) {
+/// A bundled line in `rewritten` is one of those: no bundled take is put in for it, and one it
+/// still has is taken out, since it says the old words. Any other audio is the user's.
+fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandle>, rewritten: &BTreeSet<String>) {
     let Some(entries) = starter_resource(id, app).and_then(|src| fs::read_dir(src).ok()) else {
         return;
     };
     let bundled: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
     let marker = dir.join(STARTER_CLIPS_MARKER);
-    let mut offered: std::collections::BTreeSet<String> = fs::read_to_string(&marker)
+    let mut offered: BTreeSet<String> = fs::read_to_string(&marker)
         .unwrap_or_default()
         .lines()
         .map(str::to_string)
@@ -2411,8 +2445,19 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
     let mut existing: Vec<PathBuf> = fs::read_dir(&clips)
         .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
         .unwrap_or_default();
+    for take in &bundled {
+        let Some(phrase) = take.file_stem().and_then(|value| value.to_str()).filter(|phrase| rewritten.contains(*phrase)) else {
+            continue;
+        };
+        for clip in existing.iter().filter(|clip| clip_path_matches(clip, phrase) && came_with_the_app(clip, take)) {
+            let _ = fs::remove_file(clip);
+        }
+    }
     if replace {
         for phrase in bundled.iter().filter_map(|path| path.file_stem().and_then(|value| value.to_str())) {
+            if rewritten.contains(phrase) {
+                continue;
+            }
             let (stale, kept): (Vec<PathBuf>, Vec<PathBuf>) =
                 existing.into_iter().partition(|clip| clip_path_matches(clip, phrase));
             existing = kept;
@@ -2429,7 +2474,7 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
         ) else {
             continue;
         };
-        if offered.contains(phrase) {
+        if offered.contains(phrase) || rewritten.contains(phrase) {
             continue;
         }
         let have = existing.iter().any(|clip| clip_path_matches(clip, phrase));
@@ -2445,14 +2490,17 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
     }
 }
 
-fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>) {
+/// `rewritten`: the bundled lines whose words the user changed. `None` when that can't be read: any
+/// audio could then be the user's, so a voice already here is left for the next start.
+fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>, rewritten: Option<&BTreeSet<String>>) {
+    let nothing = BTreeSet::new();
     for (id, name, file) in STARTER_PROFILES {
         let Some(src) = starter_resource(file, app) else {
             continue;
         };
         let dir = profile_dir(root, id);
         let dest = dir.join("reference.wav");
-        if fs::create_dir_all(&dir).is_err() {
+        if (rewritten.is_none() && dir.exists()) || fs::create_dir_all(&dir).is_err() {
             continue;
         }
         let length = |path: &Path| fs::metadata(path).map(|meta| meta.len()).ok();
@@ -2478,7 +2526,7 @@ fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>) {
                 let _ = copy_whole(&intro, &dest);
             }
         }
-        seed_starter_clips(&dir, id, re_recorded, app);
+        seed_starter_clips(&dir, id, re_recorded, app, rewritten.unwrap_or(&nothing));
         if let Some(bundled) = bundled.filter(|_| fresh || !marker.exists()) {
             let _ = fs::write(&marker, bundled.to_string());
         }
@@ -2871,15 +2919,39 @@ mod tests {
     #[test]
     fn generation_ram_gate_admits_an_8gb_laptop_with_4gb_free() {
         let laptop = Some(7_800 * 1024 * 1024);
-        assert_eq!(ram_allows_job(Some(4 * GIBIBYTE), laptop, false), Some(true));
-        assert_eq!(ram_allows_job(Some(4 * GIBIBYTE - 1), laptop, false), Some(false));
-        assert_eq!(ram_allows_job(Some(7 * GIBIBYTE), Some(4 * GIBIBYTE), false), Some(false));
-        assert_eq!(ram_allows_job(None, laptop, false), None);
+        let allows = |available, total, loaded| {
+            let (free, need) = memory_gate(loaded, available, None);
+            ram_allows_job(free, total, need)
+        };
+        assert_eq!(allows(Some(4 * GIBIBYTE), laptop, false), Some(true));
+        assert_eq!(allows(Some(4 * GIBIBYTE - 1), laptop, false), Some(false));
+        assert_eq!(allows(Some(7 * GIBIBYTE), Some(4 * GIBIBYTE), false), Some(false));
+        assert_eq!(allows(None, laptop, false), None);
 
-        assert_eq!(required_ram_for_gate(true), LOADED_WORKER_HEADROOM_BYTES);
-        assert_eq!(ram_allows_job(Some(GIBIBYTE), laptop, true), Some(true));
-        assert_eq!(ram_allows_job(Some(GIBIBYTE - 1), laptop, true), Some(false));
-        assert_eq!(ram_allows_job(Some(2 * GIBIBYTE), laptop, false), Some(false));
+        assert_eq!(memory_gate(true, None, None).1, LOADED_WORKER_HEADROOM_BYTES);
+        assert_eq!(allows(Some(GIBIBYTE), laptop, true), Some(true));
+        assert_eq!(allows(Some(GIBIBYTE - 1), laptop, true), Some(false));
+        assert_eq!(allows(Some(2 * GIBIBYTE), laptop, false), Some(false));
+    }
+
+    #[test]
+    fn a_mac_is_judged_by_what_it_can_drop_but_never_more_strictly_than_before() {
+        let gb = |count: f64| Some((count * GIBIBYTE as f64) as u64);
+        let mac = Some(7 * GIBIBYTE);
+        let allows = |(free, need)| ram_allows_job(free, mac, need).unwrap();
+        // Both measured on the same 7 GB Mac: made its lines with no swap, and swapped 0.8 GB.
+        let easy = memory_gate(false, gb(2.76), gb(3.64));
+        assert_eq!(easy, (gb(3.64), 3 * GIBIBYTE));
+        assert!(allows(easy));
+        let swapped = memory_gate(false, gb(2.81), gb(1.93));
+        assert_eq!(swapped, (gb(1.93), 3 * GIBIBYTE), "the refusal names the count that decided");
+        assert!(!allows(swapped));
+        // Much inactive, little to drop: this Mac could make lines before.
+        let before = memory_gate(false, gb(4.0), gb(1.0));
+        assert_eq!(before, (gb(4.0), 4 * GIBIBYTE));
+        assert!(allows(before));
+        // Once the engine is loaded the second count has no say.
+        assert_eq!(memory_gate(true, gb(1.52), gb(0.85)), (gb(1.52), GIBIBYTE));
     }
 
     #[test]
@@ -3246,7 +3318,7 @@ mod tests {
         )
         .unwrap();
 
-        seed_starter_profiles(&root, None);
+        seed(&root);
         let summary = profile_summary(&dir, "derek").unwrap();
         assert_eq!(summary.tone.as_deref(), Some("stern"));
         assert_eq!(summary.display_name, "Starter Male");
@@ -3261,19 +3333,133 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// The starter voices for somebody who rewrote no line.
+    fn seed(root: &Path) {
+        seed_starter_profiles(root, None, Some(&BTreeSet::new()));
+    }
+
+    /// The names of a starter voice's audio files for one line.
+    fn audio(root: &Path, voice: &str, line: &str) -> Vec<String> {
+        let entries = fs::read_dir(profile_dir(root, voice).join("clips")).unwrap();
+        entries.flatten().filter(|entry| clip_path_matches(&entry.path(), line))
+            .map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()
+    }
+
+    /// Elise as an older version left her: another recording, and these audio files.
+    fn elise_from_before(root: &Path, files: &[(&str, &[u8])]) -> PathBuf {
+        let dir = profile_dir(root, "elise");
+        let clips = dir.join("clips");
+        fs::create_dir_all(&clips).unwrap();
+        fs::write(dir.join("reference.wav"), vec![1u8; 4000]).unwrap();
+        for (name, bytes) in files {
+            fs::write(clips.join(name), bytes).unwrap();
+        }
+        let offered: Vec<&str> = files.iter().map(|(name, _)| clip_phrase_id(name.trim_end_matches(".wav"))).collect();
+        fs::write(dir.join(STARTER_CLIPS_MARKER), offered.join("\n")).unwrap();
+        clips
+    }
+
+    fn rewritten<const N: usize>(lines: [&str; N]) -> BTreeSet<String> {
+        lines.map(str::to_string).into()
+    }
+
+    #[test]
+    fn a_voices_new_recording_leaves_the_audio_of_a_rewritten_line() {
+        let root = test_dir("rewritten-made");
+        // The second has the name of a bundled take and other content, so it is the user's too.
+        let clips = elise_from_before(&root, &[
+            ("01_gentle_come_on_back.wav", &[2; 100]),
+            ("gentle_itll_keep.wav", &[3; 100]),
+            ("01_gentle_thats_enough.wav", &[4; 100]),
+        ]);
+        let mine = rewritten(["gentle_come_on_back", "gentle_itll_keep"]);
+        // The update, then the next start.
+        for _ in 0..2 {
+            seed_starter_profiles(&root, None, Some(&mine));
+            assert_eq!(audio(&root, "elise", "gentle_come_on_back"), ["01_gentle_come_on_back.wav"]);
+            assert_eq!(fs::read(clips.join("01_gentle_come_on_back.wav")).unwrap(), vec![2; 100]);
+            assert_eq!(fs::read(clips.join("gentle_itll_keep.wav")).unwrap(), vec![3; 100]);
+            assert_eq!(audio(&root, "elise", "gentle_thats_enough"), ["gentle_thats_enough.wav"], "not rewritten: the new voice");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_rewritten_line_loses_the_take_it_came_with() {
+        let root = test_dir("rewritten-only");
+        seed(&root);
+        for voice in ["derek", "elise"] {
+            assert_eq!(audio(&root, voice, "gentle_come_on_back"), ["gentle_come_on_back.wav"]);
+        }
+        for _ in 0..2 {
+            seed_starter_profiles(&root, None, Some(&rewritten(["gentle_come_on_back"])));
+            for voice in ["derek", "elise"] {
+                assert!(audio(&root, voice, "gentle_come_on_back").is_empty(), "{voice} says the old words");
+                assert!(!audio(&root, voice, "gentle_itll_keep").is_empty());
+            }
+        }
+        // 1.0's takes for Elise are known by their fingerprints: one for each line, none of today's.
+        let today = starter_resource("elise", None).unwrap();
+        let mut count = 0;
+        for line in ELISE_1_0_TAKES.lines() {
+            let (sha256, name) = line.split_once("  ").unwrap();
+            assert_eq!(sha256.len(), 64);
+            assert_ne!(sha256_file(&today.join(name), &AtomicBool::new(false)).unwrap(), sha256);
+            count += 1;
+        }
+        assert_eq!(count, fs::read_dir(today).unwrap().count());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_rewritten_line_a_voice_never_had_gets_no_take() {
+        let root = test_dir("rewritten-new");
+        elise_from_before(&root, &[("gentle_itll_keep.wav", &[3; 100])]);
+        let mine = rewritten(["gentle_come_on_back"]);
+        seed_starter_profiles(&root, None, Some(&mine));
+        for voice in ["derek", "elise"] {
+            assert!(audio(&root, voice, "gentle_come_on_back").is_empty(), "{voice} says the old words");
+            assert!(!audio(&root, voice, "gentle_thats_enough").is_empty());
+        }
+        // With its own words back, the take fits again.
+        seed(&root);
+        assert_eq!(audio(&root, "elise", "gentle_come_on_back"), ["gentle_come_on_back.wav"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn nothing_is_replaced_while_the_saved_lines_cannot_be_read() {
+        let root = test_dir("rewritten-unknown");
+        let clips = elise_from_before(&root, &[("01_gentle_come_on_back.wav", &[2; 100]), ("gentle_itll_keep.wav", &[3; 100])]);
+        let recording = || fs::metadata(profile_dir(&root, "elise").join("reference.wav")).unwrap().len();
+        seed_starter_profiles(&root, None, None);
+        assert_eq!(fs::read(clips.join("01_gentle_come_on_back.wav")).unwrap(), vec![2; 100]);
+        assert_eq!(fs::read(clips.join("gentle_itll_keep.wav")).unwrap(), vec![3; 100]);
+        assert_eq!((clip_summaries(&clips).unwrap().len(), recording()), (2, 4000));
+        assert!(!audio(&root, "derek", "gentle_come_on_back").is_empty(), "a voice not here yet has nothing to lose");
+
+        // The next start can read them.
+        seed_starter_profiles(&root, None, Some(&rewritten(["gentle_come_on_back"])));
+        assert_eq!(audio(&root, "elise", "gentle_come_on_back"), ["01_gentle_come_on_back.wav"]);
+        assert_ne!(fs::read(clips.join("gentle_itll_keep.wav")).unwrap(), vec![3; 100], "the new voice arrives");
+        assert_ne!(recording(), 4000);
+        assert!(audio(&root, "derek", "gentle_come_on_back").is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[test]
     fn seed_starter_profiles_copies_derek_and_elise_references() {
         let root = test_dir("starter-seed");
-        seed_starter_profiles(&root, None);
+        seed(&root);
         let derek = profile_dir(&root, "derek").join("reference.wav");
         let elise = profile_dir(&root, "elise").join("reference.wav");
         assert!(derek.is_file(), "missing {derek:?}");
         assert!(elise.is_file(), "missing {elise:?}");
         assert!(derek.metadata().unwrap().len() > MIN_CLIP_BYTES);
         assert!(elise.metadata().unwrap().len() > MIN_CLIP_BYTES);
-        seed_starter_profiles(&root, None);
+        seed(&root);
         let first = derek.metadata().unwrap().len();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert_eq!(derek.metadata().unwrap().len(), first);
         let _ = fs::remove_dir_all(root);
     }
@@ -3286,7 +3472,7 @@ mod tests {
         fs::create_dir_all(&clips).unwrap();
         // The user already regenerated one bundled line before this version.
         fs::write(clips.join("03_gentle_come_on_back.wav"), vec![9u8; 100]).unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
 
         let bundled = fs::read_dir(starter_resource("derek", None).unwrap()).unwrap().count();
         assert!(bundled >= 20, "the starter voice ships its phrase clips ({bundled})");
@@ -3297,7 +3483,7 @@ mod tests {
 
         // A clip deleted afterwards stays deleted.
         fs::remove_file(clips.join("stern_not_the_work.wav")).unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert!(!clips.join("stern_not_the_work.wav").exists());
 
         // A line bundled by a later version still arrives.
@@ -3307,7 +3493,7 @@ mod tests {
         fs::write(&marker, without.join("
 ")).unwrap();
         fs::remove_file(clips.join("gentle_phone_face_down.wav")).unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert!(clips.join("gentle_phone_face_down.wav").exists());
         let _ = fs::remove_dir_all(root);
     }
@@ -3327,7 +3513,7 @@ mod tests {
         let offered = "gentle_come_on_back\ngentle_itll_keep\nstern_not_the_work";
         fs::write(dir.join(STARTER_CLIPS_MARKER), offered).unwrap();
 
-        seed_starter_profiles(&root, None);
+        seed(&root);
         let bundled = starter_resource("elise.wav", None).unwrap();
         let bundled_len = bundled.metadata().unwrap().len();
         assert_eq!(dir.join("reference.wav").metadata().unwrap().len(), bundled_len, "new recording");
@@ -3341,7 +3527,7 @@ mod tests {
 
         // The next start changes nothing.
         fs::write(clips.join("gentle_itll_keep.wav"), vec![5u8; 100]).unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert_eq!(fs::read(clips.join("gentle_itll_keep.wav")).unwrap(), vec![5u8; 100]);
 
         // A voice whose recording did not change keeps the user's regenerated line, marker or not.
@@ -3350,7 +3536,7 @@ mod tests {
         fs::copy(starter_resource("derek.wav", None).unwrap(), derek.join("reference.wav")).unwrap();
         fs::write(derek.join("clips").join("03_gentle_come_on_back.wav"), vec![9u8; 100]).unwrap();
         fs::write(derek.join(STARTER_CLIPS_MARKER), "gentle_come_on_back").unwrap();
-        seed_starter_profiles(&root, None);
+        seed(&root);
         assert_eq!(fs::read(derek.join("clips").join("03_gentle_come_on_back.wav")).unwrap(), vec![9u8; 100]);
         assert!(derek.join(STARTER_RECORDING_MARKER).is_file());
         let _ = fs::remove_dir_all(root);
