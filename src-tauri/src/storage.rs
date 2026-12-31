@@ -1373,15 +1373,15 @@ impl SessionStorage {
     fn top_hints_for_session(&self, session_id: u64) -> Result<Vec<String>, String> {
         let mut stmt = self
             .conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT kind, activity_key, MAX(label), SUM(seconds) AS total
                  FROM span
                  WHERE session_id = ?1 AND state NOT IN ('unknown', 'idle')
-                   AND NOT (kind = 'app' AND activity_key IN ('untracked', 'supervisor'))
+                   AND NOT (kind = 'app' AND activity_key IN ('{UNKNOWN_KEY}', '{SUPERVISOR_KEY}'))
                  GROUP BY kind, activity_key
                  ORDER BY total DESC, activity_key ASC
-                 LIMIT 3",
-            )
+                 LIMIT 3"
+            ))
             .map_err(|error| error.to_string())?;
         let rows = stmt
             .query_map([session_id], |row| {
