@@ -316,7 +316,7 @@ test("a new distraction's name is never saved over names that couldn't be read",
     get_rule_names: locked,
     set_rule_names: ({ names }) => (saves.push(names), names),
     get_rules: () => [netflix],
-    update_rules: ({ rules: list }) => ({ rules: list }),
+    update_rules: ({ rules: list }) => list,
     resolve_app_input: () => ({ target: "app", value: "steam" }),
   });
   await rules.handleRuleAction({ dataset: { ruleAction: "add" } });

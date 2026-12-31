@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp, RulesSaved,
+  AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp,
   SessionReport, SessionSummary,
 } from "../core/types";
 import { formatDuration, formatHours, formatSpan, monthLabel, roundOverMuted, STREAK_DAY_SECONDS } from "../core/format";
@@ -361,14 +361,14 @@ async function saveSessionReview(): Promise<void> {
         setAppNames(await invoke<Record<string, string>>("set_app_name", { key: item.key, name: item.name }));
       }
     }
-    const saved = await invoke<RulesSaved>("review_session", {
+    const saved = await invoke<AppRule[]>("review_session", {
       id: review.id,
       distractions: review.items
         .filter((item) => item.distraction)
         .map((item) => ({ target: item.kind === "website" ? "website" : "app", value: item.key })),
       work: review.items.filter((item) => !item.distraction).map((item) => item.key),
     });
-    setPermanentRules(saved.rules);
+    setPermanentRules(saved);
     sessionReview = null;
     setDayCardKey("");
     await refreshHistory();

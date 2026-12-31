@@ -70,7 +70,6 @@ pub struct StoredPhraseLibrary {
     pub custom_phrases: Vec<StoredPhrase>,
     pub phrase_overrides: Vec<StoredPhrase>,
     /// Bundled phrase ids the user deleted. Older libraries have none.
-    #[serde(default)]
     pub hidden_phrases: Vec<String>,
 }
 
@@ -86,7 +85,6 @@ pub struct StoredPhrase {
 }
 
 const RULE_NAMES_KEY: &str = "rules.names";
-const MAX_RULE_NAMES: usize = 1000;
 
 /// When a line plays. Back to work (`nudge`) covers drifting and a break ending.
 const PHRASE_MOMENTS: [&str; 4] = ["nudge", "phone", "roundover", "sessionover"];
@@ -378,7 +376,6 @@ pub struct ReportSpan {
     pub state: String,
     /// The session was paused (or on a Pomodoro break) just before this span. Pauses are cut out
     /// of the timeline, so without this the spans on either side would read as one run.
-    #[serde(default)]
     pub after_pause: bool,
 }
 
@@ -402,7 +399,6 @@ pub struct SessionReport {
     pub phone_seconds: u64,
     pub nudge_count: u64,
     pub longest_stretch_seconds: u64,
-    pub median_stretch_seconds: u64,
     pub spans: Vec<ReportSpan>,
     /// Time per app/site, grouped like the timeline: Distractions, Work, Away.
     pub apps: Vec<RecapApp>,
@@ -745,9 +741,7 @@ impl SessionStorage {
 
     /// Every site with a name other than its domain: built-in names overlaid by the user's.
     pub fn site_names(&self) -> HashMap<String, String> {
-        let mut names: HashMap<String, String> = website::preset_names()
-            .map(|(key, label)| (key.to_string(), label.to_string()))
-            .collect();
+        let mut names = website::preset_name_map();
         names.extend(self.site_names.borrow().clone());
         names
     }
@@ -764,7 +758,6 @@ impl SessionStorage {
             .into_iter()
             .map(|(key, name)| (key.trim().to_lowercase(), name.trim().chars().take(60).collect::<String>()))
             .filter(|(key, name)| !key.is_empty() && !name.is_empty())
-            .take(MAX_RULE_NAMES)
             .collect();
         let text = serde_json::to_string(&names).map_err(|error| error.to_string())?;
         self.set_setting(RULE_NAMES_KEY, &text)?;
@@ -1147,8 +1140,7 @@ impl SessionStorage {
             )
             .map_err(|error| error.to_string())?;
         }
-        tx.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('rules.initialized', 'true')", [])
-            .map_err(|error| error.to_string())?;
+        self.set_setting("rules.initialized", "true")?;
         tx.commit().map_err(|error| error.to_string())
     }
 
@@ -1351,7 +1343,6 @@ impl SessionStorage {
 
         let stretches = focused_stretches(&spans);
         let longest_stretch_seconds = stretches.iter().copied().max().unwrap_or(0);
-        let median_stretch_seconds = median(&stretches);
 
         self.conn
             .execute(
@@ -1360,15 +1351,13 @@ impl SessionStorage {
                     idle_seconds = ?2,
                     nudge_count = ?3,
                     longest_stretch_seconds = ?4,
-                    median_stretch_seconds = ?5,
-                    phone_seconds = ?6
-                 WHERE id = ?7",
+                    phone_seconds = ?5
+                 WHERE id = ?6",
                 params![
                     focused_seconds,
                     idle_seconds,
                     nudge_count,
                     longest_stretch_seconds,
-                    median_stretch_seconds,
                     phone_seconds,
                     session_id
                 ],
@@ -1381,30 +1370,18 @@ impl SessionStorage {
         self.summaries("ORDER BY started_at DESC LIMIT ?1", [limit as i64], |_| true)
     }
 
-    fn session_duration_seconds(&self, session_id: u64) -> Result<u64, String> {
-        let seconds: i64 = self
-            .conn
-            .query_row(
-                &format!("SELECT {RUN_SECONDS_SQL} FROM session WHERE id = ?1"),
-                [session_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
-        Ok(seconds as u64)
-    }
-
     fn top_hints_for_session(&self, session_id: u64) -> Result<Vec<String>, String> {
         let mut stmt = self
             .conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT kind, activity_key, MAX(label), SUM(seconds) AS total
                  FROM span
                  WHERE session_id = ?1 AND state NOT IN ('unknown', 'idle')
-                   AND NOT (kind = 'app' AND activity_key IN ('untracked', 'supervisor'))
+                   AND NOT (kind = 'app' AND activity_key IN ('{UNKNOWN_KEY}', '{SUPERVISOR_KEY}'))
                  GROUP BY kind, activity_key
                  ORDER BY total DESC, activity_key ASC
-                 LIMIT 3",
-            )
+                 LIMIT 3"
+            ))
             .map_err(|error| error.to_string())?;
         let rows = stmt
             .query_map([session_id], |row| {
@@ -1422,10 +1399,12 @@ impl SessionStorage {
         let row = self
             .conn
             .query_row(
-                "SELECT goal, strictness, started_at, ended_reason,
-                        focused_seconds, idle_seconds, phone_seconds,
-                        nudge_count, longest_stretch_seconds, median_stretch_seconds
-                 FROM session WHERE id = ?1",
+                &format!(
+                    "SELECT goal, strictness, started_at, ended_reason,
+                            focused_seconds, idle_seconds, phone_seconds,
+                            nudge_count, longest_stretch_seconds, {RUN_SECONDS_SQL}
+                     FROM session WHERE id = ?1"
+                ),
                 [id],
                 |row| {
                     Ok((
@@ -1438,7 +1417,7 @@ impl SessionStorage {
                         row.get::<_, i64>(6)?,
                         row.get::<_, i64>(7)?,
                         row.get::<_, i64>(8)?,
-                        row.get::<_, i64>(9)?,
+                        row.get::<_, i64>(9)? as u64,
                     ))
                 },
             )
@@ -1454,10 +1433,9 @@ impl SessionStorage {
             phone_seconds,
             nudge_count,
             longest_stretch_seconds,
-            median_stretch_seconds,
+            duration_seconds,
         ) = row;
 
-        let duration_seconds = self.session_duration_seconds(id)?;
         // Of the time at the desk: away and asleep time are neither work nor a distraction.
         let focus_percent = rounded_percent(
             focused_seconds as u64,
@@ -1480,7 +1458,6 @@ impl SessionStorage {
             phone_seconds: phone_seconds as u64,
             nudge_count: nudge_count as u64,
             longest_stretch_seconds: longest_stretch_seconds as u64,
-            median_stretch_seconds: median_stretch_seconds as u64,
             spans,
             apps,
             events,
@@ -1490,24 +1467,19 @@ impl SessionStorage {
     /// Focused time per local day for `start` ≤ day < `end_exclusive` (both `YYYY-MM-DD`); days
     /// without a finished session are left out. Feeds the History week picker.
     pub fn get_focus_days(&self, start: &str, end_exclusive: &str) -> Result<Vec<DailyFocus>, String> {
-        parse_day(start)?;
-        parse_day(end_exclusive)?;
-        Ok(daily_focus(&self.recap_sessions(Some(start), Some(end_exclusive))?))
+        Ok(daily_focus(&self.recap_sessions(Some(parse_day(start)?), Some(parse_day(end_exclusive)?))?))
     }
 
     pub fn get_trends(&self) -> Result<TrendsData, String> {
         let sessions = self.recap_sessions(None, None)?;
-        let monday = this_monday();
+        let today = local_today();
+        let monday = monday_on_or_before(today);
         let oldest = monday.saturating_sub(time::Duration::days(((TREND_WEEK_COUNT - 1) * 7) as i64));
         let oldest_day = format_day(oldest);
         let has_earlier = sessions.iter().any(|session| session.day < oldest_day);
-        let mut daily_focus = daily_focus(&sessions);
-        // The streak walks back 400 days.
-        if daily_focus.len() > 400 {
-            daily_focus = daily_focus.split_off(daily_focus.len() - 400);
-        }
+        let daily_focus = daily_focus(&sessions);
 
-        let weeks = self.trend_periods(TrendUnit::Week, local_today(), Some(oldest))?;
+        let weeks = self.trend_periods(TrendUnit::Week, today, Some(oldest))?;
         Ok(TrendsData {
             daily_focus,
             weeks,
@@ -1517,12 +1489,13 @@ impl SessionStorage {
 
     pub fn get_history_week(&self, week_start: &str) -> Result<HistoryWeek, String> {
         let monday = monday_on_or_before(parse_day(week_start)?);
-        let (start, end) = (format_day(monday), format_day(monday.saturating_add(time::Duration::days(7))));
-        let (from, to) = padded_day_bounds(&start, &end);
+        let next_monday = monday.saturating_add(time::Duration::days(7));
+        let (from, to) = padded_day_bounds(monday, next_monday);
+        let (start, end) = (format_day(monday), format_day(next_monday));
         let sessions = self.summaries(
             "AND substr(started_at, 1, 10) >= ?1 AND substr(started_at, 1, 10) < ?2 ORDER BY started_at DESC",
             params![from, to],
-            |summary| local_day_in(&summary.started_at, &start, &end).is_some(),
+            |summary| local_day_in(&summary.started_at, &start, &end),
         )?;
         // Start times are UTC and sort as text, so the first one is the oldest day.
         let oldest: Option<String> = self
@@ -1541,7 +1514,7 @@ impl SessionStorage {
         self.refresh_native_app_names()?;
         let start = monday_on_or_before(parse_day(day)?);
         let end_exclusive = start.saturating_add(time::Duration::days(7));
-        let sessions = self.recap_sessions(Some(&format_day(start)), Some(&format_day(end_exclusive)))?;
+        let sessions = self.recap_sessions(Some(start), Some(end_exclusive))?;
         let by_day = day_totals(&sessions);
         let mut stats = SpanStats::default();
         let mut all_spans = Vec::new();
@@ -1565,7 +1538,7 @@ impl SessionStorage {
     pub fn get_month_recap(&self, day: &str) -> Result<MonthRecap, String> {
         let start = TrendUnit::Month.start_of(parse_day(day)?);
         let end_exclusive = TrendUnit::Month.next(start);
-        let sessions = self.recap_sessions(Some(&format_day(start)), Some(&format_day(end_exclusive)))?;
+        let sessions = self.recap_sessions(Some(start), Some(end_exclusive))?;
         let by_day = day_totals(&sessions);
         let mut days = Vec::new();
         let mut cursor = start;
@@ -1588,9 +1561,10 @@ impl SessionStorage {
 
     /// Finished sessions whose local day is in `start_day` ≤ day < `end_day`, oldest first. A
     /// `None` bound leaves that end open.
-    fn recap_sessions(&self, start_day: Option<&str>, end_day: Option<&str>) -> Result<Vec<RecapSession>, String> {
+    fn recap_sessions(&self, start_day: Option<time::Date>, end_day: Option<time::Date>) -> Result<Vec<RecapSession>, String> {
         let from = start_day.map(|day| padded_day_bounds(day, day).0).unwrap_or_default();
         let to = end_day.map(|day| padded_day_bounds(day, day).1);
+        let (start_day, end_day) = (start_day.map(format_day), end_day.map(format_day));
         let mut stmt = self
             .conn
             .prepare(
@@ -1615,8 +1589,8 @@ impl SessionStorage {
         let mut sessions = Vec::new();
         for row in rows {
             let session = row.map_err(|error| error.to_string())?;
-            if start_day.is_none_or(|start| session.day.as_str() >= start)
-                && end_day.is_none_or(|end| session.day.as_str() < end)
+            if start_day.as_ref().is_none_or(|start| session.day >= *start)
+                && end_day.as_ref().is_none_or(|end| session.day < *end)
             {
                 sessions.push(session);
             }
@@ -1648,7 +1622,10 @@ impl SessionStorage {
     ) -> Result<Vec<SessionSummary>, String> {
         let mut stmt = self
             .conn
-            .prepare(&format!("{SUMMARY_SELECT} WHERE ended_at IS NOT NULL {filter}"))
+            .prepare(&format!(
+                "SELECT id, goal, started_at, focused_seconds, nudge_count, {RUN_SECONDS_SQL}
+                 FROM session WHERE ended_at IS NOT NULL {filter}"
+            ))
             .map_err(|error| error.to_string())?;
         let rows = stmt.query_map(params, summary_from_row).map_err(|error| error.to_string())?;
         let mut summaries = Vec::new();
@@ -1663,7 +1640,6 @@ impl SessionStorage {
 
     fn complete_summary(&self, mut summary: SessionSummary) -> Result<SessionSummary, String> {
         summary.top_hints = self.top_hints_for_session(summary.id)?;
-        summary.duration_seconds = self.session_duration_seconds(summary.id)?;
         summary.segments = summary_segments(&self.load_spans_for_session(summary.id)?);
         Ok(summary)
     }
@@ -1683,7 +1659,7 @@ impl SessionStorage {
         since: Option<time::Date>,
     ) -> Result<Vec<TrendPeriod>, String> {
         let mut buckets = std::collections::BTreeMap::<time::Date, (u64, u64, SpanStats)>::new();
-        for session in self.recap_sessions(since.map(format_day).as_deref(), None)? {
+        for session in self.recap_sessions(since, None)? {
             let Ok(day) = parse_day(&session.day) else {
                 continue;
             };
@@ -1928,7 +1904,7 @@ impl SessionStorage {
                 let stored: String = row.get(4)?;
                 let legacy_shell = kind == "app" && legacy_unidentified_window(&activity_key);
                 if legacy_shell {
-                    activity_key = "untracked".to_string();
+                    activity_key = UNKNOWN_KEY.to_string();
                 }
                 let lost_time = kind == "app" && activity_key == UNKNOWN_KEY;
                 let state = if lost_time { "unknown".to_string() } else { row.get(5)? };
@@ -2024,11 +2000,6 @@ pub fn ratable(kind: &str, key: &str) -> bool {
     }
 }
 
-/// Spans that are not drift: they extend a focus stretch and end a drift.
-fn on_task(state: &str) -> bool {
-    state == "focused"
-}
-
 /// Rows written by the old window-class fallback have no trustworthy app identity.
 fn legacy_unidentified_window(key: &str) -> bool {
     [
@@ -2077,7 +2048,7 @@ fn drift_recoveries(spans: &[ReportSpan]) -> Vec<u64> {
         }
         previous_end = span.started_offset_seconds.saturating_add(span.seconds);
         match span.state.as_str() {
-            state if on_task(state) => {
+            "focused" => {
                 if let Some(seconds) = drifting.take() {
                     recoveries.push(seconds);
                 }
@@ -2105,7 +2076,7 @@ fn focused_stretches(spans: &[ReportSpan]) -> Vec<u64> {
         }
         previous_end = span.started_offset_seconds.saturating_add(span.seconds);
         match span.state.as_str() {
-            state if on_task(state) => current += span.seconds,
+            "focused" => current += span.seconds,
             "distracted" | "idle" | "suspicious" | "phone" | "unknown" if current > 0 => {
                 stretches.push(current);
                 current = 0;
@@ -2165,10 +2136,6 @@ fn local_today() -> time::Date {
     now.to_offset(local_offset_at(now)).date()
 }
 
-fn this_monday() -> time::Date {
-    monday_on_or_before(local_today())
-}
-
 fn calendar_day(instant: time::OffsetDateTime, offset: time::UtcOffset) -> String {
     format_day(instant.to_offset(offset).date())
 }
@@ -2209,24 +2176,15 @@ fn longest_stretch(sessions: &[RecapSession]) -> u64 {
     sessions.iter().map(|session| session.longest_stretch_seconds).max().unwrap_or(0)
 }
 
-fn local_day_in(started_at: &str, start: &str, end_exclusive: &str) -> Option<String> {
+fn local_day_in(started_at: &str, start: &str, end_exclusive: &str) -> bool {
     let day = local_day(started_at);
-    if day.as_str() >= start && day.as_str() < end_exclusive {
-        Some(day)
-    } else {
-        None
-    }
+    day.as_str() >= start && day.as_str() < end_exclusive
 }
 
 // ponytail: ±1 UTC day covers every real zone. Widen this if a zone ever exceeds 24 hours.
-fn padded_day_bounds(start: &str, end_exclusive: &str) -> (String, String) {
-    let from = parse_day(start)
-        .map(|day| format_day(day.saturating_sub(time::Duration::days(1))))
-        .unwrap_or_else(|_| start.to_string());
-    let to = parse_day(end_exclusive)
-        .map(|day| format_day(day.saturating_add(time::Duration::days(1))))
-        .unwrap_or_else(|_| end_exclusive.to_string());
-    (from, to)
+fn padded_day_bounds(start: time::Date, end_exclusive: time::Date) -> (String, String) {
+    let day = time::Duration::days(1);
+    (format_day(start.saturating_sub(day)), format_day(end_exclusive.saturating_add(day)))
 }
 
 fn median(values: &[u64]) -> u64 {
@@ -2278,8 +2236,6 @@ fn apps_from_spans(spans: &[ReportSpan]) -> Vec<RecapApp> {
     apps
 }
 
-const SUMMARY_SELECT: &str = "SELECT id, goal, started_at, focused_seconds, nudge_count FROM session";
-
 /// The session's spans as runs of one state, in order. Touching spans of the same state merge;
 /// time with no span stays a gap, so the list draws as the report's bar does, only smaller.
 fn summary_segments(spans: &[ReportSpan]) -> Vec<SummarySegment> {
@@ -2306,13 +2262,13 @@ fn summary_segments(spans: &[ReportSpan]) -> Vec<SummarySegment> {
     segments
 }
 
-/// Reads a `SUMMARY_SELECT` row; `complete_summary` adds hints, run time and segments.
+/// Reads a row of `summaries`; `complete_summary` adds hints and segments.
 fn summary_from_row(row: &rusqlite::Row) -> rusqlite::Result<SessionSummary> {
     Ok(SessionSummary {
         id: row.get::<_, i64>(0)? as u64,
         goal: row.get(1)?,
         started_at: row.get(2)?,
-        duration_seconds: 0,
+        duration_seconds: row.get::<_, i64>(5)? as u64,
         focus_seconds: row.get::<_, i64>(3)? as u64,
         nudges: row.get::<_, i64>(4)? as u64,
         top_hints: Vec::new(),
@@ -2623,7 +2579,6 @@ mod tests {
         assert_eq!(report.seconds_in(DISTRACTED), 120);
         assert_eq!(report.nudge_count, 1);
         assert_eq!(report.longest_stretch_seconds, 300);
-        assert_eq!(report.median_stretch_seconds, 240);
         assert_eq!(report.focus_percent, 80);
     }
 
@@ -3446,7 +3401,6 @@ mod tests {
         storage.close_session(id, "2026-09-22T13:00:00Z", "completed", 3000).unwrap();
         let report = storage.get_session_report(id).unwrap();
         assert_eq!(report.longest_stretch_seconds, 1500, "a break ends a stretch");
-        assert_eq!(report.median_stretch_seconds, 1500);
         assert!(report.spans[1].after_pause && !report.spans[0].after_pause);
     }
 

@@ -176,7 +176,6 @@ export interface SessionReport {
   phone_seconds: number;
   nudge_count: number;
   longest_stretch_seconds: number;
-  median_stretch_seconds: number;
   spans: ReportSpan[];
   apps: RecapApp[];
   events: ReportEvent[];
@@ -265,10 +264,6 @@ export interface SessionSnapshot {
   settings: SessionSettings;
   current: CurrentSession | null;
   storage_notice: StorageNotice | null;
-}
-
-export interface RulesSaved {
-  rules: AppRule[];
 }
 
 /** The add and edit form: a name, and the website and the app it blocks. The name fills a box until

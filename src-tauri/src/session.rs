@@ -206,21 +206,19 @@ impl SessionManager {
     }
 
     /// Saves the rules and applies them to the running session from its next sample, saved or not.
-    pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> Result<RulesSaved, String> {
+    pub fn update_rules(&mut self, rules: Vec<AppRule>, now: Duration) -> Result<Vec<AppRule>, String> {
         let rules = checked_rules(rules)?;
         let saved = self.save_rules(rules.clone());
         if let Some(session) = self.current.as_mut() {
             session.set_rules(rules.clone(), now, self.storage.as_ref());
         }
-        saved.map(|()| RulesSaved { rules })
+        saved.map(|()| rules)
     }
 
     pub fn site_names(&self) -> HashMap<String, String> {
         match self.storage.as_ref() {
             Some(storage) => storage.site_names(),
-            None => website::preset_names()
-                .map(|(key, label)| (key.to_string(), label.to_string()))
-                .collect(),
+            None => website::preset_name_map(),
         }
     }
 
@@ -257,7 +255,7 @@ impl SessionManager {
 
     /// After a session: the apps and sites named distractions go on the list and count as
     /// distracted time in that session; the ones named work are not asked about again.
-    pub fn review_session(&mut self, id: u64, distractions: Vec<AppRule>, work: Vec<String>, now: Duration) -> Result<RulesSaved, String> {
+    pub fn review_session(&mut self, id: u64, distractions: Vec<AppRule>, work: Vec<String>, now: Duration) -> Result<Vec<AppRule>, String> {
         let keys: Vec<(String, String)> = distractions
             .iter()
             .map(|rule| (rule.target.key().to_string(), rule.value.to_lowercase()))
@@ -299,7 +297,7 @@ impl SessionManager {
         if self.current.is_some() {
             return;
         }
-        let strictness = input.strictness.unwrap_or(self.settings.default_strictness);
+        let strictness = input.strictness;
         let pomodoro = input.pomodoro.map(|plan| Pomodoro {
             work_seconds: plan.work_minutes.clamp(5, 120) * 60,
             break_seconds: plan.break_minutes.clamp(1, 60) * 60,
@@ -563,9 +561,6 @@ impl SessionManager {
         if let Some(strictness) = update.default_strictness {
             self.settings.default_strictness = strictness;
         }
-        if let Some(enabled) = update.status_window_on_top {
-            self.settings.status_window_on_top = enabled;
-        }
         if let Some(enabled) = update.webcam_gpu {
             self.settings.webcam_gpu = enabled;
         }
@@ -802,15 +797,12 @@ impl Pomodoro {
 #[derive(Debug, Default)]
 struct Camera {
     last_frame_at: Option<Duration>,
-    present: bool,
     absent_since: Option<Duration>,
     /// While a phone is in view: when it was first seen. Its span is the open span.
     phone_since: Option<Duration>,
     phone_seen_at: Duration,
-    /// This phone span has had its first nudge (which plays with its card, cooldown or not).
-    phone_nudged: bool,
-    /// The last phone reminder: a phone picked up again soon after gets no second
-    /// first-reminder exemption, or a detector dropout would bring one every few seconds.
+    /// The last phone reminder: the next waits a cooldown, even for a phone picked up again
+    /// soon after, or a detector dropout would bring one every few seconds.
     last_phone_nudge_at: Option<Duration>,
 }
 
@@ -1021,7 +1013,7 @@ impl Session {
 
         // A phone in hand outranks the window in front until it is put down.
         if self.phone_active() {
-            self.account_phone(now);
+            self.account_nothing(now);
             self.checkpoint_open_span(now, storage);
             return;
         }
@@ -1037,13 +1029,7 @@ impl Session {
             } else {
                 now
             };
-            if self.open_span_is_capture_gap() {
-                self.account_open_gap(now);
-            } else if state == FocusState::Idle {
-                self.account(now, FocusState::Idle);
-            } else {
-                self.account_current(now);
-            }
+            self.account_elapsed(now, state);
             self.supervisor_state = Some(state);
             // A glance at Supervisor pauses the site's clock; it doesn't restart it.
             self.engine.hold(now);
@@ -1122,7 +1108,6 @@ impl Session {
             self.status = if still_muted { SessionStatus::Snoozed } else { SessionStatus::Active };
             self.last_accounted_at = now;
             self.engine.set_muted(still_muted);
-            self.engine.set_camera_away(false);
             self.persist_event(now, "resume", None, storage);
         } else if self.status == SessionStatus::Snoozed {
             self.unmute();
@@ -1213,8 +1198,6 @@ impl Session {
     ) {
         if self.is_recording() {
             self.account_current(now);
-        } else {
-            self.last_accounted_at = now;
         }
         // A phone span stays a phone span; the decision applies once it is put down.
         let on_phone = self.phone_active();
@@ -1237,16 +1220,8 @@ impl Session {
     }
 
     fn finish(&mut self, now: Duration, storage: Option<&SessionStorage>) {
-        if self.open_span_is_capture_gap() {
-            self.account_open_gap(now);
-        } else if self.is_recording() {
-            self.account_current(now);
-        } else {
-            self.last_accounted_at = now;
-        }
         self.close_open_span(now, storage);
         self.claim_tail(now, storage);
-        self.finish_timer_hold(now);
     }
 
     /// A read that fails during a switch (Alt-Tab to a minimised window, a virtual desktop
@@ -1278,7 +1253,7 @@ impl Session {
             self.last_accounted_at = self.last_accounted_at.max(from);
             self.camera.forget_view();
         }
-        self.account_open_gap(now);
+        self.account_nothing(now);
             // Time nobody saw doesn't count toward the reminder of the site left in front.
             self.engine.hold(from);
         self.checkpoint_open_span(now, storage);
@@ -1419,10 +1394,8 @@ impl Session {
     fn beat(&self) -> Beat {
         Beat {
             id: self.id,
-            status: self.status,
             nudges: self.metrics.nudges,
             pomodoro: self.pomodoro.as_ref().map(|plan| PomodoroBeat {
-                round: plan.round,
                 phase: plan.phase(),
                 moments: plan.moments,
             }),
@@ -1486,7 +1459,7 @@ impl Session {
     /// Credits time up to `now` to whatever was in front (or the phone in hand).
     fn account_current(&mut self, now: Duration) {
         if self.phone_active() {
-            self.account_phone(now);
+            self.account_nothing(now);
             return;
         }
         match self.supervisor_state {
@@ -1499,6 +1472,7 @@ impl Session {
         if let Some(focus) = self.latest_focus.clone() {
             self.account(now, focus.state);
         } else {
+            // No observation yet: do not claim the startup interval belonged to this app.
             self.last_accounted_at = now;
         }
     }
@@ -1513,42 +1487,16 @@ impl Session {
     }
 
     fn account_elapsed(&mut self, now: Duration, new_state: FocusState) {
-        if self.open_span_is_capture_gap() {
-            self.account_open_gap(now);
-            return;
+        if self.open_span_is_capture_gap() || new_state == FocusState::Idle {
+            self.account_nothing(now);
+        } else {
+            self.account_current(now);
         }
-        let delta = now.as_secs().saturating_sub(self.last_accounted_at.as_secs());
-        if delta == 0 {
-            return;
-        }
-        if new_state == FocusState::Idle {
-            self.add_seconds(FocusState::Idle, delta);
-            self.last_accounted_at = now;
-            return;
-        }
-        if let Some(previous) = self.latest_focus.clone() {
-            self.add_seconds(previous.state, delta);
-            self.last_accounted_at = now;
-            return;
-        }
-        // No observation yet: do not claim the startup interval belonged to this app.
-        self.last_accounted_at = now;
     }
 
-    /// Phone time is distracted time, and also counted on its own.
-    fn account_phone(&mut self, now: Duration) {
-        let delta = now.as_secs().saturating_sub(self.last_accounted_at.as_secs());
-        if delta == 0 {
-            return;
-        }
-        self.metrics.phone_seconds += delta;
-        self.last_accounted_at = now;
-    }
-
-    fn account_open_gap(&mut self, now: Duration) {
-        if now.as_secs() > self.last_accounted_at.as_secs() {
-            self.last_accounted_at = now;
-        }
+    /// Moves the clock on without crediting anything: only focused time is counted live.
+    fn account_nothing(&mut self, now: Duration) {
+        self.account(now, FocusState::Idle);
     }
 
     fn open_span_is_capture_gap(&self) -> bool {
@@ -1616,7 +1564,6 @@ impl Session {
             state.since = None;
         }
 
-        let state = &mut self.unreadable;
         if state.shown.as_ref() == Some(label) {
             state.away_since = None;
             if address_read {
@@ -1656,8 +1603,7 @@ impl Session {
         if (phone || self.phone_active()) && now.saturating_sub(self.last_accounted_at) > LOST_TIME_AFTER {
             return;
         }
-        self.camera.present = present;
-        if self.camera.present {
+        if present {
             self.camera.absent_since = None;
             self.seen_at = self.seen_at.max(now);
         } else {
@@ -1695,7 +1641,7 @@ impl Session {
     /// The phone gets a span of its own from the first frame that saw it.
     fn start_phone(&mut self, now: Duration, storage: Option<&SessionStorage>) {
         if self.open_span_is_capture_gap() {
-            self.account_open_gap(now);
+            self.account_nothing(now);
         } else {
             self.account_current(now);
         }
@@ -1706,17 +1652,16 @@ impl Session {
         self.close_open_span(now, storage);
         self.open_marker_span(Activity::phone(), PHONE_STATE);
         self.camera.phone_since = Some(now);
-        self.camera.phone_nudged = false;
     }
 
     /// Ends the phone once no frame has seen it for a moment (put down, or the camera
-    /// stopped), else nudges when due: after the strictness grace, never while muted, and on
-    /// the cooldown every nudge shares.
+    /// stopped), else nudges when due: after the strictness grace, never while muted, and
+    /// once per cooldown. Window reminders wait on that cooldown too.
     fn update_phone(&mut self, now: Duration, storage: Option<&SessionStorage>) {
         let Some(since) = self.camera.phone_since else {
             return;
         };
-        self.account_phone(now);
+        self.account_nothing(now);
         if now.saturating_sub(self.camera.phone_seen_at) >= PHONE_CLEAR_AFTER {
             self.close_open_span(now, storage);
             self.camera.phone_since = None;
@@ -1726,13 +1671,10 @@ impl Session {
         // window reminders' cooldown; but only once per cooldown, or a phone picked up again
         // (or a detector dropout) would bring a reminder every few seconds.
         let cooldown = self.focus_config().nudge_cooldown_seconds;
-        let first = !self.camera.phone_nudged
-            && !self.engine.is_muted()
+        let due = !self.engine.is_muted()
             && self.camera.last_phone_nudge_at.is_none_or(|at| now.saturating_sub(at).as_secs() >= cooldown);
-        let due = first || self.engine.nudge_ready(now);
         if now.saturating_sub(since).as_secs() >= self.phone_grace_seconds() && due {
             self.engine.note_nudge(now);
-            self.camera.phone_nudged = true;
             self.camera.last_phone_nudge_at = Some(now);
             self.metrics.nudges += 1;
             self.persist_event(now, "nudge", Some("phone"), storage);
@@ -1790,15 +1732,13 @@ impl Session {
 pub struct StartSessionInput {
     pub goal: String,
     pub duration_minutes: u64,
-    pub strictness: Option<Strictness>,
+    pub strictness: Strictness,
     /// Distractions allowed for this session.
     pub exceptions: Option<Vec<AppRule>>,
     /// Rounds of work with breaks between them; the session is the rounds' work time.
-    #[serde(default)]
     pub pomodoro: Option<PomodoroInput>,
     /// What started it ("start screen", "Enter", "practice"): kept as the
     /// session's first event, so a session nobody remembers starting can be traced.
-    #[serde(default)]
     pub source: Option<String>,
 }
 
@@ -1809,20 +1749,17 @@ pub struct PomodoroInput {
     pub rounds: u32,
 }
 
-/// What the ticker needs from each second, in place of a whole snapshot: which session runs,
-/// whether it is paused, and its reminder and Pomodoro counts (the events it sends, and the
-/// tray's pause item, come from these).
+/// What the ticker needs from each second, in place of a whole snapshot: which session runs
+/// and its reminder and Pomodoro counts (the events it sends come from these).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Beat {
     pub id: u64,
-    pub status: SessionStatus,
     pub nudges: u64,
     pub pomodoro: Option<PomodoroBeat>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PomodoroBeat {
-    pub round: u32,
     /// As in `PomodoroStatus::phase`.
     pub phase: &'static str,
     pub moments: u64,
@@ -1853,13 +1790,9 @@ pub struct PomodoroStatus {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct SettingsUpdate {
     pub default_strictness: Option<Strictness>,
-    pub status_window_on_top: Option<bool>,
     pub voice_profile: Option<String>,
-    #[serde(default)]
     pub webcam_gpu: Option<bool>,
-    #[serde(default)]
     pub webcam_enabled: Option<bool>,
-    #[serde(default)]
     pub webcam_camera: Option<u32>,
 }
 
@@ -1933,11 +1866,6 @@ pub struct SessionSnapshot {
 
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
-pub struct RulesSaved {
-    pub rules: Vec<AppRule>,
-}
-
-#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct CurrentSession {
     pub id: u64,
     pub goal: String,
@@ -1976,7 +1904,6 @@ pub struct CameraStatus {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct SessionMetrics {
     pub focused_seconds: u64,
-    pub phone_seconds: u64,
     pub nudges: u64,
 }
 
@@ -2354,7 +2281,7 @@ mod tests {
             StartSessionInput {
                 goal: "Research".to_string(),
                 duration_minutes: 25,
-                strictness: Some(Strictness::Strict),
+                strictness: Strictness::Strict,
                 exceptions: Some(vec![AppRule::website("youtube.com")]),
                 pomodoro: None,
                 source: None,
@@ -2462,7 +2389,6 @@ mod tests {
         let mut manager = test_manager();
         manager.update_settings(SettingsUpdate {
             default_strictness: None,
-            status_window_on_top: None,
             voice_profile: None,
             webcam_gpu: None,
             webcam_enabled: Some(true),
@@ -2522,7 +2448,8 @@ mod tests {
         let current = manager.snapshot(seconds(6)).current.unwrap();
         assert!(current.camera.phone_distracted);
         assert_eq!(current.metrics.nudges, 1);
-        assert_eq!(current.metrics.phone_seconds, 5);
+        manager.stop(seconds(6));
+        assert_eq!(manager.session_report(current.id).unwrap().phone_seconds, 5);
     }
 
     #[test]
@@ -2536,7 +2463,8 @@ mod tests {
         let current = manager.snapshot(seconds(6)).current.unwrap();
         assert!(!current.camera.phone && !current.camera.phone_distracted);
         assert_eq!(current.metrics.nudges, 0);
-        assert_eq!(current.metrics.phone_seconds, 0);
+        manager.stop(seconds(6));
+        assert_eq!(manager.session_report(current.id).unwrap().phone_seconds, 0);
     }
 
     #[test]
@@ -3473,7 +3401,7 @@ mod tests {
         StartSessionInput {
             goal: goal.to_string(),
             duration_minutes,
-            strictness: Some(strictness),
+            strictness,
             exceptions: None,
             pomodoro: None,
             source: None,
@@ -3856,7 +3784,6 @@ mod tests {
         let mut manager = test_manager();
         let strict = || SettingsUpdate {
             default_strictness: Some(Strictness::Strict),
-            status_window_on_top: None,
             voice_profile: None,
             webcam_gpu: None,
             webcam_enabled: None,
@@ -3906,9 +3833,8 @@ mod tests {
         let current = manager.snapshot(seconds(1501)).current.unwrap();
         let pomodoro = current.pomodoro.unwrap();
         assert_eq!(beat.id, current.id);
-        assert_eq!(beat.status, current.status);
         assert_eq!(beat.nudges, current.metrics.nudges);
-        assert_eq!(beat.pomodoro, Some(PomodoroBeat { round: 1, phase: "break", moments: pomodoro.moments }));
+        assert_eq!(beat.pomodoro, Some(PomodoroBeat { phase: "break", moments: pomodoro.moments }));
         assert_eq!(pomodoro.phase, "break");
         manager.stop(seconds(1502));
         assert_eq!(manager.tick(seconds(1503)), None);

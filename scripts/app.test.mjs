@@ -518,7 +518,7 @@ test("Counts as Work takes an app off the list when its rule was typed by name",
     let saved = null;
     state.setAppNames({ [key]: label });
     backend.get_rules = () => listed.map((value) => ({ target: "app", value }));
-    backend.update_rules = ({ rules: list }) => ({ rules: (saved = list) });
+    backend.update_rules = ({ rules: list }) => (saved = list);
     backend.reclassify_session_app = () => ({ id: 7 });
     history.setAppEdit({ kind: "app", key, label, name: label, address: key, distraction: false, wasDistraction: true, sessionIds: [7], listable: true, allowed: false, error: "" });
     await history.saveAppEdit();
@@ -538,7 +538,7 @@ test("a new address is saved for a distraction, and refused for a site that isn'
     state.setSiteNames({});
     backend.resolve_rule_input = ({ text }) => ({ target: "website", value: text });
     backend.get_rules = () => listed;
-    backend.update_rules = ({ rules: list }) => ({ rules: (saved = list) });
+    backend.update_rules = ({ rules: list }) => (saved = list);
     backend.set_site_name = () => ((renamed = true), {});
     backend.reclassify_session_app = () => ({ id: 7 });
     history.setAppEdit({ kind: "website", key, label: key, name: "My site", address, distraction: false, wasDistraction: false, sessionIds: [7], listable: true, allowed: false, error: "", ...counts });
@@ -568,7 +568,7 @@ test("a distraction whose app shares its name can still be renamed", async () =>
     throw "More than one app is called Microsoft Teams. Rename one of them from a session report first.";
   };
   backend.get_rules = () => [teams];
-  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.update_rules = ({ rules: list }) => list;
   let named = null;
   backend.set_rule_names = ({ names }) => (named = names);
   await rules.handleRuleAction({ dataset: { ruleAction: "edit", ruleIndex: "0" } });
@@ -911,7 +911,7 @@ test("a save that finishes leaves another app's popup open", async () => {
   const popup = (key) => ({ kind: "app", key, label: key, name: key, address: key, distraction: false, wasDistraction: true, sessionIds: [7], listable: true, allowed: false, error: "" });
   let finish;
   backend.get_rules = () => [];
-  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.update_rules = ({ rules: list }) => list;
   backend.reclassify_session_app = () => new Promise((done) => (finish = () => done({ id: 7 })));
   history.setAppEdit(popup("code"));
   const saving = history.saveAppEdit();
@@ -1014,7 +1014,7 @@ test("an app moved to another distraction is named, not shown by its key", async
   state.setAppNames({ "ms-teams": "Microsoft Teams" });
   backend.get_rules = () => rules.permanentRules;
   backend.resolve_app_input = () => ({ target: "app", value: "ms-teams" });
-  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.update_rules = ({ rules: list }) => list;
   backend.set_rule_names = ({ names }) => names;
   await typeName("Work chat");
   rules.ruleEditorInput({ id: "rule-app", value: "Microsoft Teams" });
@@ -1268,7 +1268,7 @@ test("a distraction whose name is refused keeps its editor, and Save again finis
   rules.setRuleNames({});
   backend.resolve_app_input = ({ text }) => ({ target: "app", value: text });
   backend.get_rules = () => [];
-  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.update_rules = ({ rules: list }) => list;
   backend.set_rule_names = () => {
     throw "The disk is full.";
   };
@@ -1335,7 +1335,7 @@ test("going on saves the distraction still being typed, and a refused one stays 
     await typeName("Steam");
     await go();
     assert.deepEqual([left(), rules.ruleEditor?.name, rules.ruleEditor?.error], [false, "Steam", "The disk is full."], `${name}, refused`);
-    backend.update_rules = ({ rules: list }) => (calls.push(list.map((rule) => rule.value).join()), { rules: list });
+    backend.update_rules = ({ rules: list }) => (calls.push(list.map((rule) => rule.value).join()), list);
     // Pressed twice, it goes on once.
     await Promise.all([go(), go()]);
     assert.deepEqual([left(), rules.ruleEditor, calls], [true, null, name === "Start focus session" ? ["Steam", "start"] : ["Steam"]], `${name}, saved`);
@@ -1491,7 +1491,7 @@ test("a name being typed after a session is kept by the main button and by anoth
   const item = (key) => ({ key, kind: "website", label: key, name: key, seconds: 600, group: "Work", distraction: false, renaming: false });
   const saved = {};
   Object.assign(backend, {
-    review_session: () => ({ rules: [] }),
+    review_session: () => [],
     set_site_name: ({ key, name }) => ((saved[key] = name), {}),
     get_history: () => [],
     review_candidates: () => [],
