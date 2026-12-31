@@ -499,3 +499,90 @@ test("a microphone that opens after the recording dialog closed is stopped, and 
   await voice.voiceAction("discard-recording");
   assert.deepEqual([voice.recordingOpen, microphone], [false, false]);
 });
+
+test("Escape closes every popup, one at a time, from the top down", async () => {
+  const load = (name) => import(`../src/screens/${name}.ts`);
+  const [voice, session, preflight, overlay] = await Promise.all(["voice", "session", "preflight", "overlay"].map(load));
+  const escape = async () => {
+    keydown[0]({ key: "Escape" });
+    await settle();
+  };
+  const edit = { kind: "app", key: "code", label: "Code", name: "Code", address: "code", distraction: false, wasDistraction: false, sessionIds: [], listable: true, allowed: false, error: "" };
+  backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [] });
+  backend.get_voice_model_download = () => ({ phase: "cancelling", downloaded_bytes: 1, total_bytes: 9, model: {}, runtime: {} });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  backend.release_voice_worker = () => null;
+  backend.get_focus_days = () => [];
+  held.current = 70;
+  await main.refreshSnapshotNow();
+  // From the top down: how each opens, and whether it is open.
+  const layers = {
+    "the Quit question": [() => session.setQuitConfirmOpen(true), () => session.quitConfirmOpen],
+    "a download that is stopping": [() => voice.refreshVoiceDownload(), () => voice.voiceBusy],
+    "Session done": [() => session.setSessionOver({ voice: { speaking: false, voice: "Elise", line: "Done.", moment: "sessionover", turn: 1 }, session: null }), () => session.sessionOver],
+    Share: [() => history.setShareOpen(true), () => history.shareOpen],
+    "deleting the voice engine": [() => voice.voiceAction("ask-delete-model"), () => voice.modelDeleteOpen],
+    "a voice popup": [() => voice.voiceAction("open-model-info"), () => voice.voiceDialog],
+    "a new personality": [() => lines.linesAction("new-tone"), () => lines.newToneDraft !== null],
+    "a personality's menu": [() => lines.linesAction("toggle-tone-menu"), () => lines.toneMenuOpen],
+    "an app": [() => history.setAppEdit(edit), () => history.appEdit],
+    "a distraction": [() => rules.handleRuleAction({ dataset: { ruleAction: "add" } }), () => rules.ruleEditor],
+    "a line": [() => lines.setPhraseEditor({ phraseId: null, tone: "stern", moment: "nudge", text: "Back" }), () => lines.phraseEditor],
+    "deleting history": [() => history.setHistoryConfirm({ kind: "delete-all" }), () => history.historyConfirm],
+    "deleting a voice": [() => voice.voiceAction("confirm-delete-voice", { dataset: { profileId: "nan" } }), () => voice.voiceDeleteTargetId],
+    "a voice's settings": [() => voice.voiceAction("voice-info", { dataset: { voiceId: "starter-male" } }), () => voice.voiceInfoId],
+    "the recording dialog": [() => voice.voiceAction("record-voice"), () => voice.recordingOpen],
+    "Edit distractions": [() => session.sessionAction("open-session-rules"), () => session.sessionRulesOpen],
+    "Getting started": [() => firstRun.setFirstRunOpen(true), () => firstRun.firstRunOpen],
+    "the start screen": [() => preflight.preflightAction("open-preflight"), () => preflight.preflightOpen],
+    "the review": [() => session.setSessionReview({ id: 1, saving: false, items: [] }), () => session.sessionReview],
+    "a report": [() => history.openHistoryReport(1), () => history.historyView === "report"],
+    "the week picker": [() => history.historyAction("toggle-week-picker"), () => history.weekPickerOpen],
+    "a search": [() => history.setHistorySearch("Read"), () => history.historySearch],
+    "the timer window's More": [() => overlay.setOverlayMoreOpen(true), () => overlay.overlayMoreOpen],
+  };
+  const names = Object.keys(layers);
+  const open = () => names.filter((name) => layers[name][1]());
+  state.setActiveTab("history");
+  history.setHistoryView("list"); // an earlier test's report
+  history.setSessionReport(null);
+  assert.deepEqual(open(), []);
+  for (const name of names) {
+    await layers[name][0]();
+    assert.deepEqual(open(), [name]);
+    await escape();
+    assert.deepEqual(open(), [], `${name} closes`);
+  }
+  // All at once, though they never are: each press closes only the one on top. Opening some
+  // puts others away, so what is missing is opened again, and the download last. A new
+  // personality always puts a personality's menu away, so the menu sits this out.
+  const all = names.filter((name) => name !== "a personality's menu");
+  const [quit, download, ...rest] = all;
+  for (let round = 0; round < 4; round += 1) {
+    for (const name of [...rest].reverse()) {
+      if (!layers[name][1]()) await layers[name][0]();
+    }
+  }
+  await layers[download][0]();
+  await layers[quit][0]();
+  assert.deepEqual(open(), all);
+  const closed = [];
+  for (let press = 0; press < all.length; press += 1) {
+    const before = open();
+    await escape();
+    closed.push(before.filter((name) => !layers[name][1]()));
+  }
+  assert.deepEqual(closed, all.map((name) => [name]));
+
+  // A practice that is running is not walked out on.
+  firstRun.setPractice({ id: 70, caught: false });
+  firstRun.setFirstRunOpen(true);
+  await escape();
+  assert.equal(firstRun.firstRunOpen, true);
+  firstRun.setPractice(null);
+  firstRun.setFirstRunOpen(false);
+  state.setActiveTab("session");
+  backend.stop_session();
+  await main.refreshSnapshotNow();
+  await settle();
+});
