@@ -1171,6 +1171,8 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
                         // The keyboard's way to the card: Supervisor, then Cmd-`.
                         | NSWindowCollectionBehavior::ParticipatesInCycle,
                 );
+                probe::watch_spaces();
+                probe::window(&window, "just made, our behaviour set");
             }
         })?;
     }
@@ -1593,6 +1595,8 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     }
     let in_view = window.is_visible().unwrap_or(false) && !cloaked;
     let moved = STATUS_WINDOW_CENTRED.swap(center, Ordering::SeqCst) != center;
+    #[cfg(target_os = "macos")]
+    probe::window(&window, &format!("asked for, card {center}, in view {in_view}, moved {moved}"));
     if in_view && !moved {
         #[cfg(windows)]
         {
@@ -1618,6 +1622,8 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     unhide_app(&app);
     let _ = window.unminimize();
     let _ = window.set_always_on_top(center || pin);
+    #[cfg(target_os = "macos")]
+    probe::window(&window, "always on top set");
     #[cfg(windows)]
     {
         let request = next_status_request();
@@ -1644,6 +1650,17 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         }
         place_status_window(&app, size, center)?;
         let _ = window.show();
+        #[cfg(target_os = "macos")]
+        {
+            probe::window(&window, &format!("shown, card {center}"));
+            let window = window.clone();
+            std::thread::spawn(move || {
+                for wait in [300, 1700] {
+                    std::thread::sleep(Duration::from_millis(wait));
+                    probe::window(&window, &format!("{wait} ms on, card {center}"));
+                }
+            });
+        }
         Ok(0)
     }
 }
@@ -2263,5 +2280,55 @@ mod tests {
         // A new session starts counting from zero, even if the old one had more.
         assert!(!counted_new_nudge(&mut seen, 2, 0));
         assert!(counted_new_nudge(&mut seen, 2, 1));
+    }
+}
+
+/// Test build only, never for main: what macOS says about the timer window each time it is asked
+/// for and shown, and how long after the last change of Space that was.
+#[cfg(target_os = "macos")]
+mod probe {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SPACE_CHANGED: AtomicU64 = AtomicU64::new(0);
+
+    fn now() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_millis() as u64)
+    }
+
+    pub fn window(window: &tauri::WebviewWindow, what: &str) {
+        let shown = window.clone();
+        let what = what.to_owned();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(pointer) = shown.ns_window() else { return };
+            let ns_window: &objc2_app_kit::NSWindow = unsafe { &*pointer.cast() };
+            let (at, changed) = (now(), SPACE_CHANGED.load(Ordering::SeqCst));
+            let since = if changed == 0 { "never".to_owned() } else { format!("{} ms ago", at.saturating_sub(changed)) };
+            eprintln!(
+                "probe {at} {what}: visible {} on active Space {} behaviour {:#x} level {} occlusion {:#x} key {}; Space changed {since}",
+                ns_window.isVisible(), ns_window.isOnActiveSpace(), ns_window.collectionBehavior().0,
+                ns_window.level(), ns_window.occlusionState().0, ns_window.isKeyWindow(),
+            );
+        });
+    }
+
+    pub fn watch_spaces() {
+        use objc2::{msg_send, runtime::AnyObject};
+        let changed = block2::RcBlock::new(|_: *mut AnyObject| {
+            let at = now();
+            SPACE_CHANGED.store(at, Ordering::SeqCst);
+            eprintln!("probe {at} the Space in view changed");
+        });
+        let name = objc2_foundation::NSString::from_str("NSWorkspaceActiveSpaceDidChangeNotification");
+        unsafe {
+            let centre: *mut AnyObject = msg_send![&*objc2_app_kit::NSWorkspace::sharedWorkspace(), notificationCenter];
+            // The centre keeps what it gives back, and the app never stops listening.
+            let _: *mut AnyObject = msg_send![
+                centre,
+                addObserverForName: &*name,
+                object: std::ptr::null_mut::<AnyObject>(),
+                queue: std::ptr::null_mut::<AnyObject>(),
+                usingBlock: &*changed
+            ];
+        }
     }
 }
