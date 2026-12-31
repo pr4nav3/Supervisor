@@ -1234,13 +1234,8 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
 
 /// Debug builds only, for the automation hook: clicks the tray's Quit, its only item.
 #[tauri::command]
-async fn automation_tray(id: String, app: AppHandle) -> Result<(), String> {
-    if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
-        return Err("automation is off".to_string());
-    }
-    if id != "quit" {
-        return Err(format!("no tray item {id}"));
-    }
+async fn automation_tray(app: AppHandle) -> Result<(), String> {
+    automation_dir()?;
     quit(&app);
     Ok(())
 }
@@ -1259,9 +1254,7 @@ fn automation_input(
     y: Option<f64>,
     hold_ms: Option<u64>,
 ) -> Result<(), String> {
-    if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
-        return Err("automation is off".to_string());
-    }
+    automation_dir()?;
     #[cfg(target_os = "macos")]
     {
         use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton};
@@ -1294,9 +1287,9 @@ fn automation_input(
             }
             other => return Err(format!("unknown input kind {other}")),
         }
-        return Ok(());
+        Ok(())
     }
-    #[allow(unreachable_code)]
+    #[cfg(not(target_os = "macos"))]
     {
         let _ = (kind, key, cmd, ctrl, alt, x, y, hold_ms);
         Err("only on macOS".to_string())
@@ -1307,9 +1300,7 @@ fn automation_input(
 /// webview to a TIFF at `path` (no Screen Recording grant needed). `sips` turns it into PNG.
 #[tauri::command]
 fn automation_snapshot(label: String, path: String, height: Option<f64>, app: AppHandle) -> Result<(), String> {
-    if !cfg!(debug_assertions) || std::env::var_os("SUPERVISOR_AUTOMATION").is_none() {
-        return Err("automation is off".to_string());
-    }
+    automation_dir()?;
     let window = app.get_webview_window(&label).ok_or("no such window")?;
     window
         .with_webview(move |webview| {
@@ -2055,13 +2046,18 @@ fn start_automation(app: AppHandle) {
     });
 }
 
+/// The automation hook's folder, or an error in a release build or without the variable.
+fn automation_dir() -> Result<PathBuf, String> {
+    std::env::var_os("SUPERVISOR_AUTOMATION")
+        .filter(|_| cfg!(debug_assertions))
+        .map(PathBuf::from)
+        .ok_or_else(|| "automation is off".to_string())
+}
+
 /// The receiving end of `start_automation`; inert in release builds and without the variable.
 #[tauri::command]
 fn automation_result(text: String) -> Result<(), String> {
-    if !cfg!(debug_assertions) {
-        return Err("automation is off".to_string());
-    }
-    let dir = std::env::var_os("SUPERVISOR_AUTOMATION").map(PathBuf::from).ok_or("automation is off")?;
+    let dir = automation_dir()?;
     let tmp = dir.join("result.json.part");
     std::fs::write(&tmp, text).map_err(|error| error.to_string())?;
     std::fs::rename(&tmp, dir.join("result.json")).map_err(|error| error.to_string())
