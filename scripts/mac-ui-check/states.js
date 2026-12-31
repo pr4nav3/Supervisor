@@ -74,8 +74,8 @@ const STATES = [
   ["preflight-slider", M, async (d) => { click(d, '[data-action="open-preflight"]'); await sleep(300); const r = d.querySelector('.preflight-panel input[type="range"]'); r.value = r.max; r.dispatchEvent(new Event("input", { bubbles: true })); }],
   ["live-mac", M + "?live=1&mac=1", null],
   ["live-unreadable", M + "?live=1&unreadable=1", null],
-  // The window made shorter with the page up: at 650px it just fits, and at 600 the scrollbar comes and narrows it.
-  ["live-mac-shorter", M + "?live=1&mac=1", async (d) => { const { style } = d.defaultView.frameElement; for (const h of [1000, 650, H]) { style.height = `${h}px`; await sleep(300); } }],
+  // The window made shorter with the page up: at 650px it just fits, and at 600 the scrollbar comes and narrows it. Looked at at once, since the next tick redraws the page.
+  ["live-mac-shorter", M + "?live=1&mac=1", async (d) => { const w = d.defaultView, { style } = w.frameElement; for (const h of [1000, 650]) { style.height = `${h}px`; await sleep(300); } style.height = `${H}px`; await new Promise((r) => w.requestAnimationFrame(() => w.requestAnimationFrame(r))); if (d.querySelector(".session-side").getBoundingClientRect().bottom > d.querySelector(".active-session-controls").getBoundingClientRect().top) throw new Error("the cards run over the buttons as the window gets shorter"); }],
   ["live-dark", M + "?live=1&drift=1&dark=1", null],
   ["overlay-interrupt-voice-dark", M + "?view=overlay&live=1&drift=1&voice=1&speak_ms=60000&dark=1", () => sleep(1500), 420, 600],
   ["overlay-corner-dark", M + "?view=overlay&live=1&dark=1", null, 228, 400],
