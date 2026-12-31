@@ -12,7 +12,7 @@ const toPractice = async (d) => {
   for (let i = 0; !d.querySelector('[data-action="first-run-practice"]'); i++) { if (i === 6) throw new Error("no practice step"); click(d, '[data-action="first-run-next"]'); await sleep(300); }
 };
 const STATES = [
-  ["home", M, null],
+  ["home", M, (d) => { if (!d.querySelector(".home-grid")) throw new Error("another page came up instead of Home"); }],
   ["home-mac", M + "?mac=1", null],
   ["onboarding-mac", M + "?mac=1", (d) => click(d, '[data-action="onboard-show"]')],
   ["home-empty", M + "?empty=1", null],
@@ -100,6 +100,9 @@ const snap = window.webkit?.messageHandlers?.snap;
 const results = [];
 // mock.html#only=a,b lays out just those states.
 const ONLY = new URLSearchParams(location.hash.slice(1)).get("only")?.split(",");
+// The app opens the newest session's report at launch if none was offered yet. The page around the
+// frames shares their storage, so whether the first frame showed Home or that report was a race.
+localStorage.setItem("review.lastOffered", String(Number.MAX_SAFE_INTEGER));
 for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.includes(n))) {
   if (ALL_DARK || url.includes("dark=1")) localStorage.setItem("supervisor-theme", "dark"); else localStorage.removeItem("supervisor-theme");
   const frame = document.createElement("iframe");
