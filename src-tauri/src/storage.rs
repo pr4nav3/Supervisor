@@ -1374,18 +1374,6 @@ impl SessionStorage {
         self.summaries("ORDER BY started_at DESC LIMIT ?1", [limit as i64], |_| true)
     }
 
-    fn session_duration_seconds(&self, session_id: u64) -> Result<u64, String> {
-        let seconds: i64 = self
-            .conn
-            .query_row(
-                &format!("SELECT {RUN_SECONDS_SQL} FROM session WHERE id = ?1"),
-                [session_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
-        Ok(seconds as u64)
-    }
-
     fn top_hints_for_session(&self, session_id: u64) -> Result<Vec<String>, String> {
         let mut stmt = self
             .conn
@@ -1415,10 +1403,12 @@ impl SessionStorage {
         let row = self
             .conn
             .query_row(
-                "SELECT goal, strictness, started_at, ended_reason,
-                        focused_seconds, idle_seconds, phone_seconds,
-                        nudge_count, longest_stretch_seconds
-                 FROM session WHERE id = ?1",
+                &format!(
+                    "SELECT goal, strictness, started_at, ended_reason,
+                            focused_seconds, idle_seconds, phone_seconds,
+                            nudge_count, longest_stretch_seconds, {RUN_SECONDS_SQL}
+                     FROM session WHERE id = ?1"
+                ),
                 [id],
                 |row| {
                     Ok((
@@ -1431,6 +1421,7 @@ impl SessionStorage {
                         row.get::<_, i64>(6)?,
                         row.get::<_, i64>(7)?,
                         row.get::<_, i64>(8)?,
+                        row.get::<_, i64>(9)? as u64,
                     ))
                 },
             )
@@ -1446,9 +1437,9 @@ impl SessionStorage {
             phone_seconds,
             nudge_count,
             longest_stretch_seconds,
+            duration_seconds,
         ) = row;
 
-        let duration_seconds = self.session_duration_seconds(id)?;
         // Of the time at the desk: away and asleep time are neither work nor a distraction.
         let focus_percent = rounded_percent(
             focused_seconds as u64,
@@ -1639,7 +1630,10 @@ impl SessionStorage {
     ) -> Result<Vec<SessionSummary>, String> {
         let mut stmt = self
             .conn
-            .prepare(&format!("{SUMMARY_SELECT} WHERE ended_at IS NOT NULL {filter}"))
+            .prepare(&format!(
+                "SELECT id, goal, started_at, focused_seconds, nudge_count, {RUN_SECONDS_SQL}
+                 FROM session WHERE ended_at IS NOT NULL {filter}"
+            ))
             .map_err(|error| error.to_string())?;
         let rows = stmt.query_map(params, summary_from_row).map_err(|error| error.to_string())?;
         let mut summaries = Vec::new();
@@ -1654,7 +1648,6 @@ impl SessionStorage {
 
     fn complete_summary(&self, mut summary: SessionSummary) -> Result<SessionSummary, String> {
         summary.top_hints = self.top_hints_for_session(summary.id)?;
-        summary.duration_seconds = self.session_duration_seconds(summary.id)?;
         summary.segments = summary_segments(&self.load_spans_for_session(summary.id)?);
         Ok(summary)
     }
@@ -2256,8 +2249,6 @@ fn apps_from_spans(spans: &[ReportSpan]) -> Vec<RecapApp> {
     apps
 }
 
-const SUMMARY_SELECT: &str = "SELECT id, goal, started_at, focused_seconds, nudge_count FROM session";
-
 /// The session's spans as runs of one state, in order. Touching spans of the same state merge;
 /// time with no span stays a gap, so the list draws as the report's bar does, only smaller.
 fn summary_segments(spans: &[ReportSpan]) -> Vec<SummarySegment> {
@@ -2284,13 +2275,13 @@ fn summary_segments(spans: &[ReportSpan]) -> Vec<SummarySegment> {
     segments
 }
 
-/// Reads a `SUMMARY_SELECT` row; `complete_summary` adds hints, run time and segments.
+/// Reads a row of `summaries`; `complete_summary` adds hints and segments.
 fn summary_from_row(row: &rusqlite::Row) -> rusqlite::Result<SessionSummary> {
     Ok(SessionSummary {
         id: row.get::<_, i64>(0)? as u64,
         goal: row.get(1)?,
         started_at: row.get(2)?,
-        duration_seconds: 0,
+        duration_seconds: row.get::<_, i64>(5)? as u64,
         focus_seconds: row.get::<_, i64>(3)? as u64,
         nudges: row.get::<_, i64>(4)? as u64,
         top_hints: Vec::new(),
