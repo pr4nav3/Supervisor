@@ -2483,7 +2483,6 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
 /// audio could then be the user's, so a voice already here is left for the next start.
 fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>, rewritten: Option<&BTreeSet<String>>) {
     let nothing = BTreeSet::new();
-    let rewritten = rewritten.or(Some(&nothing)).map(|_| &nothing);
     for (id, name, file) in STARTER_PROFILES {
         let Some(src) = starter_resource(file, app) else {
             continue;
