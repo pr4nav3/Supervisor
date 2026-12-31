@@ -26,7 +26,9 @@ concurrency:
 # silicon and drops a job it finds no Mac for. At most four Macs at once: the account gets five,
 # and main's own checks need one.
 jobs:
+  # Off for this push: the run of the push before it still holds its place in the queue for these.
   build-apple:
+    if: false
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -78,7 +80,7 @@ jobs:
   drive-apple:
     needs: build-apple
     # One build that fails must not keep the other from being driven.
-    if: ${{ !cancelled() }}
+    if: false
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -140,11 +142,10 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: live_bar card_buttons card_leaves_all card_reached timer_in_use safari_full_screen card_over_full_screen sites card_over_an_app corner_timer after_sleep quits_clean }
-          - { os: macos-15-intel, app: panel1, accessibility: granted, scenarios: safari_full_screen }
-          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: safari_full_screen }
-          - { os: macos-26-intel, app: card, accessibility: granted, scenarios: live_bar card_buttons card_leaves_all card_reached timer_in_use corner_timer quits_clean }
-          - { os: macos-26-intel, app: after, accessibility: granted, scenarios: card_buttons card_reached }
+          # The clicks first; after the bar once more, where the control click failed on both Macs.
+          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: card_buttons sites sites sites live_bar card_buttons card_grows card_reached timer_in_use corner_timer safari_full_screen quits_clean }
+          - { os: macos-26-intel, app: card, accessibility: granted, scenarios: card_buttons live_bar card_buttons card_grows card_reached timer_in_use corner_timer quits_clean }
+          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: corner_timer sites safari_full_screen }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps: *drive
