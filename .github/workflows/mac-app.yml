@@ -35,14 +35,12 @@ jobs:
       - run: python3 scripts/mac-drive/pretend.py
 
   build-apple:
-    # Intel only: the Apple silicon Macs are busy with the run before.
-    if: false
     needs: pretend
     strategy:
       matrix:
         include:
-          # mac-card, as merged
-          - { app: card, commit: 606b5fd8c402d9c1674119c10e366b4342720253 }
+          # main with the timer that always comes with a session
+          - { app: main, commit: e4261e8265447813d80c60d0e259e4c771747d55 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -87,9 +85,9 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # Every change of Space, with the app as merged: nothing in it moves the window along.
-          - { os: macos-26, app: card, accessibility: granted, scenarios: comes_along quick_restart }
-          - { os: macos-15, app: card, accessibility: granted, scenarios: comes_along quick_restart }
+          # A session started at once, the timer off and on, and two apps in full screen.
+          - { os: macos-26, app: main, accessibility: granted, scenarios: quick_restart timer_switch comes_along }
+          - { os: macos-15, app: main, accessibility: granted, scenarios: quick_restart timer_switch comes_along }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps: &drive
@@ -118,6 +116,8 @@ jobs:
           retention-days: 14
 
   build-intel:
+    # Apple silicon only: macOS 15 Intel has seen all of this.
+    if: false
     needs: pretend
     strategy:
       max-parallel: 1

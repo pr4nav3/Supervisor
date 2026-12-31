@@ -1286,11 +1286,21 @@ def comes_along(mac):
             return "typed before and after the click, and their app still fills the screen"
         return test
 
+    def text_edit():
+        file = mac.out / "words.txt"
+        file.write_text("Some words")
+        subprocess.run(["open", "-a", "TextEdit", str(file)], check=True, timeout=60)
+        mac.wait("TextEdit in front", lambda: mac.front() == "TextEdit", 20)
+        time.sleep(3)
+        if not fills(mac, "TextEdit"):
+            mac.look("key", 3, "cmd", "ctrl")
+
+    neutral = lambda: open_stage(mac, "full")
+    reached = False
     for turn in range(1, FULL_TURNS + 1):
         what = ("timer", "card")[turn % 2]
         of = f"{turn} of {FULL_TURNS}"
         if mac.check(f"Safari in a window, the {what} up, {of}", ready(what)):
-            neutral = lambda: open_stage(mac, "full")
             for name, move, app, full in (
                     ("comes along to Safari's full screen", key, "Safari", True),
                     ("comes back to the desktop", key, "Safari", False),
@@ -1298,16 +1308,25 @@ def comes_along(mac):
                     ("comes along to another app in full screen", neutral, "Neutral", True),
                     ("comes back to Safari's full screen", to_safari, "Safari", True),
                     ("comes along to the other app again", neutral, "Neutral", True)):
-                mac.check(f"the {what} {name}, {of}", leg(what, move, app, full))
+                passed = mac.check(f"the {what} {name}, {of}", leg(what, move, app, full))
+                reached = reached or (passed and app == "Neutral")
             mac.check(f"the keyboard and the screen stay with the app under the {what}, {of}", still_theirs(what))
         mac.end_session()
         close("Neutral", "Safari")
         time.sleep(3)
+    if not reached:
+        # Hosted Macs drop our own app's full screen after Safari's: once with an app of macOS's.
+        if mac.check("Safari in a window, the timer up, before TextEdit", ready("timer")):
+            for name, move, app in (("Safari's full screen before TextEdit", key, "Safari"), ("TextEdit in full screen", text_edit, "TextEdit"),
+                                    ("Safari's full screen from TextEdit", to_safari, "Safari"), ("TextEdit in full screen again", text_edit, "TextEdit")):
+                mac.check(f"the timer comes along to {name}", leg("timer", move, app, True))
+        mac.end_session()
+        close("TextEdit", "Safari")
 
 
 def quick_restart(mac):
     """A session ended while its card is up, and another started: at once, before the timer's page
-    has looked, or after it has. Noted, not judged."""
+    has looked, or after it has. The timer has to be there either way."""
     for turn in range(1, 5):
         at_once = bool(turn % 2)
 
@@ -1320,12 +1339,16 @@ def quick_restart(mac):
                 mac.call("stop_session")
             else:
                 mac.end_session()
-            mac.start_session(STAGE)
-            open_stage(mac)
-            time.sleep(8)
-            mac.note(f"the next session started {'at once' if at_once else 'after the page looked'}, {turn} of 4", {
-                "the timer or card on the screen": bool(mac.timer_window()), "in front": mac.front(),
-                "its page says": (mac.js("return document.body.innerText", "overlay") or "")[:120]})
+
+            def next_one():
+                mac.start_session(STAGE)
+                open_stage(mac)
+                time.sleep(8)
+                says = (mac.js("return document.body.innerText", "overlay") or "")[:120]
+                if (mac.timer_window() or {}).get("w") != TIMER_WIDTH:
+                    raise Failed(f"no timer on the screen: {mac.timer_window()}; its page says {says!r}")
+                return says
+            mac.check(f"the timer of a session started {'at once' if at_once else 'after the page looked'}, {turn} of 4", next_one)
         mac.end_session()
         close("Neutral")
 
