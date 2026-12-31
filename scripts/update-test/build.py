@@ -77,13 +77,7 @@ for version in ("1.0.0", "1.0.1"):
     else:
         run(sys.executable, "scripts/bump_version.py", version)
     if os.environ.get("FRONT") and version == "1.0.1":
-        # A trial in this copy alone: does the new version come to the front if it asks to?
-        source = ROOT / "src-tauri/src/lib.rs"
-        text = source.read_text(encoding="utf-8")
-        old = "        let _ = window.show();\n        after_first_show(window);\n"
-        assert text.count(old) == 1
-        ask = "raise_main_window(window.app_handle())" if os.environ["FRONT"] == "raise" else "let _ = window.set_focus()"
-        source.write_text(text.replace(old, "        let _ = window.show();\n        after_first_show(window.clone());\n        " + ask + ";\n"), encoding="utf-8")
+        run("git", "apply", ROOT / "scripts/update-test/raise.patch")  # the change of branch raise-after-update
     (root / "build/webcam/version.txt").write_text(version)
     run(npx, "tauri", "build", "--bundles", bundle, "--config", "src-tauri/tauri.bundle.conf.json", cwd=root, env=signing)
     if bundle == "nsis":

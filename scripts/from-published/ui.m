@@ -48,9 +48,31 @@ int main(int count, char **arguments) {
         if (count < 3) return 2;
         pid_t pid = atoi(arguments[1]);
         NSString *verb = @(arguments[2]), *name = count > 3 ? @(arguments[3]) : @"", *text = count > 4 ? @(arguments[4]) : @"";
+        if ([verb isEqual:@"top"]) {  // ui 0 top: whose ordinary window lies on top
+            NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+            for (NSDictionary *window in windows) {
+                if ([window[(id)kCGWindowLayer] intValue] == 0) { printf("%s\n", [window[(id)kCGWindowOwnerName] UTF8String]); return 0; }
+            }
+            return 8;
+        }
         if (!AXIsProcessTrusted()) { printf("not trusted for Accessibility\n"); return 6; }
-        if ([verb isEqual:@"at"]) {  // ui PID at X Y: the mouse, at a place the page gave
-            CGPoint at = CGPointMake(name.doubleValue, text.doubleValue);
+        if ([verb isEqual:@"at"]) {  // ui PID at X Y HEIGHT: the mouse, at a place in the page, which is HEIGHT high
+            // The page's own window.screenX and outerHeight are 0 in this webview; the window says where it is.
+            NSArray *windows = get((__bridge id)AXUIElementCreateApplication(pid), @"AXWindows");
+            double height = count > 5 ? atof(arguments[5]) : 0;
+            CGPoint at = CGPointZero;
+            CGSize size = CGSizeZero;
+            BOOL found = NO;
+            for (id window in windows) {
+                id place = get(window, @"AXPosition"), room = get(window, @"AXSize");
+                if (!place || !room) continue;
+                AXValueGetValue((__bridge AXValueRef)place, kAXValueCGPointType, &at);
+                AXValueGetValue((__bridge AXValueRef)room, kAXValueCGSizeType, &size);
+                if (size.height >= height && size.height < height + 60) { found = YES; break; }  // the page and a title bar
+            }
+            if (!found) { printf("no window for a page %.0f high among %lu\n", height, (unsigned long)windows.count); return 7; }
+            at.x += name.doubleValue;
+            at.y += size.height - height + text.doubleValue;
             CGEventType steps[] = {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp};
             for (int step = 0; step < 3; step++) {
                 CGEventRef event = CGEventCreateMouseEvent(NULL, steps[step], at, kCGMouseButtonLeft);

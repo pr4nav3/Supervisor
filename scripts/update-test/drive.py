@@ -147,6 +147,14 @@ def front():
     return subprocess.run("lsappinfo info -only name $(lsappinfo front)", shell=True, capture_output=True, text=True).stdout.strip()
 
 
+def top():
+    """Whose window lies on top, whoever has the keyboard."""
+    if WINDOWS:  # in the middle of where the app opens
+        return shell("Add-Type -Namespace Win -Name Top -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr WindowFromPoint(long p); [DllImport(\"user32.dll\")] public static extern IntPtr GetAncestor(IntPtr w, uint kind); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint p);';"
+                     "$p = 0; [void][Win.Top]::GetWindowThreadProcessId([Win.Top]::GetAncestor([Win.Top]::WindowFromPoint(([long]400 -shl 32) -bor 512), 2), [ref]$p); (Get-Process -Id $p).ProcessName").strip()
+    return subprocess.run([str(out.parent / "ui"), "0", "top"], capture_output=True, text=True).stdout.strip()
+
+
 def click(name):
     """A real click of the mouse on a button, for what the system allows only after one."""
     ui = pathlib.Path(__file__).resolve().parents[1] / "from-published"
@@ -159,9 +167,9 @@ def click(name):
         subprocess.run(["clang", "-O", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices", "-o", str(tool), str(ui / "ui.m")], check=True)
         at = js("const b = [...document.querySelectorAll('button')].find((b) => b.innerText.trim().toLowerCase() === " + json.dumps(name.lower()) + ");"
                 " b.scrollIntoView({ block: 'center' }); await new Promise((done) => setTimeout(done, 500)); const r = b.getBoundingClientRect();"
-                " return [window.screenX + r.x + r.width / 2, window.screenY + window.outerHeight - window.innerHeight + r.y + r.height / 2, window.screenX, window.screenY, window.outerHeight, window.innerHeight]")
+                " return [r.x + r.width / 2, r.y + r.height / 2, window.innerHeight]")
         log("the button is at", at)
-        command = [str(tool), pid, "at", str(round(at[0])), str(round(at[1]))]
+        command = [str(tool), pid, "at", *(str(round(part)) for part in at)]
     answer = subprocess.run(command, capture_output=True, text=True, timeout=60)
     log("click", name, "->", answer.stdout.strip(), answer.stderr.strip()[:300])
     return answer.returncode == 0
@@ -330,7 +338,7 @@ def rounds(count):
     """The same clicked update many times over: how often is the new window in front afterwards?"""
     threading.Thread(target=ThreadingTCPServer(("127.0.0.1", 8779), Feed).serve_forever, daemon=True).start()
     serve(entry["signature"], package)
-    ahead = 0
+    ahead = above = 0
     if not WINDOWS:
         subprocess.run(["open", "-a", "TextEdit"])  # someone else to be behind
     for turn in range(1, count + 1):
@@ -354,15 +362,17 @@ def rounds(count):
         # Nothing is looked at while it happens, or the looking could change who gets the front.
         time.sleep(20)
         assert version() == "1.0.1" and running() and not first & running(), (version(), running())
-        after = front()
+        after, highest = front(), top()
         in_front = after.startswith("supervisor ") if WINDOWS else NAME in after
         ahead += in_front
-        log(f"round {turn}: before the click {before!r}, 20 s after it {after!r}:", "in front" if in_front else "BEHIND")
-        if turn <= 3:
+        on_top = highest == ("supervisor" if WINDOWS else NAME)
+        above += on_top
+        log(f"round {turn}: before the click {before!r}, 20 s after it {after!r}:", "has the keyboard," if in_front else "no keyboard,", "on top" if on_top else f"BEHIND {highest}")
+        if turn <= 3 or not on_top:
             picture(f"round-{turn}")
         subprocess.run([str(EXE), "--quit"], timeout=60) if WINDOWS else subprocess.run(["pkill", "-TERM", "-f", str(EXE)])
         wait("closed", lambda: not running(), 30)
-    log(f"in front {ahead} of {count} times")
+    log(f"on top {above} of {count} times, with the keyboard {ahead}")
 
 
 try:

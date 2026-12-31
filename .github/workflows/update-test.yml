@@ -20,8 +20,8 @@ jobs:
       # The commit the published Windows installer was built from.
       OLD: ${{ contains(github.event.head_commit.message, '[update published windows]') && '07a1ae260a179e8063b16141e1c9addde8292ab4' || '' }}
       ROUNDS: ${{ contains(github.event.head_commit.message, '[ten rounds]') && '10' || '' }}
-      # A trial in the test copy: 1.0.1 asks for the front at its start.
-      FRONT: ${{ contains(github.event.head_commit.message, '[asking for the front]') && '1' || contains(github.event.head_commit.message, '[raised only]') && 'raise' || '' }}
+      # 1.0.1 with the change of branch raise-after-update.
+      FRONT: ${{ contains(github.event.head_commit.message, '[with the change]') && '1' || '' }}
     defaults:
       run:
         shell: bash
@@ -47,7 +47,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: update-built
-          key: update-built-${{ runner.os }}-${{ env.OLD }}-${{ env.FRONT }}-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'scripts/update-test/build.py') }}
+          key: update-built-${{ runner.os }}-${{ env.OLD }}-${{ env.FRONT }}-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'scripts/update-test/build.py', 'scripts/update-test/raise.patch') }}
       - name: Build the older and the newer version
         if: steps.built.outputs.cache-hit != 'true'
         env:
@@ -66,8 +66,8 @@ jobs:
         env:
           DRIVER: ${{ contains(github.event.head_commit.message, '[busy windows]') && 'drive_busy.py' || 'drive.py' }}
         run: python "scripts/update-test/$DRIVER" update-built "$RUNNER_TEMP/out"
-      # In the same job because a Mac is hard to get: the same rounds with a 1.0.1 that asks for the front.
-      - name: Build the copy that asks for the front
+      # In the same job because a Mac is hard to get: the same rounds with the change of branch raise-after-update.
+      - name: Build it with the change
         if: ${{ !cancelled() && contains(github.event.head_commit.message, '[and asking]') }}
         env:
           APPLE_SIGNING_IDENTITY: "-"
@@ -76,7 +76,7 @@ jobs:
         run: |
           [ -d node_modules ] || npm ci
           python scripts/update-test/build.py $BUNDLE asking-built
-      - name: Press update in that copy
+      - name: Press update with the change
         if: ${{ !cancelled() && contains(github.event.head_commit.message, '[and asking]') }}
         run: python scripts/update-test/drive.py asking-built "$RUNNER_TEMP/out/asking"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
