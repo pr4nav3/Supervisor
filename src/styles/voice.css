@@ -244,10 +244,13 @@ button.personality-more:active {
   font-weight: 650;
 }
 
-/* Each card is as tall as its lines; a short one does not stretch to its neighbour. */
+/* Each card is as tall as its lines; a short one does not stretch to its neighbour. The rows say
+   max-content because WebKit keeps an auto row's old height when the window gets narrower, and
+   the cards ran into each other. */
 .moment-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: max-content;
   align-items: start;
   gap: 12px;
 }
