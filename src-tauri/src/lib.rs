@@ -987,6 +987,7 @@ pub fn run() {
                 if !MAIN_WINDOW_SHOWN.load(std::sync::atomic::Ordering::SeqCst) {
                     eprintln!("supervisor: the page did not draw in time; showing the window anyway");
                     show_main_window(&handle);
+                    probe::say("shown by the 3 s fallback");
                 }
             });
             start_session_ticker(app.handle().clone());
@@ -1388,6 +1389,7 @@ fn window_painted(window: tauri::WebviewWindow, dark: bool) {
     let _ = window.set_background_color(Some(if dark { DARK_CANVAS } else { LIGHT_CANVAS }));
     if window.label() == MAIN_WINDOW_LABEL && !MAIN_WINDOW_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let _ = window.show();
+        probe::say("shown because the page asked");
         after_first_show(window);
     }
 }
@@ -2269,7 +2271,9 @@ mod probe {
 
     pub fn say(what: &str) {
         static BEGAN: OnceLock<Instant> = OnceLock::new();
-        eprintln!("probe {} {what}", BEGAN.get_or_init(Instant::now).elapsed().as_millis());
+        // The clock as well, to set beside the page's own times.
+        let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_millis());
+        eprintln!("probe {} at {clock} {what}", BEGAN.get_or_init(Instant::now).elapsed().as_millis());
     }
 
     pub fn timed<F>(handler: F) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static

@@ -260,6 +260,7 @@ async function init(): Promise<void> {
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
   }
   await refreshSnapshot();
+  performance.mark("snapshot in");
   historyHydrated = true;
   if (appView === "overlay") {
     windowPainted();
@@ -272,8 +273,12 @@ async function init(): Promise<void> {
     }
     // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
     // with its data. That is the first frame worth showing.
-    void Promise.all([refreshTrends(false), refreshVoiceStatus(false)]).catch(showFailure).then(() => {
+    void Promise.all([
+      refreshTrends(false).finally(() => performance.mark("trends in")),
+      refreshVoiceStatus(false).finally(() => performance.mark("voice status in")),
+    ]).catch(showFailure).then(() => {
       render();
+      performance.mark("drawn");
       showOnceOnScreen();
     });
     // Not waited for: History's week, read ahead so arriving there draws it at once.
@@ -296,8 +301,8 @@ function windowPainted(): void {
  *  be none. */
 function showOnceOnScreen(): void {
   if (!PerformanceObserver.supportedEntryTypes.includes("element")) {
-    requestAnimationFrame(windowPainted);
-    setTimeout(windowPainted, 50);
+    requestAnimationFrame(() => { performance.mark("frame came"); windowPainted(); });
+    setTimeout(() => { performance.mark("timer came"); windowPainted(); }, 50);
     return;
   }
   new PerformanceObserver((list, observer) => {
