@@ -2,7 +2,7 @@
 import {serve,browser} from "./cdp.mjs";
 const theme=process.argv[2], dir=process.cwd()+"/prof-tr-"+theme+Date.now(), b=await browser(dir,9500+Math.floor(Math.random()*400)); const got={};
 await b.send("Page.addScriptToEvaluateOnNewDocument",{source:`window.LOG=[];for(const n of ["play","pause"]){const f=HTMLMediaElement.prototype[n];HTMLMediaElement.prototype[n]=function(){LOG.push(n+" "+this.src.split('/').pop());return f.call(this)};}`});
-for(const [name,root] of [["before","before"],["after","after"]]){const s=await serve(root), o=got[name]=[]; let n=0; const say=(w,v)=>o.push(w+": "+JSON.stringify(v));
+for(const [name,root] of [["before","before"],["after","after"],["again","before"]]){const s=await serve(root), o=got[name]=[]; let n=0; const say=(w,v)=>o.push(w+": "+JSON.stringify(v));
  const cards=`[...document.querySelectorAll('.fcard')].map(c=>c.className.replace(/\\b(fcard|cream|yellow|coral|green|in)\\b/g,'').trim())`;
  for(const [w,h] of [[1440,900],[390,844]]) for(const motion of ["no-preference","reduce"]){ const at=`${w} ${motion} `;
   await b.send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:motion},{name:"prefers-color-scheme",value:theme}]}); await b.size(w,h); await b.go(s.url+"?"+(++n));
@@ -17,10 +17,10 @@ for(const [name,root] of [["before","before"],["after","after"]]){const s=await 
   for(const p of [0.35,0.6,0.9,0.1]){await b.ev(`(()=>{const e=document.getElementById('scene');scrollTo({top:e.offsetTop+(e.offsetHeight-innerHeight)*${p},behavior:'instant'})})()`); await b.sleep(900); if(p===0.35||p===0.6){await b.ev("document.getElementById('c-orb').click()"); await b.sleep(1200);} say(at+"demo step "+p,await b.ev(`[document.getElementById('card').className,document.getElementById('c-title').textContent,document.getElementById('c-line').textContent,document.getElementById('c-voice').className,document.getElementById('corner').className,document.querySelector('.slide.on').dataset.slide,LOG.slice()]`));}
   await b.click(".tab.rd"); await b.sleep(2200); say(at+"Reddit tab",await b.ev(`[document.getElementById('c-title').textContent,LOG.slice(-1)]`)); await b.ev("document.getElementById('back').click()"); await b.sleep(500);
   await b.ev("document.querySelector('.eye').scrollIntoView({block:'center',behavior:'instant'})"); await b.sleep(900);
-  for(const [x,y] of [[5,5],[w-5,h-5],[w/2+10,h/2]]){await b.send("Input.dispatchMouseEvent",{type:"mouseMoved",x,y}); await b.sleep(400); say(at+"eye looks to "+[x,y],await b.ev("document.querySelector('.look').style.transform"));}
+  for(const [x,y] of [[5,5],[w-5,h-5],[w/2+10,h/2]]){await b.send("Input.dispatchMouseEvent",{type:"mouseMoved",x,y}); await b.sleep(400); /* it lifts under the pointer, so look once more when it has settled */ for(const d of [1,0]){await b.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:x-d,y}); await b.sleep(150);} say(at+"eye looks to "+[x,y],await b.ev("document.querySelector('.look').style.transform"));}
   await b.click(".eye"); const a=await b.ev("document.querySelector('.eye').className"); await b.sleep(600); say(at+"wink",[a,await b.ev("document.querySelector('.eye').className")]);
   await b.ev("scrollTo({top:0,behavior:'instant'})"); await b.sleep(500); await b.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:5,y:5}); await b.sleep(300); say(at+"eye off screen stays",await b.ev("document.querySelector('.look').style.transform"));
   await b.click("#theme"); say(at+"theme",await b.ev("[document.documentElement.dataset.theme||'light',getComputedStyle(document.querySelector('.fcard .orb-core')).backgroundColor]")); await b.click("#theme");
  } s.close();}
-let bad=0; got.before.forEach((x,i)=>{const same=x===got.after[i]; if(!same){bad++; console.log("DIFFERENT\n  before",x,"\n  after ",got.after[i]);} else console.log("same",x.slice(0,230));});
+let bad=0; got.before.forEach((x,i)=>{if(x!==got.again[i])console.log("main differs from itself\n  ",x,"\n  ",got.again[i]);}); got.before.forEach((x,i)=>{const same=x===got.after[i]; if(!same){bad++; console.log("DIFFERENT\n  before",x,"\n  after ",got.after[i]);} else console.log("same",x.slice(0,230));});
 console.log(theme,"compared",got.before.length,"of",got.after.length,"different",bad,"page errors",b.errs); await b.kill(); process.exit(bad||b.errs.length||got.before.length!==got.after.length?1:0);

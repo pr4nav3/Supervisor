@@ -25,7 +25,7 @@ for(const [w,h] of [[390,844],[1024,768]]) await tally("recording picture",w,h,a
 motion="no-preference"; await media();
 for(const [w,h] of [[1440,900],[1024,768],[390,844]]) for(const [name,s] of Object.entries(sites)){
  const id=`${theme}-${w}-${name}`, say=(c,v)=>out(c,name.padEnd(6),theme,`${w}x${h}`,v); let n=0; const go=q=>b.go(s.url+"?"+(++n)+q);
- await b.size(w,h);
+ await b.size(w,h); await b.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:2,y:h-2}); // the pointer off everything, not where the last round left it
  motion="reduce"; await media(); await go("");
  out("theme",name,await b.ev("document.documentElement.dataset.theme||'light'"));
  await b.ev("document.getElementById('voice-screen').scrollIntoView({behavior:'instant'})"); await ready(); await b.ev("document.getElementById('voice-screen').scrollIntoView({behavior:'instant'})"); await b.sleep(300); say("9b08b89 recorder, reduce motion",await b.ev(rec)); await shot("rec-"+id);
