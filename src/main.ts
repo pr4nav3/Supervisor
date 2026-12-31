@@ -302,7 +302,10 @@ function windowPainted(): void {
 function showOnceOnScreen(): void {
   if (!PerformanceObserver.supportedEntryTypes.includes("element")) {
     requestAnimationFrame(() => { performance.mark("frame came"); windowPainted(); });
-    setTimeout(() => { performance.mark("timer came"); windowPainted(); }, 50);
+    // Test build only: the same app with and without the timer, start by start on one Mac.
+    if (!localStorage.getItem("no launch timer")) {
+      setTimeout(() => { performance.mark("timer came"); windowPainted(); }, 50);
+    }
     return;
   }
   new PerformanceObserver((list, observer) => {
