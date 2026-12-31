@@ -1,0 +1,61 @@
+# TESTING BRANCH ONLY, never for main. Shows that an update really installs: an older and a newer
+# version are built under a test name, signed with a key made in the run and gone with its machine,
+# and the older one is updated by pressing its button. Nothing is published and no secret is used.
+# A job runs only when the commit message names its system, so the scarce Macs wait for Windows.
+name: update-test
+
+on:
+  push:
+    branches: [test-updater]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: contains(github.event.head_commit.message, 'Windows')
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps: &steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - name: Build the older and the newer version
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+          BUNDLE: ${{ runner.os == 'Windows' && 'nsis' || 'app' }}
+        run: |
+          npm ci
+          python scripts/update-test/build.py $BUNDLE "$RUNNER_TEMP/update"
+      - name: Press update
+        run: python scripts/update-test/drive.py "$RUNNER_TEMP/update" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: update-test-${{ runner.os }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+
+  mac:
+    if: contains(github.event.head_commit.message, 'Mac')
+    runs-on: macos-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps: *steps
