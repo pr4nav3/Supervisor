@@ -66,6 +66,19 @@ jobs:
         env:
           DRIVER: ${{ contains(github.event.head_commit.message, '[busy windows]') && 'drive_busy.py' || 'drive.py' }}
         run: python "scripts/update-test/$DRIVER" update-built "$RUNNER_TEMP/out"
+      # In the same job because a Mac is hard to get: the same rounds with a 1.0.1 that asks for the front.
+      - name: Build the copy that asks for the front
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[and asking]') }}
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+          BUNDLE: ${{ runner.os == 'Windows' && 'nsis' || 'app' }}
+          FRONT: "1"
+        run: |
+          [ -d node_modules ] || npm ci
+          python scripts/update-test/build.py $BUNDLE asking-built
+      - name: Press update in that copy
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[and asking]') }}
+        run: python scripts/update-test/drive.py asking-built "$RUNNER_TEMP/out/asking"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

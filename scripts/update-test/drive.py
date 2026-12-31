@@ -157,7 +157,11 @@ def click(name):
         tool = out.parent / "ui"
         subprocess.run(["clang", "-O", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices", "-o", str(tool), str(ui / "ui.m")], check=True)
         command = [str(tool), pid, "click", name]
-    answer = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    for _ in range(12):  # a Mac's webview has no controls to show until it has been asked for them once
+        answer = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        if answer.returncode != 3:
+            break
+        time.sleep(1)
     log("click", name, "->", answer.stdout.strip(), answer.stderr.strip()[:300])
     return answer.returncode == 0
 
