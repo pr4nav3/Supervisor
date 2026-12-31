@@ -1,0 +1,84 @@
+# TESTING BRANCH ONLY, never for main. The app with the real voice engine on GitHub's machines:
+# the engine and its model come from the public release, through the app's own page. A test
+# identifier, nothing published, no secret. A job runs only when the commit message names its
+# system, so the scarce Macs wait for Windows.
+name: voice-engine
+
+on:
+  push:
+    branches: [voice-engine-ci]
+
+permissions:
+  contents: read
+
+# Never two Mac runs side by side; a run under way is left to finish.
+concurrency:
+  group: voice-engine
+
+jobs:
+  windows:
+    if: contains(github.event.head_commit.message, 'Windows')
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      SCENARIOS: damaged cancel quitting forced
+    defaults: &defaults
+      run:
+        shell: bash
+    steps: &steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      # First: the app makes no line without enough memory, and its limit stays as it is.
+      - id: memory
+        run: python scripts/voice-drive/memory.py
+      - if: steps.memory.outputs.enough == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.memory.outputs.enough == 'true'
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - if: steps.memory.outputs.enough == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      # Optimised, or checking 1.9 GB of files would take many times longer than for a user.
+      - if: steps.memory.outputs.enough == 'true'
+        name: Build the test copy
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: 2
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          npm ci
+          npx tauri build --debug ${{ runner.os == 'Windows' && '--no-bundle' || '--bundles app' }} --config scripts/voice-drive/test.json
+      - if: steps.memory.outputs.enough == 'true'
+        name: Drive it
+        run: |
+          APP=src-tauri/target/debug/supervisor.exe
+          if [ "$RUNNER_OS" = macOS ]; then
+            APP="src-tauri/target/debug/bundle/macos/Supervisor Voice Test.app"
+            codesign --force --sign - --entitlements src-tauri/Entitlements.plist "$APP"
+          fi
+          python scripts/voice-drive/drive.py "$APP" "$RUNNER_TEMP/out" $SCENARIOS
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: voice-engine-${{ runner.os }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  mac:
+    if: contains(github.event.head_commit.message, 'Mac')
+    # The engine for the Mac is for Apple silicon only.
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      SCENARIOS: forced cancel quitting
+    defaults: *defaults
+    steps: *steps
