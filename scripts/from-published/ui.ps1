@@ -1,0 +1,43 @@
+# Uses an app the way a screen reader does: its controls by name, through UI Automation. The
+# published build has no automation hook, and WebView2 ignores a debugging port on the runner.
+#   ui.ps1 PID tree
+#   ui.ps1 PID press NAME        the last control of that name (a dialog's comes after the page's)
+#   ui.ps1 PID type NAME TEXT
+#   ui.ps1 PID keys NAME KEYS    focuses the control, then SendKeys
+param([int]$Id, [string]$Verb, [string]$Name, [string]$Text)
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+$A = [Windows.Automation.AutomationElement]
+$S = [Windows.Automation.TreeScope]
+$mine = New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty, $Id)
+$all = [Windows.Automation.Condition]::TrueCondition
+$found = foreach ($window in $A::RootElement.FindAll($S::Children, $mine)) { $window.FindAll($S::Descendants, $all) }
+function Get-Pattern($element, $pattern) { $got = $null; if ($element.TryGetCurrentPattern($pattern::Pattern, [ref]$got)) { $got } }
+if ($Verb -eq "tree") {
+  foreach ($e in $found) {
+    $c = $e.Current; $more = ""
+    $t = Get-Pattern $e ([Windows.Automation.TogglePattern]); if ($t) { $more += " [" + $t.Current.ToggleState + "]" }
+    $v = Get-Pattern $e ([Windows.Automation.ValuePattern]); if ($v -and $v.Current.Value) { $more += " = " + $v.Current.Value }
+    if (-not $c.IsEnabled) { $more += " (disabled)" }
+    if ($c.Name -or $more) { $c.ControlType.ProgrammaticName.Replace("ControlType.", "") + ": " + $c.Name + $more }
+  }
+  exit 0
+}
+$named = @($found | Where-Object { $_.Current.Name -eq $Name -and $_.Current.ControlType.ProgrammaticName -ne "ControlType.Text" })
+if (-not $named) { $named = @($found | Where-Object { $_.Current.Name -eq $Name }) }
+if (-not $named) { Write-Output "no control named '$Name'"; exit 3 }
+$e = $named[-1]
+if ($Verb -eq "press") {
+  $p = Get-Pattern $e ([Windows.Automation.InvokePattern])
+  if ($p) { $p.Invoke(); "invoked"; exit 0 }
+  $p = Get-Pattern $e ([Windows.Automation.TogglePattern])
+  if ($p) { $p.Toggle(); "toggled to " + $p.Current.ToggleState; exit 0 }
+  Write-Output ("cannot press a " + $e.Current.ControlType.ProgrammaticName); exit 4
+}
+$e.SetFocus(); Start-Sleep -Milliseconds 300
+if ($Verb -eq "type") {
+  $p = Get-Pattern $e ([Windows.Automation.ValuePattern]); $p.SetValue($Text); "now '" + $p.Current.Value + "'"; exit 0
+}
+if ($Verb -eq "keys") { [Windows.Forms.SendKeys]::SendWait($Text); Start-Sleep -Milliseconds 300; "sent"; exit 0 }
+exit 5

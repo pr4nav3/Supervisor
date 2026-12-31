@@ -1,0 +1,38 @@
+# TESTING BRANCH ONLY, never for main. The way every current user takes: the published app is
+# installed with the users' own line and used, then today's version is installed over it with the
+# install script. The app keeps its real name here, so this runs on GitHub's machines alone.
+# Nothing is published and no secret is used. The commit message says what runs: [published windows]
+# or [published mac], with [use only] to stop before the build.
+name: from-published
+
+on:
+  push:
+    branches: [test-updater]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: contains(github.event.head_commit.message, '[published windows]')
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps: &steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: python -m py_compile scripts/from-published/*.py
+      - name: Install the published app and use it
+        run: python scripts/from-published/use_old.py "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: from-published-${{ runner.os }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14

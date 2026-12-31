@@ -1,7 +1,7 @@
 # TESTING BRANCH ONLY, never for main. Shows that an update really installs: an older and a newer
 # version are built under a test name, signed with a key made in the run and gone with its machine,
 # and the older one is updated by pressing its button. Nothing is published and no secret is used.
-# A job runs only when the commit message names its system, so the scarce Macs wait for Windows.
+# A job runs only when the commit message holds [update windows] or [update mac], so the scarce Macs wait for Windows.
 name: update-test
 
 on:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   windows:
-    if: contains(github.event.head_commit.message, 'Windows')
+    if: contains(github.event.head_commit.message, '[update windows]')
     runs-on: windows-latest
     timeout-minutes: 75
     defaults:
@@ -66,7 +66,7 @@ jobs:
           retention-days: 14
 
   mac:
-    if: contains(github.event.head_commit.message, 'Mac')
+    if: contains(github.event.head_commit.message, '[update mac]')
     runs-on: macos-latest
     timeout-minutes: 75
     defaults:
