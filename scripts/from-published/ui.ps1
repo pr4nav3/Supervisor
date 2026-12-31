@@ -40,6 +40,9 @@ if ($Verb -eq "press") {
   if ($p) { $p.Invoke(); "invoked"; exit 0 }
   $p = Get-Pattern $e ([Windows.Automation.TogglePattern])
   if ($p) { $p.Toggle(); "toggled to " + $p.Current.ToggleState; exit 0 }
+  # A button that opens a dialog says so, and is offered as something to expand.
+  $p = Get-Pattern $e ([Windows.Automation.ExpandCollapsePattern])
+  if ($p) { $p.Expand(); "expanded"; exit 0 }
   Write-Output ("cannot press a " + $e.Current.ControlType.ProgrammaticName); exit 4
 }
 $e.SetFocus(); Start-Sleep -Milliseconds 300
