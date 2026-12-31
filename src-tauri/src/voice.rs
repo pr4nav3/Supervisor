@@ -409,16 +409,9 @@ impl VoiceWorker {
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => worker_stopped(&stderr_tail),
             };
-            let cancelled = self.inner.stop_after.load(Ordering::SeqCst);
             drop(live);
             self.kill();
-            return Err(if cancelled {
-                "Generating was canceled.".to_string()
-            } else if was_loaded {
-                failure
-            } else {
-                self.load_failure(root, failure)
-            });
+            return Err(if was_loaded { failure } else { self.load_failure(root, failure) });
         };
 
         // A line that is not the reply means stdout is out of step; a fresh worker is safer
