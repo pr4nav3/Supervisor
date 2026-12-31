@@ -296,7 +296,7 @@
     fcards.forEach(function (c) { right = Math.max(right, c.getBoundingClientRect().right); });
     if (right > edge) fanBox.style.transform = "translateX(" + Math.round(edge - right) + "px)";
   }
-  fitFan(); addEventListener("resize", fitFan); if (document.fonts) document.fonts.ready.then(fitFan);
+  fitFan(); addEventListener("resize", fitFan); if (document.fonts) document.fonts.ready.then(function () { fitFan(); tail(); });
   function tail() {
     var last = sheets[sheets.length - 1], foot = document.querySelector("footer").offsetHeight;
     /* each row parks centred in the window (with the footer's height counted in, so the last
