@@ -802,7 +802,6 @@ impl Pomodoro {
 #[derive(Debug, Default)]
 struct Camera {
     last_frame_at: Option<Duration>,
-    present: bool,
     absent_since: Option<Duration>,
     /// While a phone is in view: when it was first seen. Its span is the open span.
     phone_since: Option<Duration>,
@@ -1654,8 +1653,7 @@ impl Session {
         if (phone || self.phone_active()) && now.saturating_sub(self.last_accounted_at) > LOST_TIME_AFTER {
             return;
         }
-        self.camera.present = present;
-        if self.camera.present {
+        if present {
             self.camera.absent_since = None;
             self.seen_at = self.seen_at.max(now);
         } else {
