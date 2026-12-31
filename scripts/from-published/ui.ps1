@@ -4,7 +4,6 @@
 #   ui.ps1 PID press NAME        the last control of that name (a dialog's comes after the page's)
 #   ui.ps1 PID click NAME        with the mouse, as a hand would
 #   ui.ps1 PID type NAME TEXT
-#   ui.ps1 PID front             brings its window to the front
 param([int]$Id, [string]$Verb, [string]$Name, [string]$Text)
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -15,10 +14,6 @@ $mine = New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty, $
 $all = [Windows.Automation.Condition]::TrueCondition
 $found = foreach ($window in $A::RootElement.FindAll($S::Children, $mine)) { $window.FindAll($S::Descendants, $all) }
 function Get-Pattern($element, $pattern) { $got = $null; if ($element.TryGetCurrentPattern($pattern::Pattern, [ref]$got)) { $got } }
-if ($Verb -eq "front") {
-  $A::RootElement.FindFirst($S::Children, $mine).SetFocus(); Start-Sleep -Milliseconds 500
-  $front = $A::FocusedElement.Current.ProcessId; "in front: " + (Get-Process -Id $front).ProcessName; exit [int]($front -ne $Id)
-}
 if ($Verb -eq "tree") {
   foreach ($e in $found) {
     $c = $e.Current; $more = ""

@@ -102,11 +102,12 @@ try:
     distraction = subprocess.Popen(["notepad.exe"]) if WINDOWS else run("open", "-a", "TextEdit")
     if WINDOWS:
         time.sleep(3)
-        log(run("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HERE / "ui.ps1", distraction.pid, "front").stdout.strip())
+        # Its window belongs to another process than the one started, so it is found by its title.
+        log("Notepad in front:", powershell("$w = New-Object -ComObject WScript.Shell; $w.SendKeys('%'); $w.AppActivate('Notepad')").stdout.strip())
     time.sleep(60)
     tree("distracted")
     if WINDOWS:
-        distraction.terminate()
+        powershell("Stop-Process -Name notepad")
     else:
         run("osascript", "-e", 'tell application "TextEdit" to quit')
     time.sleep(15)
@@ -121,6 +122,7 @@ try:
     log("schema", before["version"], "rules", [(rule["target"], rule["value"]) for rule in before["rules"]])
     log("settings", {key: value[:120] for key, value in before["settings"].items()})
     done = [session for session in before["sessions"] if session["ended_at"]]
+    check("it has a distraction in it", done and done[0]["distracted_seconds"] > 20, [(span["label"] or span["app"], span["state"], span["seconds"]) for span in before["spans"]])
     check("a finished session is stored", len(done) == 1 and done[0]["goal"] == "Finish the report", done)
     check("a second session is running", len(before["sessions"]) == 2, before["sessions"][-1]["goal"])
 except Exception as error:
