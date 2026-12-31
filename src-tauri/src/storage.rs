@@ -2024,11 +2024,6 @@ pub fn ratable(kind: &str, key: &str) -> bool {
     }
 }
 
-/// Spans that are not drift: they extend a focus stretch and end a drift.
-fn on_task(state: &str) -> bool {
-    state == "focused"
-}
-
 /// Rows written by the old window-class fallback have no trustworthy app identity.
 fn legacy_unidentified_window(key: &str) -> bool {
     [
@@ -2077,7 +2072,7 @@ fn drift_recoveries(spans: &[ReportSpan]) -> Vec<u64> {
         }
         previous_end = span.started_offset_seconds.saturating_add(span.seconds);
         match span.state.as_str() {
-            state if on_task(state) => {
+            "focused" => {
                 if let Some(seconds) = drifting.take() {
                     recoveries.push(seconds);
                 }
@@ -2105,7 +2100,7 @@ fn focused_stretches(spans: &[ReportSpan]) -> Vec<u64> {
         }
         previous_end = span.started_offset_seconds.saturating_add(span.seconds);
         match span.state.as_str() {
-            state if on_task(state) => current += span.seconds,
+            "focused" => current += span.seconds,
             "distracted" | "idle" | "suspicious" | "phone" | "unknown" if current > 0 => {
                 stretches.push(current);
                 current = 0;
