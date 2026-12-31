@@ -936,10 +936,27 @@ def card_buttons(mac):
         bring_forward(mac)
         if mac.text(".preflight-panel"):
             raise RuntimeError("not tested: the start screen was already open")
+        # "Session done." lies over the page a moment after a session: closed by a real click on its
+        # own button, as a person has to. A click by script on the tab goes through behind it.
+        closed = False
+        try:
+            mac.wait("Session done.", lambda: mac.text("#session-over-title"), 4)
+            mac.click("close-session-over", "main")
+            mac.wait("that box closed", lambda: mac.text("#session-over-title") is None, 5)
+            closed = True
+        except Failed as error:
+            if mac.text("#session-over-title"):
+                raise Failed(f"Session done. stays up: {error}") from None
         mac.js("document.querySelector('[data-tab=\"session\"]').click()")
         time.sleep(1)
         mac.click("open-preflight", "main")
-        return bool(mac.wait("the start screen", lambda: mac.text(".preflight-panel"), 5))
+        try:
+            mac.wait("the start screen", lambda: mac.text(".preflight-panel"), 5)
+        except Failed as error:
+            lies_over = mac.js("const r = document.querySelector('[data-action=\"open-preflight\"]')?.getBoundingClientRect();"
+                               "const top = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return top ? [top.tagName, top.className] : null")
+            raise Failed(f"{error}; the page got {mac.js('return window.driveClicks')}, at the button now {lies_over}, Session done. closed first: {closed}") from None
+        return "with Session done. closed first" if closed else "no box in the way"
     # Closed again: a session begun by command would leave it standing, which no person can do.
     mac.check("a real click works in the main window", in_the_main_window, lambda: mac.press("close-preflight"))
 
