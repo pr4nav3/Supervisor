@@ -1224,16 +1224,8 @@ impl Session {
     }
 
     fn finish(&mut self, now: Duration, storage: Option<&SessionStorage>) {
-        if self.open_span_is_capture_gap() {
-            self.account_nothing(now);
-        } else if self.is_recording() {
-            self.account_current(now);
-        } else {
-            self.last_accounted_at = now;
-        }
         self.close_open_span(now, storage);
         self.claim_tail(now, storage);
-        self.finish_timer_hold(now);
     }
 
     /// A read that fails during a switch (Alt-Tab to a minimised window, a virtual desktop
