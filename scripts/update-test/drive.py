@@ -358,7 +358,7 @@ def rounds(count):
         in_front = after.startswith("supervisor ") if WINDOWS else NAME in after
         ahead += in_front
         log(f"round {turn}: before the click {before!r}, 20 s after it {after!r}:", "in front" if in_front else "BEHIND")
-        if turn <= 2 or not in_front:
+        if turn <= 3:
             picture(f"round-{turn}")
         subprocess.run([str(EXE), "--quit"], timeout=60) if WINDOWS else subprocess.run(["pkill", "-TERM", "-f", str(EXE)])
         wait("closed", lambda: not running(), 30)

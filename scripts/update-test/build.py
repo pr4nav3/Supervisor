@@ -82,7 +82,8 @@ for version in ("1.0.0", "1.0.1"):
         text = source.read_text(encoding="utf-8")
         old = "        let _ = window.show();\n        after_first_show(window);\n"
         assert text.count(old) == 1
-        source.write_text(text.replace(old, "        let _ = window.show();\n        after_first_show(window.clone());\n        let _ = window.set_focus();\n"), encoding="utf-8")
+        ask = "raise_main_window(window.app_handle())" if os.environ["FRONT"] == "raise" else "let _ = window.set_focus()"
+        source.write_text(text.replace(old, "        let _ = window.show();\n        after_first_show(window.clone());\n        " + ask + ";\n"), encoding="utf-8")
     (root / "build/webcam/version.txt").write_text(version)
     run(npx, "tauri", "build", "--bundles", bundle, "--config", "src-tauri/tauri.bundle.conf.json", cwd=root, env=signing)
     if bundle == "nsis":

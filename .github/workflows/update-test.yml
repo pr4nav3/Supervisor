@@ -21,7 +21,7 @@ jobs:
       OLD: ${{ contains(github.event.head_commit.message, '[update published windows]') && '07a1ae260a179e8063b16141e1c9addde8292ab4' || '' }}
       ROUNDS: ${{ contains(github.event.head_commit.message, '[ten rounds]') && '10' || '' }}
       # A trial in the test copy: 1.0.1 asks for the front at its start.
-      FRONT: ${{ contains(github.event.head_commit.message, '[asking for the front]') && '1' || '' }}
+      FRONT: ${{ contains(github.event.head_commit.message, '[asking for the front]') && '1' || contains(github.event.head_commit.message, '[raised only]') && 'raise' || '' }}
     defaults:
       run:
         shell: bash
