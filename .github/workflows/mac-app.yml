@@ -35,6 +35,8 @@ jobs:
       - run: python3 scripts/mac-drive/pretend.py
 
   build-apple:
+    # Intel only: one Mac is enough for the timer's words.
+    if: false
     needs: pretend
     strategy:
       matrix:
@@ -116,15 +118,14 @@ jobs:
           retention-days: 14
 
   build-intel:
-    # Apple silicon only: macOS 15 Intel has seen all of this.
-    if: false
     needs: pretend
     strategy:
       max-parallel: 1
       matrix:
         include:
-          # mac-hide: the timer that waits is remembered, without the sessions' lock
-          - { app: hide, commit: 999b9f630b8dc15a1e22ebd76f24b62cef27ba1f }
+          # mac-timer-permission, and main without it
+          - { app: timer, commit: eed3ed55aa1a40c53eb6ade1cf881aa302551044 }
+          - { app: main, commit: b6e78780bfecd41a33143c15be06ce68bf55ae99 }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *build
@@ -136,7 +137,9 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { os: macos-15-intel, app: hide, accessibility: granted, scenarios: card_when_hidden corner_timer }
+          - { os: macos-15-intel, app: timer, accessibility: missing, scenarios: unseen_site }
+          # The same without the change has to fail over a website.
+          - { os: macos-15-intel, app: main, accessibility: missing, scenarios: unseen_site }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps: *drive
