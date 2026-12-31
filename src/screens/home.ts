@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ReportSpan, SessionReport } from "../core/types";
 import {
-  dayKey, dayOfYear, daysBetween, formatHours, formatMinutes, medianOf, mondayOf, monthLabel, parseDayKey,
+  addDaysKey, dayKey, dayOfYear, daysBetween, formatHours, formatMinutes, medianOf, mondayOf, monthLabel, parseDayKey,
   STREAK_DAY_SECONDS, streakLabel,
 } from "../core/format";
 import { attr, escapeHtml, showFeedback } from "../core/dom";
@@ -36,8 +36,9 @@ export function homeTip(): HomeTip | null {
   if (history.length >= 3 && !settings.webcam_enabled && !hidden("webcam")) {
     return { id: "webcam", text: "Catch your phone or watch too", label: "Turn on", action: "tip-webcam" };
   }
-  const oldest = history[history.length - 1];
-  if (oldest && Date.now() - new Date(oldest.started_at).getTime() >= 6 * 86_400_000 && !hidden("share")) {
+  // The first day in Trends: the list of sessions here has only the newest twenty.
+  const oldest = trends.daily_focus[0]?.date;
+  if (oldest && oldest <= addDaysKey(dayKey(new Date()), -6) && !hidden("share")) {
     return { id: "share", text: "Share your week", label: "Open", action: "tip-share" };
   }
   return null;

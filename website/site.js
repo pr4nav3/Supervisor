@@ -204,7 +204,7 @@
       $("c-voice").classList.remove("muted");
       setWords($("c-line"), "“" + t.line + "”");
       card.className = "card on-color caught"; face("caught");
-      if (opts.speak) play(t.clip, [$("c-voice")]); else stop();
+      stop(); if (opts.speak) play(t.clip, [$("c-voice")]);
     }
     if (next === "phone") {
       $("kicker").textContent = "Phone in view"; $("c-title").textContent = "Your phone is out."; $("c-who").textContent = "Elise said";
@@ -232,8 +232,8 @@
       pending = setTimeout(function () { apply("caught", { tab: key, speak: true }); }, reduce ? 0 : 650);
     });
   });
-  $("back").addEventListener("click", function () { apply(scrollState()); });
-  $("allow").addEventListener("click", function () { apply(scrollState()); });
+  $("back").addEventListener("click", function () { apply("session"); });
+  $("allow").addEventListener("click", function () { apply("session"); });
   $("c-orb").addEventListener("click", function () {
     if (state === "phone") return play("phone", [$("c-voice")]);
     var key = tabs.filter(function (t) { return t.classList.contains("front"); })[0].dataset.tab;
@@ -331,7 +331,7 @@
       var now = was ? r.bottom > 0 && r.top < innerHeight : r.top < innerHeight * 0.66 && r.bottom > 0;
       if (now !== was) {
         el.classList.toggle("in", now);
-        if (el.id === "voice-screen") { if (now && !reduce) recRun(); else recReset(); }
+        if (el.id === "voice-screen" && !reduce) { if (now) recRun(); else recReset(); }
       }
       /* covered once the next row has slid over it, or once the end of the stack has pushed it
          up past its parking spot (a tall row under a short last one) */
