@@ -591,6 +591,17 @@ async function dropLineAudio(phraseId: string): Promise<void> {
   }
 }
 
+/** Deleted lines take their audio along, in every voice. They are gone already: audio that
+ *  could not be removed is said, and undoes nothing. */
+async function deleteLinesAudio(lineIds: string[]): Promise<void> {
+  stopClip();
+  try {
+    (await invoke<VoiceProfileSummary[]>("delete_lines_audio", { lineIds })).forEach(upsertProfile);
+  } catch (error) {
+    setVoiceError(errorText(error));
+  }
+}
+
 /** Why a personality can't take this name, in a toast's words; null when it can. */
 function toneNameProblem(name: string): string | null {
   if (!name) {
@@ -620,7 +631,7 @@ async function createTone(): Promise<void> {
   closeToneForms();
   await setVoiceTone(clipsVoice(), name);
 }
-/** Custom phrases go; bundled ones are hidden, so they stay deletable without a clip cleanup. */
+/** Custom phrases go; bundled ones are hidden. */
 async function deletePhrase(phraseId: string): Promise<void> {
   const saved = await editLibrary(() => {
     if (customPhrases.some((phrase) => phrase.id === phraseId)) {
@@ -634,6 +645,7 @@ async function deletePhrase(phraseId: string): Promise<void> {
     return;
   }
   phraseEditor = null;
+  await deleteLinesAudio([phraseId]);
   render();
   showFeedback("Line deleted");
 }
@@ -826,6 +838,7 @@ async function deleteTone(tone: VoiceTone): Promise<void> {
     paintLines();
     return;
   }
+  const lineIds = customPhrases.filter((phrase) => sameTone(phrase.tone, tone)).map((phrase) => phrase.id);
   const saved = await editLibrary(() => {
     customPhraseSets = customPhraseSets.filter((item) => !sameTone(item, tone));
     customPhrases = customPhrases.filter((phrase) => !sameTone(phrase.tone, tone));
@@ -833,6 +846,7 @@ async function deleteTone(tone: VoiceTone): Promise<void> {
   if (!saved) {
     return;
   }
+  await deleteLinesAudio(lineIds);
   render();
   showFeedback(`${toneLabel(tone)} deleted`);
 }
@@ -865,8 +879,8 @@ export function effectivePhrases(): PhraseDefinition[] {
 }
 
 /** The voice engine names a line's audio file by its id, cleaned: an id it would change (one cut
- *  to end in "_") never finds its audio. A deleted line's audio stays on disk, so its id is not
- *  used again, or the new line would speak the old words. */
+ *  to end in "_") never finds its audio. A line deleted in an older version left its audio on disk,
+ *  so an id with audio is not used again, or the new line would speak the old words. */
 function uniqueCustomPhraseId(text: string): string {
   const base = cleanSlug(cleanSlug(text).slice(0, 48)) || "phrase";
   return freeId(`custom_${base}`, new Set([

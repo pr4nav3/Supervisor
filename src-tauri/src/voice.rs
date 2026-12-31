@@ -1194,6 +1194,37 @@ pub fn delete_clip(
     profile_summary(&profile_dir(&root, &profile_id), &profile_id)
 }
 
+/// Takes the audio of deleted lines out of every voice.
+pub fn delete_lines_audio(app: &AppHandle, line_ids: &[String]) -> Result<Vec<VoiceProfileSummary>, String> {
+    delete_lines_audio_at(&voice_root(app)?, Some(app), line_ids)
+}
+
+/// A starter voice keeps the takes the app shipped: they came with it, nobody made them here. One
+/// file that can't be removed leaves none of the others behind.
+fn delete_lines_audio_at(
+    root: &Path,
+    app: Option<&AppHandle>,
+    line_ids: &[String],
+) -> Result<Vec<VoiceProfileSummary>, String> {
+    let mut failed = None;
+    for voice in fs::read_dir(profiles_dir(root)).into_iter().flatten().flatten() {
+        let id = voice.file_name().to_string_lossy().into_owned();
+        for clip in fs::read_dir(voice.path().join("clips")).into_iter().flatten().flatten().map(|entry| entry.path()) {
+            let Some(line) = line_ids.iter().find(|line| clip_path_matches(&clip, line)) else {
+                continue;
+            };
+            let shipped = is_starter_profile(&id)
+                && came_with_the_app(&clip, &starter_resource(&format!("{id}/{line}.wav"), app).unwrap_or_default());
+            if !shipped {
+                if let Err(error) = fs::remove_file(&clip) {
+                    failed = Some(crate::plain("Some of the deleted audio could not be removed.", error));
+                }
+            }
+        }
+    }
+    failed.map_or_else(|| Ok(profile_summaries(root)), Err)
+}
+
 pub fn generate_clips(
     app: AppHandle,
     worker: &VoiceWorker,
@@ -3381,6 +3412,48 @@ mod tests {
             assert_eq!(fs::read(clips.join("gentle_itll_keep.wav")).unwrap(), vec![3; 100]);
             assert_eq!(audio(&root, "elise", "gentle_thats_enough"), ["gentle_thats_enough.wav"], "not rewritten: the new voice");
         }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_deleted_line_takes_its_audio_along_in_every_voice() {
+        let root = test_dir("delete-lines");
+        seed(&root);
+        // Derek: a line made again by the user, one with the take it came with.
+        let derek = profile_dir(&root, "derek").join("clips");
+        fs::remove_file(derek.join("gentle_itll_keep.wav")).unwrap();
+        fs::write(derek.join("01_gentle_itll_keep.wav"), vec![9; 100]).unwrap();
+        // A recorded voice: the same bundled line, a line of the user's, and lines with names like them.
+        let nan = profile_dir(&root, "nan");
+        fs::create_dir_all(nan.join("clips")).unwrap();
+        fs::write(nan.join("reference.wav"), vec![1; 100]).unwrap();
+        let kept = ["01_custom_gentle_itll_keep.wav", "01_custom_hello_2.wav"];
+        for name in ["01_custom_hello.wav", "01_gentle_itll_keep.wav"].iter().chain(&kept) {
+            fs::write(nan.join("clips").join(name), vec![2; 100]).unwrap();
+        }
+        let ids = ["custom_hello", "gentle_itll_keep", "gentle_come_on_back"].map(str::to_string);
+        // The line is playing: its file is open.
+        let playing = fs::File::open(nan.join("clips/01_custom_hello.wav")).unwrap();
+        delete_lines_audio_at(&root, None, &ids).unwrap();
+        drop(playing);
+
+        let mut left: Vec<String> = fs::read_dir(nan.join("clips")).unwrap().flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, kept);
+        assert!(nan.join("reference.wav").is_file(), "the recording stays");
+        assert_eq!(audio(&root, "derek", "gentle_come_on_back"), ["gentle_come_on_back.wav"], "the app's own take stays");
+        for _ in 0..2 {
+            assert!(audio(&root, "derek", "gentle_itll_keep").is_empty());
+            seed(&root); // the next start doesn't bring it back
+        }
+
+        // One that can't be removed (here a folder) is said, and the others still go.
+        fs::create_dir_all(nan.join("clips/01_custom_hello.wav")).unwrap();
+        fs::write(nan.join("clips/custom_hello.wav"), vec![2; 100]).unwrap();
+        fs::write(derek.join("custom_hello.wav"), vec![2; 100]).unwrap();
+        assert!(delete_lines_audio_at(&root, None, &ids).is_err());
+        assert!(!derek.join("custom_hello.wav").exists() && !nan.join("clips/custom_hello.wav").exists());
         let _ = fs::remove_dir_all(root);
     }
 
