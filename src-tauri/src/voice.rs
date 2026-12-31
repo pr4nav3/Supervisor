@@ -2396,12 +2396,25 @@ const STARTER_CLIPS_MARKER: &str = "starter-clips-seeded";
 /// recording is a new voice, and its bundled lines replace the ones made from the old one.
 const STARTER_RECORDING_MARKER: &str = "starter-recording";
 
+/// The takes 1.0 shipped for Elise, before her new recording; Derek's are still the bundled ones.
+/// A release that changes a starter voice's takes adds the ones it replaces here.
+const ELISE_1_0_TAKES: &str = include_str!("elise_1_0_takes.sha256");
+
+/// Whether this audio is, byte for byte, a take the app shipped rather than one the user made.
+fn came_with_the_app(clip: &Path, bundled: &Path) -> bool {
+    let sha256 = |path: &Path| sha256_file(path, &AtomicBool::new(false)).ok();
+    let Some(clip) = sha256(clip) else {
+        return false;
+    };
+    ELISE_1_0_TAKES.lines().any(|line| line.starts_with(&clip)) || sha256(bundled).is_some_and(|take| take == clip)
+}
+
 /// The bundled phrase clips (`voices/<id>/<phrase_id>.wav`), so a first session with a starter
 /// voice already speaks. Each is offered once; a clip the profile already has for it is kept,
 /// unless the voice changed (`replace`): then every bundled line still in the folder is made
 /// from the new recording. A line the user deleted stays deleted, their own lines stay theirs.
-/// A bundled line in `rewritten` is one of those: it keeps the audio the user made, and the
-/// bundled take, which says the old words, is taken out and never put in.
+/// A bundled line in `rewritten` is one of those: no bundled take is put in for it, and one it
+/// still has is taken out, since it says the old words. Any other audio is the user's.
 fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandle>, rewritten: &BTreeSet<String>) {
     let Some(entries) = starter_resource(id, app).and_then(|src| fs::read_dir(src).ok()) else {
         return;
@@ -2421,9 +2434,13 @@ fn seed_starter_clips(dir: &Path, id: &str, replace: bool, app: Option<&AppHandl
     let mut existing: Vec<PathBuf> = fs::read_dir(&clips)
         .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
         .unwrap_or_default();
-    // A take that came with the app is named after its line; one the user made has a number in front.
-    for phrase in rewritten {
-        let _ = fs::remove_file(clips.join(format!("{phrase}.wav")));
+    for take in &bundled {
+        let Some(phrase) = take.file_stem().and_then(|value| value.to_str()).filter(|phrase| rewritten.contains(*phrase)) else {
+            continue;
+        };
+        for clip in existing.iter().filter(|clip| clip_path_matches(clip, phrase) && came_with_the_app(clip, take)) {
+            let _ = fs::remove_file(clip);
+        }
     }
     if replace {
         for phrase in bundled.iter().filter_map(|path| path.file_stem().and_then(|value| value.to_str())) {
@@ -2472,7 +2489,7 @@ fn seed_starter_profiles(root: &Path, app: Option<&AppHandle>, rewritten: Option
         };
         let dir = profile_dir(root, id);
         let dest = dir.join("reference.wav");
-        if (rewritten.is_none() && dest.exists()) || fs::create_dir_all(&dir).is_err() {
+        if (rewritten.is_none() && dir.exists()) || fs::create_dir_all(&dir).is_err() {
             continue;
         }
         let length = |path: &Path| fs::metadata(path).map(|meta| meta.len()).ok();
@@ -3286,59 +3303,112 @@ mod tests {
         seed_starter_profiles(root, None, Some(&BTreeSet::new()));
     }
 
-    #[test]
-    fn a_rewritten_starter_line_never_speaks_the_words_it_came_with() {
-        let root = test_dir("starter-rewritten");
-        let dir = profile_dir(&root, "elise");
+    /// The names of a starter voice's audio files for one line.
+    fn audio(root: &Path, voice: &str, line: &str) -> Vec<String> {
+        let entries = fs::read_dir(profile_dir(root, voice).join("clips")).unwrap();
+        entries.flatten().filter(|entry| clip_path_matches(&entry.path(), line))
+            .map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()
+    }
+
+    /// Elise as an older version left her: another recording, and these audio files.
+    fn elise_from_before(root: &Path, files: &[(&str, &[u8])]) -> PathBuf {
+        let dir = profile_dir(root, "elise");
         let clips = dir.join("clips");
-        let old_voice = || {
-            fs::create_dir_all(&clips).unwrap();
-            let _ = fs::remove_file(dir.join(STARTER_RECORDING_MARKER));
-            fs::write(dir.join("reference.wav"), vec![1u8; 4000]).unwrap();
-        };
-        old_voice();
-        // Rewritten: one the user generated, one that still has the audio it came with, one without
-        // audio, and one this voice was never given. The last line here was not rewritten.
-        fs::write(clips.join("01_gentle_come_on_back.wav"), vec![2u8; 100]).unwrap();
-        fs::write(clips.join("gentle_itll_keep.wav"), vec![3u8; 100]).unwrap();
-        fs::write(clips.join("01_gentle_thats_enough.wav"), vec![4u8; 100]).unwrap();
-        let offered = "gentle_come_on_back\ngentle_itll_keep\ngentle_thats_enough\nstern_not_the_work";
-        fs::write(dir.join(STARTER_CLIPS_MARKER), offered).unwrap();
-        let rewritten: BTreeSet<String> =
-            ["gentle_come_on_back", "gentle_itll_keep", "stern_not_the_work", "gentle_finish_the_work"]
-                .map(str::to_string).into();
-        let audio = |voice: &str, line: &str| -> Vec<String> {
-            let entries = fs::read_dir(profile_dir(&root, voice).join("clips")).unwrap();
-            entries.flatten().filter(|entry| clip_path_matches(&entry.path(), line))
-                .map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()
-        };
+        fs::create_dir_all(&clips).unwrap();
+        fs::write(dir.join("reference.wav"), vec![1u8; 4000]).unwrap();
+        for (name, bytes) in files {
+            fs::write(clips.join(name), bytes).unwrap();
+        }
+        let offered: Vec<&str> = files.iter().map(|(name, _)| clip_phrase_id(name.trim_end_matches(".wav"))).collect();
+        fs::write(dir.join(STARTER_CLIPS_MARKER), offered.join("\n")).unwrap();
+        clips
+    }
 
-        // The voice's new recording, then the next start.
+    fn rewritten<const N: usize>(lines: [&str; N]) -> BTreeSet<String> {
+        lines.map(str::to_string).into()
+    }
+
+    #[test]
+    fn a_voices_new_recording_leaves_the_audio_of_a_rewritten_line() {
+        let root = test_dir("rewritten-made");
+        // The second has the name of a bundled take and other content, so it is the user's too.
+        let clips = elise_from_before(&root, &[
+            ("01_gentle_come_on_back.wav", &[2; 100]),
+            ("gentle_itll_keep.wav", &[3; 100]),
+            ("01_gentle_thats_enough.wav", &[4; 100]),
+        ]);
+        let mine = rewritten(["gentle_come_on_back", "gentle_itll_keep"]);
+        // The update, then the next start.
         for _ in 0..2 {
-            seed_starter_profiles(&root, None, Some(&rewritten));
-            assert_eq!(audio("elise", "gentle_come_on_back"), ["01_gentle_come_on_back.wav"], "the user's audio stays");
-            assert_eq!(fs::read(clips.join("01_gentle_come_on_back.wav")).unwrap(), vec![2u8; 100]);
-            for line in ["gentle_itll_keep", "stern_not_the_work", "gentle_finish_the_work"] {
-                assert!(audio("elise", line).is_empty(), "{line} speaks words the user replaced");
-            }
-            assert_eq!(audio("elise", "gentle_thats_enough"), ["gentle_thats_enough.wav"], "a line not rewritten gets the new voice");
+            seed_starter_profiles(&root, None, Some(&mine));
+            assert_eq!(audio(&root, "elise", "gentle_come_on_back"), ["01_gentle_come_on_back.wav"]);
+            assert_eq!(fs::read(clips.join("01_gentle_come_on_back.wav")).unwrap(), vec![2; 100]);
+            assert_eq!(fs::read(clips.join("gentle_itll_keep.wav")).unwrap(), vec![3; 100]);
+            assert_eq!(audio(&root, "elise", "gentle_thats_enough"), ["gentle_thats_enough.wav"], "not rewritten: the new voice");
         }
-        // A starter voice that arrives after the lines were rewritten.
-        for line in &rewritten {
-            assert!(audio("derek", line).is_empty(), "{line} speaks words the user replaced");
-        }
-        assert!(!audio("derek", "gentle_thats_enough").is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
 
-        // The saved lines can't be read: nobody knows whose audio this is, so all of it stays.
-        old_voice();
-        let before = clip_summaries(&clips).unwrap().len();
+    #[test]
+    fn a_rewritten_line_loses_the_take_it_came_with() {
+        let root = test_dir("rewritten-only");
+        seed(&root);
+        for voice in ["derek", "elise"] {
+            assert_eq!(audio(&root, voice, "gentle_come_on_back"), ["gentle_come_on_back.wav"]);
+        }
+        for _ in 0..2 {
+            seed_starter_profiles(&root, None, Some(&rewritten(["gentle_come_on_back"])));
+            for voice in ["derek", "elise"] {
+                assert!(audio(&root, voice, "gentle_come_on_back").is_empty(), "{voice} says the old words");
+                assert!(!audio(&root, voice, "gentle_itll_keep").is_empty());
+            }
+        }
+        // 1.0's takes for Elise are known by their fingerprints: one for each line, none of today's.
+        let today = starter_resource("elise", None).unwrap();
+        let mut count = 0;
+        for line in ELISE_1_0_TAKES.lines() {
+            let (sha256, name) = line.split_once("  ").unwrap();
+            assert_eq!(sha256.len(), 64);
+            assert_ne!(sha256_file(&today.join(name), &AtomicBool::new(false)).unwrap(), sha256);
+            count += 1;
+        }
+        assert_eq!(count, fs::read_dir(today).unwrap().count());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_rewritten_line_a_voice_never_had_gets_no_take() {
+        let root = test_dir("rewritten-new");
+        elise_from_before(&root, &[("gentle_itll_keep.wav", &[3; 100])]);
+        let mine = rewritten(["gentle_come_on_back"]);
+        seed_starter_profiles(&root, None, Some(&mine));
+        for voice in ["derek", "elise"] {
+            assert!(audio(&root, voice, "gentle_come_on_back").is_empty(), "{voice} says the old words");
+            assert!(!audio(&root, voice, "gentle_thats_enough").is_empty());
+        }
+        // With its own words back, the take fits again.
+        seed(&root);
+        assert_eq!(audio(&root, "elise", "gentle_come_on_back"), ["gentle_come_on_back.wav"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn nothing_is_replaced_while_the_saved_lines_cannot_be_read() {
+        let root = test_dir("rewritten-unknown");
+        let clips = elise_from_before(&root, &[("01_gentle_come_on_back.wav", &[2; 100]), ("gentle_itll_keep.wav", &[3; 100])]);
+        let recording = || fs::metadata(profile_dir(&root, "elise").join("reference.wav")).unwrap().len();
         seed_starter_profiles(&root, None, None);
-        assert_eq!(audio("elise", "gentle_come_on_back"), ["01_gentle_come_on_back.wav"]);
-        assert_eq!(clip_summaries(&clips).unwrap().len(), before);
-        assert_eq!(dir.join("reference.wav").metadata().unwrap().len(), 4000, "tried again at the next start");
-        let _ = fs::remove_dir_all(&root);
-        seed_starter_profiles(&root, None, None);
-        assert!(!audio("elise", "gentle_thats_enough").is_empty(), "a new install still gets its voices");
+        assert_eq!(fs::read(clips.join("01_gentle_come_on_back.wav")).unwrap(), vec![2; 100]);
+        assert_eq!(fs::read(clips.join("gentle_itll_keep.wav")).unwrap(), vec![3; 100]);
+        assert_eq!((clip_summaries(&clips).unwrap().len(), recording()), (2, 4000));
+        assert!(!audio(&root, "derek", "gentle_come_on_back").is_empty(), "a voice not here yet has nothing to lose");
+
+        // The next start can read them.
+        seed_starter_profiles(&root, None, Some(&rewritten(["gentle_come_on_back"])));
+        assert_eq!(audio(&root, "elise", "gentle_come_on_back"), ["01_gentle_come_on_back.wav"]);
+        assert_ne!(fs::read(clips.join("gentle_itll_keep.wav")).unwrap(), vec![3; 100], "the new voice arrives");
+        assert_ne!(recording(), 4000);
+        assert!(audio(&root, "derek", "gentle_come_on_back").is_empty());
         let _ = fs::remove_dir_all(root);
     }
 
