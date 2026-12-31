@@ -37,7 +37,7 @@ class Fake(drive.Mac):
         if self.cur and clock[0]-self.cur['t0']>=self.cur['min']*60: (self.end('completed'), setattr(self,'raised','buried' not in self.f), 'grabs' in self.f and self.go('Supervisor'))
     def end(self, why):
         if self.cur:
-            self.over=True; self.late=False; self.more=False
+            self.over=True; self.late=False; self.more=False; self.washidden=False
             n=clock[0]-self.cur['t0']; self.db.append(dict(goal=self.cur['goal'],ended_reason=why,span_seconds=0 if 'losesspans' in self.f else n)); self.reports.append(self.secs); self.secs={}; self.cur=None
     def go(self,a):
         self.upd(); self.raised=False
@@ -142,7 +142,7 @@ class Fake(drive.Mac):
     def last_session(self): return self.db[-1]
     def script(self,t):
         if 'AXMinimized' in t: self.hidden=self.minimized=True; return ''
-        if 'set visible' in t: self.hidden='to false' in t; self.minimized=False; self.washidden=True; return ''
+        if 'set visible' in t: self.hidden='to false' in t; self.minimized=False; self.washidden='to true' in t; return ''
         if 'activate' in t: self.frontapp='Finder'; self.desk=True; return ''
         if 'menu bar 2' in t: return '900, 0, 34, 24'
         if 'AXCloseButton' in t: self.quit_(); return ''
