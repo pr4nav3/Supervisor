@@ -1,0 +1,162 @@
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index 8f21b42..7151fd8 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -72,6 +72,6 @@ objc2 = "0.6"
+ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSImage", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace"] }
+ objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+ objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFURL"] }
+-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGSession", "CGWindow"] }
++objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent", "CGEventSource", "CGEventTypes", "CGGeometry", "CGRemoteOperation", "CGSession", "CGWindow"] }
+ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKSnapshotConfiguration"] }
+ objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSString", "NSPathUtilities", "NSProcessInfo", "NSURL", "NSValue"] }
+diff --git a/src-tauri/src/activity.rs b/src-tauri/src/activity.rs
+index bf0f11c..b42da0a 100644
+--- a/src-tauri/src/activity.rs
++++ b/src-tauri/src/activity.rs
+@@ -106,6 +106,20 @@ fn left_for_the_desktop(gone_samples: &AtomicU32, gone: bool) -> bool {
+     gone_samples.fetch_add(1, Ordering::Relaxed) >= 2
+ }
+ 
++/// A window macOS has slid aside to show the desktop (a click on the wallpaper) still counts as
++/// on screen, with only its edge in view: 42 points at the top, menu bar included, 12 at a side.
++#[cfg(any(target_os = "macos", test))]
++fn only_an_edge_in_view(window: &Bounds, displays: &[Bounds]) -> bool {
++    const EDGE: f64 = 64.0;
++    !displays.is_empty()
++        && !displays.iter().any(|display| {
++            let width = (window.x + window.width).min(display.x + display.width) - window.x.max(display.x);
++            let height = (window.y + window.height).min(display.y + display.height) - window.y.max(display.y);
++            // A window that is small itself is not cut off.
++            width >= window.width.min(EDGE) && height >= window.height.min(EDGE)
++        })
++}
++
+ fn capture_foreground(
+     permissions: CapturePermissions,
+     idle_seconds: Option<f64>,
+@@ -196,11 +210,14 @@ fn capture_foreground(
+ static LAST_WINDOW: AtomicU32 = AtomicU32::new(0);
+ 
+ /// Shell UI, or an app with no window: it stands in for the window the user came from. Once that
+-/// one is gone it is the desktop, which is Finder's.
++/// one is gone, or slid aside, it is the desktop, which is Finder's.
+ #[cfg(target_os = "macos")]
+ fn shell_or_desktop(sample: ActivitySample) -> ActivitySample {
+     let last = LAST_WINDOW.load(Ordering::Relaxed);
+-    let gone = last != 0 && !crate::macos::window_on_screen(last);
++    let gone = last != 0
++        && (!crate::macos::window_on_screen(last)
++            || crate::macos::window_bounds(last)
++                .is_some_and(|window| only_an_edge_in_view(&window, &crate::macos::display_bounds())));
+     match crate::macos::core_services_dir() {
+         Some(dir) if left_for_the_desktop(&GONE_SAMPLES, gone) => sample_from_active_window(
+             active_win_pos_rs::ActiveWindow {
+@@ -482,6 +499,23 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_window_slid_aside_is_only_an_edge() {
++        let at = |x: f64, y: f64, width: f64, height: f64| Bounds { x, y, width, height };
++        let one = [at(0.0, 0.0, 1024.0, 768.0)];
++        // As a hosted Mac on macOS 26 reported them, before and with the desktop shown.
++        assert!(!only_an_edge_in_view(&at(0.0, 31.0, 1024.0, 679.0), &one));
++        assert!(only_an_edge_in_view(&at(0.0, -637.0, 1024.0, 679.0), &one), "up, under the menu bar");
++        assert!(!only_an_edge_in_view(&at(79.0, 56.0, 603.0, 505.0), &one));
++        assert!(only_an_edge_in_view(&at(-591.0, -405.0, 603.0, 505.0), &one), "to the left");
++
++        assert!(!only_an_edge_in_view(&at(-300.0, 100.0, 600.0, 500.0), &one), "half off the screen");
++        assert!(!only_an_edge_in_view(&at(900.0, 700.0, 120.0, 50.0), &one), "small, and all there");
++        let two = [at(0.0, 0.0, 1024.0, 768.0), at(1024.0, 0.0, 1920.0, 1080.0)];
++        assert!(!only_an_edge_in_view(&at(1012.0, 100.0, 800.0, 600.0), &two), "on the second display");
++        assert!(!only_an_edge_in_view(&at(0.0, -637.0, 1024.0, 679.0), &[]), "the displays can't be read");
++    }
++
+     /// Switch between browsers, tabs, and apps while it runs:
+     /// `cargo test manual_foreground_probe -- --ignored --nocapture`
+     #[cfg(target_os = "windows")]
+diff --git a/src-tauri/src/macos.rs b/src-tauri/src/macos.rs
+index e6a7b9e..2211d12 100644
+--- a/src-tauri/src/macos.rs
++++ b/src-tauri/src/macos.rs
+@@ -5,6 +5,8 @@
+ use std::ffi::CString;
+ use std::sync::OnceLock;
+ 
++use crate::activity::Bounds;
++
+ pub fn screen_recording_granted() -> bool {
+     objc2_core_graphics::CGPreflightScreenCaptureAccess()
+ }
+@@ -72,6 +74,39 @@ pub fn window_on_screen(number: u32) -> bool {
+     (0..windows.count()).any(|at| unsafe { windows.value_at_index(at) } as usize == number as usize)
+ }
+ 
++/// Where the window with this number is, in the same points as `display_bounds`.
++pub fn window_bounds(number: u32) -> Option<Bounds> {
++    use objc2_core_foundation::{CFDictionary, CFString, CFType, CGRect};
++    use objc2_core_graphics::{
++        kCGWindowBounds, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
++    };
++
++    let windows = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, number)?;
++    if windows.count() == 0 {
++        return None;
++    }
++    let mut rect = CGRect::default();
++    // SAFETY: the list holds a CFDictionary per window, with CFString keys and CF values, and
++    // the rectangle written to is a local.
++    let read = unsafe {
++        let window = &*windows.value_at_index(0).cast::<CFDictionary<CFString, CFType>>();
++        let bounds = window.get(kCGWindowBounds)?;
++        CGRectMakeWithDictionaryRepresentation(bounds.downcast_ref::<CFDictionary>(), &mut rect)
++    };
++    read.then(|| rect.into())
++}
++
++/// Every display in use, menu bar and Dock included.
++pub fn display_bounds() -> Vec<Bounds> {
++    active_displays().into_iter().map(|display| objc2_core_graphics::CGDisplayBounds(display).into()).collect()
++}
++
++impl From<objc2_core_foundation::CGRect> for Bounds {
++    fn from(rect: objc2_core_foundation::CGRect) -> Self {
++        Self { x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height }
++    }
++}
++
+ /// Nobody is at this Mac: the lock screen is up, another user has the console (fast user
+ /// switching), or the display is asleep without a lock ("require password" set to later than
+ /// immediately). Like the Windows lock screen, each records nothing; the front window would
+@@ -98,16 +133,26 @@ pub fn screen_locked() -> bool {
+ /// Every display is asleep. One asleep among several (a laptop lid closed while an external
+ /// screen is in use) is not nobody at the Mac.
+ fn display_asleep() -> bool {
+-    use objc2_core_graphics::{CGDisplayIsAsleep, CGError, CGGetActiveDisplayList, CGMainDisplayID};
++    use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID};
++
++    let displays = active_displays();
++    if displays.is_empty() {
++        return CGDisplayIsAsleep(CGMainDisplayID());
++    }
++    displays.into_iter().all(CGDisplayIsAsleep)
++}
++
++fn active_displays() -> Vec<u32> {
++    use objc2_core_graphics::{CGError, CGGetActiveDisplayList};
+ 
+     let mut displays = [0u32; 16];
+     let mut count = 0u32;
+     // SAFETY: the pointers are to locals of the sizes given.
+     let status = unsafe { CGGetActiveDisplayList(16, displays.as_mut_ptr(), &mut count) };
+-    if status != CGError::Success || count == 0 {
+-        return CGDisplayIsAsleep(CGMainDisplayID());
++    if status != CGError::Success {
++        return Vec::new();
+     }
+-    displays[..count.min(16) as usize].iter().all(|&display| CGDisplayIsAsleep(display))
++    displays[..count.min(16) as usize].to_vec()
+ }
+ 
+ /// A display's usable area (no menu bar, no Dock): in points, origin at the top left of the

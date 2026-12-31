@@ -1,1 +1,1 @@
-scripts/update-test/raise.patch -text
+scripts/update-test/*.patch -text

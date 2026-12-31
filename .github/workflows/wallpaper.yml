@@ -1,0 +1,64 @@
+# Testing only, never for main. A distraction slid aside by a click on the wallpaper: main as it
+# is, and with the change of branch mac-wallpaper-click, driven by mac-harness's own driver
+# (scripts/mac-drive, unchanged). Both in one job, because a Mac is hard to get.
+name: wallpaper
+on:
+  push:
+    branches: [test-updater]
+permissions:
+  contents: read
+jobs:
+  mac:
+    if: contains(github.event.head_commit.message, '[wallpaper proof]')
+    runs-on: macos-26
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: test
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: 36b64e0808c86c17934bff12827eb1da831f9b78
+          path: app
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Build main, then the change
+        working-directory: app
+        run: |
+          npm ci
+          for which in before after; do
+            if [ $which = after ]; then git apply "$GITHUB_WORKSPACE/test/scripts/update-test/wallpaper.patch"; fi
+            npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}'
+            mkdir -p "$RUNNER_TEMP/$which"
+            ditto src-tauri/target/debug/bundle/macos/Supervisor.app "$RUNNER_TEMP/$which/Supervisor.app"
+          done
+      - name: The change's own tests
+        working-directory: app
+        run: cargo test --manifest-path src-tauri/Cargo.toml activity
+      - name: Before
+        run: |
+          which=before
+          sh test/scripts/mac-drive/sign.sh "$RUNNER_TEMP/$which/Supervisor.app" app/src-tauri/Entitlements.plist
+          python3 test/scripts/mac-drive/drive.py "$RUNNER_TEMP/$which/Supervisor.app" "$RUNNER_TEMP/out/$which" granted desktop_clicked
+      - name: After
+        if: ${{ !cancelled() }}
+        run: |
+          which=after
+          pkill -TERM -f Supervisor.app || true
+          sleep 3
+          rm -rf "$HOME/Library/Application Support/app.supervisor.desktop"
+          sh test/scripts/mac-drive/sign.sh "$RUNNER_TEMP/$which/Supervisor.app" app/src-tauri/Entitlements.plist
+          python3 test/scripts/mac-drive/drive.py "$RUNNER_TEMP/$which/Supervisor.app" "$RUNNER_TEMP/out/$which" granted desktop_clicked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: wallpaper
+          path: |
+            ${{ runner.temp }}/out
+            !${{ runner.temp }}/out/*/look
+            !${{ runner.temp }}/out/*/Neutral.app
+          retention-days: 14
