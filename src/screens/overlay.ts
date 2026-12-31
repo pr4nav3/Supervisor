@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
 import { cardLineComing, formatHours } from "../core/format";
-import { app, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
+import { afterPointer, app, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
@@ -99,12 +99,18 @@ export function overlayVoiceArrived(news: NudgeVoice): void {
     render();
     return;
   }
-  const row = document.querySelector(".interrupt-voice");
-  if (!row || !cardVoice.voice || news.moment !== cardVoice.voice.moment || !news.line) {
+  if (!document.querySelector(".interrupt-voice") || !cardVoice.voice || news.moment !== cardVoice.voice.moment || !news.line) {
     return;
   }
   cardVoice.voice = news;
-  row.outerHTML = renderVoiceRow(news, cardVoice.lines).trim();
+  afterPointer(drawVoiceRow);
+}
+
+function drawVoiceRow(): void {
+  const row = document.querySelector(".interrupt-voice");
+  if (row && cardVoice.voice) {
+    row.outerHTML = renderVoiceRow(cardVoice.voice, cardVoice.lines).trim();
+  }
 }
 
 function renderCornerOverlay(current: CurrentSession | null): string {
