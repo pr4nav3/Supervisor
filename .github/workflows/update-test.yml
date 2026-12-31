@@ -2,6 +2,7 @@
 # version are built under a test name, signed with a key made in the run and gone with its machine,
 # and the older one is updated by pressing its button. Nothing is published and no secret is used.
 # A job runs only when the commit message holds [update windows], [update mac] or, for an update while the app is busy, [busy windows], or, from the published app's own updater, [update published windows], so the scarce Macs wait for Windows.
+# The Mac measures twice in one job, because a Mac is hard to get: as it is, and with the change.
 name: update-test
 
 on:
