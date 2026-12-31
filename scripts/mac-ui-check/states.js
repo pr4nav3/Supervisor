@@ -156,12 +156,14 @@ for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.incl
       return held.get(el);
     };
     const beside = (a, b) => a.right <= b.left + 1 || b.right <= a.left + 1;
+    // Two faces put in one grid cell (a flip tile) share their place on purpose.
+    const cell = (el) => { const k = w2.getComputedStyle(el); return `${k.gridRowStart} ${k.gridColumnStart}`; };
     const overlaps = [];
     for (const parent of d.querySelectorAll("body, body *:not(svg, svg *)")) {
       const blocks = flow(parent);
       for (const above of blocks) for (const below of blocks) {
         const a = above.getBoundingClientRect(), b = below.getBoundingClientRect();
-        if (b.top <= a.top + 1 || beside(a, b)) continue;
+        if (b.top <= a.top + 1 || beside(a, b) || (cell(above) === cell(below) && !cell(above).includes("auto"))) continue;
         const over = Math.max(...boxes(above).filter((r) => !beside(r, b)).map((r) => r.bottom)) - b.top;
         if (over > 1) overlaps.push(`${tag(above)} runs ${Math.round(over)}px into ${tag(below)}`);
       }
