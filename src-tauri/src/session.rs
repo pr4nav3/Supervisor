@@ -563,9 +563,6 @@ impl SessionManager {
         if let Some(strictness) = update.default_strictness {
             self.settings.default_strictness = strictness;
         }
-        if let Some(enabled) = update.status_window_on_top {
-            self.settings.status_window_on_top = enabled;
-        }
         if let Some(enabled) = update.webcam_gpu {
             self.settings.webcam_gpu = enabled;
         }
@@ -1844,7 +1841,6 @@ pub struct PomodoroStatus {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct SettingsUpdate {
     pub default_strictness: Option<Strictness>,
-    pub status_window_on_top: Option<bool>,
     pub voice_profile: Option<String>,
     #[serde(default)]
     pub webcam_gpu: Option<bool>,
@@ -2453,7 +2449,6 @@ mod tests {
         let mut manager = test_manager();
         manager.update_settings(SettingsUpdate {
             default_strictness: None,
-            status_window_on_top: None,
             voice_profile: None,
             webcam_gpu: None,
             webcam_enabled: Some(true),
@@ -3847,7 +3842,6 @@ mod tests {
         let mut manager = test_manager();
         let strict = || SettingsUpdate {
             default_strictness: Some(Strictness::Strict),
-            status_window_on_top: None,
             voice_profile: None,
             webcam_gpu: None,
             webcam_enabled: None,
