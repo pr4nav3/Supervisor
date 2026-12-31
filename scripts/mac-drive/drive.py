@@ -183,8 +183,9 @@ class App:
         self.log(verdict.upper(), name, "|", json.dumps(detail, default=str)[:2500])
         (self.out / "results.json").write_text(json.dumps(self.results, indent=1, default=str), encoding="utf-8")
 
-    def check(self, name, test):
-        """One check: `test` returns details, or raises Failed when the behaviour is not there."""
+    def check(self, name, test, after=lambda: None):
+        """One check: `test` returns details, or raises Failed when the behaviour is not there.
+        `after` tidies up once the picture is taken, so the picture shows what was judged."""
         try:
             detail, verdict = test(), "passed"
         except Failed as error:
@@ -192,6 +193,7 @@ class App:
         except Exception:
             detail, verdict = traceback.format_exc(limit=4), "broken"
         self.record(name, verdict, detail, self.step(f"{verdict} {name}"))
+        after()
         return verdict == "passed"
 
     def control(self, name, test, because):
@@ -355,8 +357,10 @@ class Mac(App):
             "window.driveClicks.push([kind, event.detail, event.target.closest?.('[data-action]')?.dataset.action ?? event.target.tagName]), true);"
             "window.driveClicks = [];"
             f"const r = document.querySelector('[data-action=\"{action}\"]')?.getBoundingClientRect();"
-            f"if (!r) throw new Error('no {action} button');"
+            "if (!r) return null;"
             "return { x: r.x + r.width / 2, y: r.y + r.height / 2, right: r.right, bottom: r.bottom, w: innerWidth, h: innerHeight }", page)
+        if not at:
+            raise RuntimeError(f"not tested: the page has no {action} button")
         if at["right"] > window["w"] + 1 or at["bottom"] > at["h"] + 1:
             raise Failed(f"the {action} button is outside its window: {at} in {window}")
         # The page is laid out under the title bar.
@@ -503,6 +507,7 @@ def launch(mac):
 
 
 BLANK = 0.97
+CLICK_TURNS = 4
 
 
 def first_moments(mac):
@@ -559,7 +564,21 @@ def corner_timer(mac):
         time.sleep(1)
         return {"window": window, "page": page_fits(mac)}
     mac.check("the session timer is on screen, whole", shown)
+
+    def dragged():
+        open_stage(mac)
+        before = mac.timer_window()
+        x, y = before["x"] + before["w"] / 2, before["y"] + 12
+        mac.look("drag", x, y, x - 300, y + 200)
+        time.sleep(3)
+        after = mac.timer_window()
+        moved = [after["x"] - before["x"], after["y"] - before["y"]]
+        if abs(moved[0] + 300) > 20 or abs(moved[1] - 200) > 20:
+            raise Failed(f"dragged by its title bar 300 left and 200 down, it moved {moved}")
+        return {"moved": moved, "front": mac.front()}
+    mac.check("the session timer can be moved by its title bar", dragged)
     mac.end_session()
+    close("Neutral")
     mac.check("the session timer goes when the session ends", lambda: mac.wait(
         "no timer window", lambda: mac.timer_window() is None, 10))
 
@@ -753,7 +772,10 @@ def desktop_clicked(mac):
         mac.wait("Neutral counted as a distraction", lambda: mac.focus().get("distracting"), 10)
         before = stage_window()
         mac.look("click", 40, 300)
-        mac.wait("the desktop in front", lambda: mac.front() == "Finder", 5)
+        try:
+            mac.wait("the desktop in front", lambda: mac.front() == "Finder", 5)
+        except Failed as error:
+            raise RuntimeError(f"not tested: {error}; under the windows: {mac.look('desktop')}") from None
         time.sleep(2)
         after = stage_window()
         mac.step("the desktop clicked")
@@ -763,6 +785,22 @@ def desktop_clicked(mac):
         # The setting "Click wallpaper to show desktop", which moves every window aside.
         subprocess.run(["defaults", "write", "com.apple.WindowManager", "EnableStandardClickToShowDesktop", "-bool", "false" if on else "true"], check=True)
         time.sleep(1)
+
+    def finder_in_front():
+        """The same without the click: Finder in front, no window of its own, the distraction in view."""
+        mac.start_session(STAGE)
+        open_stage(mac)
+        mac.wait("Neutral counted as a distraction", lambda: mac.focus().get("distracting"), 10)
+        mac.script('tell application "Finder" to activate')
+        mac.wait("Finder in front", lambda: mac.front() == "Finder", 5)
+        if any(w["app"] == "Finder" for w in mac.windows()) or not stage_window():
+            raise RuntimeError("not tested: Finder has a window, or the distraction has none")
+        for _ in range(8):
+            time.sleep(1)
+            equal(in_front(mac), "neutral", "whose time it is with the window in view")
+        return equal(mac.focus()["distracting"], True, "still a distraction")
+    mac.check("a distraction still in view keeps counting with Finder in front", finder_in_front)
+    mac.end_session()
 
     def still_counts():
         mac.start_session(STAGE)
@@ -784,8 +822,8 @@ def desktop_clicked(mac):
         return {"windows stayed": in_place, "window now": stage_window(), "whose time": in_front(mac)}
     try:
         mac.note("a click on the desktop that moves the windows aside, as macOS is set at first", moved_aside())
-    except Failed as error:
-        mac.note("a click on the desktop that moves the windows aside, as macOS is set at first", f"not tested: {error}")
+    except RuntimeError as error:
+        mac.note("a click on the desktop that moves the windows aside, as macOS is set at first", str(error))
     windows_stay(True)
     mac.end_session()
 
@@ -852,45 +890,53 @@ def quits_asked(app, ask):
 
 
 def card_buttons(mac):
-    def back_to_my_task():
-        mac.start_session(STAGE)
-        open_stage(mac)
-        mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
-        mac.typed.unlink(missing_ok=True)
-        clicked(mac, "dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)
+    def press(action, what, done):
+        def test():
+            mac.start_session(STAGE)
+            open_stage(mac)
+            mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+            equal(mac.front(), "Neutral", "the app in front before the click")
+            mac.typed.unlink(missing_ok=True)
+            clicked(mac, action, what, done)
+        return test
+
+    def still_in_front():
+        # Nothing here brings it forward again: what is in front is what the click left there.
+        return equal(mac.front(), "Neutral", "the app in front after the click")
 
     def keyboard_kept():
         mac.look("key", 7)  # x
         return mac.wait("the letter typed", lambda: mac.typed.exists() and "x" in mac.typed.read_text(), 5)
 
-    def still_in_front():
-        return equal(mac.front(), "Neutral", "the app in front after the click")
-
-    def allow_once():
-        mac.start_session(STAGE)
-        open_stage(mac)
-        mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
-        current = clicked(mac, "allow-session", "Neutral allowed", lambda: (lambda s: s if s["exceptions"] else None)(mac.session()))
+    def allowed():
         open_stage(mac)
         mac.wait("Neutral no longer a distraction", lambda: mac.focus().get("distracting") is False, 10)
-        return {"allowed": current["exceptions"], "front": mac.front()}
+        return mac.session()["exceptions"]
 
     def in_the_main_window():
         # The control: the same click where nothing about the window is special.
         bring_forward(mac)
         if mac.text(".preflight-panel"):
             raise RuntimeError("not tested: the start screen was already open")
+        mac.js("document.querySelector('[data-tab=\"session\"]').click()")
+        time.sleep(1)
         mac.click("open-preflight", "main")
         return bool(mac.wait("the start screen", lambda: mac.text(".preflight-panel"), 5))
     mac.check("a real click works in the main window", in_the_main_window)
 
-    for name, test in (("a real click on Back to my task closes the card", back_to_my_task),
-                       ("a real click on Allow once allows the app", allow_once)):
-        if mac.check(name, test) and test is back_to_my_task:
-            mac.check("the app underneath is still in front after that click", still_in_front)
-            mac.check("typing goes on in the app underneath after that click", keyboard_kept)
-        mac.end_session()
-        close("Neutral")
+    # Several times over: the card made as an ordinary window left the app in front once in three.
+    for turn in range(1, CLICK_TURNS + 1):
+        for button, test in (
+                ("Back to my task", press("dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)),
+                ("Allow once", press("allow-session", "Neutral allowed", lambda: mac.session()["exceptions"]))):
+            time_of = f"{button}, {turn} of {CLICK_TURNS}"
+            if mac.check(f"a real click on {time_of}, is taken", test):
+                mac.check(f"the app underneath is still in front after {time_of}", still_in_front)
+                mac.check(f"typing goes on in the app underneath after {time_of}", keyboard_kept)
+                if button == "Allow once":
+                    mac.check(f"the app is allowed after {time_of}", allowed)
+            mac.end_session()
+            close("Neutral")
 
 
 def card_reached(mac):
@@ -1082,14 +1128,13 @@ def sites(mac, browser="Safari"):
         mac.start_session(SITE)
         visit(browser, DISTRACTION)
         mac.look("key", 3, "cmd", "ctrl")  # F, the browser's own full screen
-        try:
-            full_screen(mac, browser)
-            mac.step(f"the full-screen {browser} before its card")
-            return card_up(mac, DISTRACTION)
-        finally:
-            mac.step(f"the full-screen {browser} with its card due")
-            mac.look("key", 3, "cmd", "ctrl")
-            time.sleep(3)
+        full_screen(mac, browser)
+        mac.step(f"the full-screen {browser} before its card")
+        return card_up(mac, DISTRACTION)
+
+    def leave_full_screen():
+        mac.look("key", 3, "cmd", "ctrl")
+        time.sleep(3)
 
     def work_left_alone(browser):
         visit(browser, WORK)
@@ -1100,7 +1145,7 @@ def sites(mac, browser="Safari"):
     if mac.granted:
         if mac.check(f"a site told by its address in {browser}", lambda: told(browser)):
             mac.check(f"a reminder card over {browser}", lambda: card_up(mac, DISTRACTION))
-            mac.check(f"a reminder card over a full-screen {browser}", lambda: over_full_screen(browser))
+            mac.check(f"a reminder card over a full-screen {browser}", lambda: over_full_screen(browser), leave_full_screen)
             mac.check(f"a site not on the list is left alone in {browser}", lambda: work_left_alone(browser))
     else:
         mac.control(f"no permission, no site in {browser}", lambda: told(browser), f"for {DISTRACTION} told in")
@@ -1294,6 +1339,87 @@ def screen_off(mac):
     mac.end_session()
 
 
+def after_sleep(mac):
+    """The timer, and the card, where they were once the display has slept and is awake again."""
+    def kept(ready):
+        def test():
+            ready()
+            before = mac.wait("its window", mac.timer_window, 5)
+            mac.present = False
+            try:
+                subprocess.run(["pmset", "displaysleepnow"], check=True)
+                try:
+                    mac.wait("the display asleep", lambda: all(screen["asleep"] for screen in mac.look("screens")), 15)
+                except Failed as error:
+                    raise RuntimeError(f"not tested: {error}") from None
+                time.sleep(5)
+            finally:
+                subprocess.run(["caffeinate", "-u", "-t", "3"])
+                mac.present = True
+            mac.wait("the display awake", lambda: not any(screen["asleep"] for screen in mac.look("screens")), 15)
+            time.sleep(4)
+            after = mac.timer_window()
+            if not after:
+                raise Failed("its window is gone after the display slept")
+            return equal([after[k] for k in "xywh"], [before[k] for k in "xywh"], "its place after the display slept")
+        return test
+
+    def card():
+        mac.start_session(STAGE)
+        open_stage(mac)
+        card_up(mac, "Neutral")
+    for name, ready in (("the session timer", mac.start_session), ("the reminder card", card)):
+        mac.check(f"{name} keeps its place after the display sleeps", kept(ready))
+        mac.end_session()
+        close("Neutral")
+
+
+CRASHES = Path.home() / "Library/Logs/DiagnosticReports"
+
+
+def quits_clean(mac):
+    def crashes():
+        return {path.name for path in CRASHES.glob("*") if "supervisor" in path.name.lower()}
+
+    def reported(before, seconds):
+        return mac.wait("a crash report", lambda: sorted(crashes() - before), seconds)
+
+    def none_left():
+        before = crashes()
+        mac.start_session()
+        mac.wait("the session timer", mac.timer_window, 15)
+        mac.end_session()
+        bring_forward(mac)
+        mac.look("key", 12, "cmd")
+        mac.gone(10)
+        # Again with a card on the screen, ended by the question's own button.
+        mac.start()
+        mac.start_session(STAGE)
+        open_stage(mac)
+        card_up(mac, "Neutral")
+        mac.call("automation_tray", id="quit")
+        mac.wait("the question", lambda: mac.text("#quit-confirm-title"), 8)
+        mac.js("setTimeout(() => document.querySelector('[data-action=\"confirm-quit\"]').click(), 200)")
+        mac.gone()
+        try:
+            found = reported(before, 20)
+        except Failed:
+            return "none, after two ways of quitting"
+        raise Failed(f"quitting left {found}")
+    mac.check("quitting leaves no crash report", none_left)
+    close("Neutral")
+    if not mac.pid():
+        mac.start()
+
+    def told():
+        # The control: a real crash has to be seen here, or none means nothing.
+        before = crashes()
+        os.kill(mac.pid(), signal.SIGABRT)
+        mac.gone()
+        return reported(before, 60)
+    mac.check("a crash does leave a report here", told)
+
+
 SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
@@ -1301,6 +1427,7 @@ SCENARIOS = {
     "desktop_clicked": desktop_clicked,
     "quitting": quitting, "history_off": history_off, "permission_changes": permission_changes,
     "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out, "chrome": chrome,
+    "after_sleep": after_sleep, "quits_clean": quits_clean,
     "screen_off": screen_off,
 }
 # Without the permission only what it changes is worth the time.

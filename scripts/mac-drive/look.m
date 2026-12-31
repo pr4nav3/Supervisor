@@ -52,6 +52,16 @@ static NSArray *windows(BOOL all) {
     return out;
 }
 
+// What lies under every app's windows: the wallpaper and Finder's desktop, when there is one.
+static NSArray *desktop(void) {
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *window in list)
+        if ([window[(id)kCGWindowLayer] intValue] < 0)
+            [out addObject:@{@"app": window[(id)kCGWindowOwnerName] ?: @"", @"title": window[(id)kCGWindowName] ?: @"", @"layer": window[(id)kCGWindowLayer]}];
+    return out;
+}
+
 static NSDictionary *front(void) {
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
     return @{@"app": app.localizedName ?: @"", @"pid": @(app.processIdentifier), @"bundle": app.bundleIdentifier ?: @""};
@@ -342,6 +352,7 @@ int main(int argc, const char **argv) {
         NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
         NSString *job = argc > 1 ? args[1] : @"";
         if ([job isEqual:@"windows"]) say(windows([args containsObject:@"all"]));
+        else if ([job isEqual:@"desktop"]) say(desktop());
         else if ([job isEqual:@"front"]) say(front());
         else if ([job isEqual:@"session"]) say(session());
         else if ([job isEqual:@"screens"]) say(screens());
@@ -389,6 +400,13 @@ int main(int argc, const char **argv) {
             mouse(kCGEventMouseMoved, at);
             mouse(kCGEventRightMouseDown, at);
             mouse(kCGEventRightMouseUp, at);
+        } else if ([job isEqual:@"drag"] && argc > 5) {
+            CGPoint from = CGPointMake(args[2].doubleValue, args[3].doubleValue), to = CGPointMake(args[4].doubleValue, args[5].doubleValue);
+            mouse(kCGEventMouseMoved, from);
+            mouse(kCGEventLeftMouseDown, from);
+            for (int part = 1; part <= 10; part++)
+                mouse(kCGEventLeftMouseDragged, CGPointMake(from.x + (to.x - from.x) * part / 10, from.y + (to.y - from.y) * part / 10));
+            mouse(kCGEventLeftMouseUp, to);
         } else if (([job isEqual:@"click"] || [job isEqual:@"move"]) && argc > 3) {
             CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
             mouse(kCGEventMouseMoved, at);
