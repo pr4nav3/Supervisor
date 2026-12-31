@@ -184,9 +184,10 @@ h1 {
   box-shadow: none;
 }
 
+/* Not a size container: in WebKit a grid that is one keeps its old row heights when a scrollbar
+   narrows the page, and the cards ran over the buttons under them. */
 .active-session-page {
   display: grid;
   gap: 14px;
-  container-type: inline-size;
 }
 
