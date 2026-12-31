@@ -1167,7 +1167,9 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
                 ns_window.setCollectionBehavior(
                     ns_window.collectionBehavior()
                         | NSWindowCollectionBehavior::CanJoinAllSpaces
-                        | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                        | NSWindowCollectionBehavior::FullScreenAuxiliary
+                        // The keyboard's way to the card: Supervisor, then Cmd-`.
+                        | NSWindowCollectionBehavior::ParticipatesInCycle,
                 );
             }
         })?;
@@ -1634,22 +1636,11 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     #[cfg(not(windows))]
     {
         drop(pending);
-        // A click on the card gave it the keyboard. Out of view for a moment, the card gives it
-        // back to the app the user came from.
+        // Put up afresh: a window that was already up when an app went to full screen can stay
+        // behind on the desktop, and showing it again there doesn't move it.
         #[cfg(target_os = "macos")]
-        if !center && window.is_focused().unwrap_or(false) {
-            // macOS looks for the next window of ours to have it and puts that one on top: the
-            // main window, over the app the user is in. So for that moment it can't.
-            let in_use = objc2::MainThreadMarker::new()
-                .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive());
-            let main = app.get_webview_window(MAIN_WINDOW_LABEL).filter(|_| !in_use);
-            if let Some(main) = &main {
-                let _ = main.set_focusable(false);
-            }
+        if center {
             let _ = window.hide();
-            if let Some(main) = &main {
-                let _ = main.set_focusable(true);
-            }
         }
         place_status_window(&app, size, center)?;
         let _ = window.show();

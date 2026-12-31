@@ -378,17 +378,27 @@ unsafe extern "C-unwind" fn init_window(
 fn panel_class() -> &'static objc2::runtime::AnyClass {
     use objc2::{class, msg_send, runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel}, sel};
 
-    // tao shows a window with this. The card must not take the keyboard from the app in front;
-    // a click on it, or VoiceOver, still can.
+    // tao shows a window with this. The card must not take the keyboard from the app in front.
     extern "C-unwind" fn order_front(this: &AnyObject, _: Sel, _: *mut AnyObject) {
         unsafe { msg_send![this, orderFrontRegardless] }
+    }
+    // Nor does a click on it: its buttons work without. Given back afterwards, the keyboard would
+    // go by our main window first, which macOS then puts over the app the user is in.
+    extern "C-unwind" fn can_become_key(_: &AnyObject, _: Sel) -> Bool {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            msg_send![app, isActive]
+        }
     }
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
         let mut class = ClassBuilder::new(c"SupervisorTimerPanel", class!(NSPanel)).expect("made once");
         // tao writes this into every window it makes.
         class.add_ivar::<Bool>(c"focusable");
-        unsafe { class.add_method(sel!(makeKeyAndOrderFront:), order_front as extern "C-unwind" fn(_, _, _)) };
+        unsafe {
+            class.add_method(sel!(makeKeyAndOrderFront:), order_front as extern "C-unwind" fn(_, _, _));
+            class.add_method(sel!(canBecomeKeyWindow), can_become_key as extern "C-unwind" fn(_, _) -> _);
+        }
         class.register()
     })
 }
