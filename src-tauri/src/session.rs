@@ -1104,7 +1104,7 @@ impl Session {
             return;
         }
         self.account_current(now);
-        self.start_timer_hold(now);
+        self.timer_hold_started_at_seconds = Some(now.as_secs());
         // A pause is cut out of the session: offsets stop with the timer, nothing is recorded.
         self.close_open_span(now, storage);
         self.camera.forget_view();
@@ -1763,12 +1763,6 @@ impl Session {
             live: self.camera_live(now),
             phone: self.phone_active(),
             phone_distracted: self.phone_active() && phone_seconds >= self.phone_grace_seconds(),
-        }
-    }
-
-    fn start_timer_hold(&mut self, now: Duration) {
-        if self.timer_hold_started_at_seconds.is_none() {
-            self.timer_hold_started_at_seconds = Some(now.as_secs());
         }
     }
 
