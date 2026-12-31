@@ -124,11 +124,11 @@
       front.classList.remove("drop"); layoutFan();
     }, 360);
   }
-  function fanTo(i) { clearInterval(fanTimer); while (fanOrder[0] !== i) { fanOrder.push(fanOrder.shift()); } layoutFan(); sayFront(); runFan(); }
+  function fanTo(i) { while (fanOrder[0] !== i) { fanOrder.push(fanOrder.shift()); } layoutFan(); sayFront(); runFan(); }
   function runFan() { clearInterval(fanTimer); if (!reduce) fanTimer = setInterval(function () { if (!audio && first.classList.contains("in")) fanNext(); }, 3800); }
   /* a hidden tab gets no frames, so the hand waits for it to come back */
   document.addEventListener("visibilitychange", function () { if (document.hidden) clearInterval(fanTimer); else runFan(); });
-  layoutFan(); sayFront(); runFan();
+  layoutFan(); runFan();
 
   /* ---- 2 · the demo ---- */
   var secs = 29 * 60 + 58;
