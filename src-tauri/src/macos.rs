@@ -5,6 +5,8 @@
 use std::ffi::CString;
 use std::sync::OnceLock;
 
+use crate::activity::Bounds;
+
 pub fn screen_recording_granted() -> bool {
     objc2_core_graphics::CGPreflightScreenCaptureAccess()
 }
@@ -72,6 +74,39 @@ pub fn window_on_screen(number: u32) -> bool {
     (0..windows.count()).any(|at| unsafe { windows.value_at_index(at) } as usize == number as usize)
 }
 
+/// Where the window with this number is, in the same points as `display_bounds`.
+pub fn window_bounds(number: u32) -> Option<Bounds> {
+    use objc2_core_foundation::{CFDictionary, CFString, CFType, CGRect};
+    use objc2_core_graphics::{
+        kCGWindowBounds, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    };
+
+    let windows = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, number)?;
+    if windows.count() == 0 {
+        return None;
+    }
+    let mut rect = CGRect::default();
+    // SAFETY: the list holds a CFDictionary per window, with CFString keys and CF values, and
+    // the rectangle written to is a local.
+    let read = unsafe {
+        let window = &*windows.value_at_index(0).cast::<CFDictionary<CFString, CFType>>();
+        let bounds = window.get(kCGWindowBounds)?;
+        CGRectMakeWithDictionaryRepresentation(bounds.downcast_ref::<CFDictionary>(), &mut rect)
+    };
+    read.then(|| rect.into())
+}
+
+/// Every display in use, menu bar and Dock included.
+pub fn display_bounds() -> Vec<Bounds> {
+    active_displays().into_iter().map(|display| objc2_core_graphics::CGDisplayBounds(display).into()).collect()
+}
+
+impl From<objc2_core_foundation::CGRect> for Bounds {
+    fn from(rect: objc2_core_foundation::CGRect) -> Self {
+        Self { x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height }
+    }
+}
+
 /// Nobody is at this Mac: the lock screen is up, another user has the console (fast user
 /// switching), or the display is asleep without a lock ("require password" set to later than
 /// immediately). Like the Windows lock screen, each records nothing; the front window would
@@ -98,16 +133,26 @@ pub fn screen_locked() -> bool {
 /// Every display is asleep. One asleep among several (a laptop lid closed while an external
 /// screen is in use) is not nobody at the Mac.
 fn display_asleep() -> bool {
-    use objc2_core_graphics::{CGDisplayIsAsleep, CGError, CGGetActiveDisplayList, CGMainDisplayID};
+    use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID};
+
+    let displays = active_displays();
+    if displays.is_empty() {
+        return CGDisplayIsAsleep(CGMainDisplayID());
+    }
+    displays.into_iter().all(CGDisplayIsAsleep)
+}
+
+fn active_displays() -> Vec<u32> {
+    use objc2_core_graphics::{CGError, CGGetActiveDisplayList};
 
     let mut displays = [0u32; 16];
     let mut count = 0u32;
     // SAFETY: the pointers are to locals of the sizes given.
     let status = unsafe { CGGetActiveDisplayList(16, displays.as_mut_ptr(), &mut count) };
-    if status != CGError::Success || count == 0 {
-        return CGDisplayIsAsleep(CGMainDisplayID());
+    if status != CGError::Success {
+        return Vec::new();
     }
-    displays[..count.min(16) as usize].iter().all(|&display| CGDisplayIsAsleep(display))
+    displays[..count.min(16) as usize].to_vec()
 }
 
 /// A display's usable area (no menu bar, no Dock): in points, origin at the top left of the

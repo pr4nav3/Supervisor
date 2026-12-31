@@ -106,6 +106,20 @@ fn left_for_the_desktop(gone_samples: &AtomicU32, gone: bool) -> bool {
     gone_samples.fetch_add(1, Ordering::Relaxed) >= 2
 }
 
+/// A window macOS has slid aside to show the desktop (a click on the wallpaper) still counts as
+/// on screen, with only its edge in view: 42 points at the top, menu bar included, 12 at a side.
+#[cfg(any(target_os = "macos", test))]
+fn only_an_edge_in_view(window: &Bounds, displays: &[Bounds]) -> bool {
+    const EDGE: f64 = 64.0;
+    !displays.is_empty()
+        && !displays.iter().any(|display| {
+            let width = (window.x + window.width).min(display.x + display.width) - window.x.max(display.x);
+            let height = (window.y + window.height).min(display.y + display.height) - window.y.max(display.y);
+            // A window that is small itself is not cut off.
+            width >= window.width.min(EDGE) && height >= window.height.min(EDGE)
+        })
+}
+
 fn capture_foreground(
     permissions: CapturePermissions,
     idle_seconds: Option<f64>,
@@ -196,11 +210,14 @@ fn capture_foreground(
 static LAST_WINDOW: AtomicU32 = AtomicU32::new(0);
 
 /// Shell UI, or an app with no window: it stands in for the window the user came from. Once that
-/// one is gone it is the desktop, which is Finder's.
+/// one is gone, or slid aside, it is the desktop, which is Finder's.
 #[cfg(target_os = "macos")]
 fn shell_or_desktop(sample: ActivitySample) -> ActivitySample {
     let last = LAST_WINDOW.load(Ordering::Relaxed);
-    let gone = last != 0 && !crate::macos::window_on_screen(last);
+    let gone = last != 0
+        && (!crate::macos::window_on_screen(last)
+            || crate::macos::window_bounds(last)
+                .is_some_and(|window| only_an_edge_in_view(&window, &crate::macos::display_bounds())));
     match crate::macos::core_services_dir() {
         Some(dir) if left_for_the_desktop(&GONE_SAMPLES, gone) => sample_from_active_window(
             active_win_pos_rs::ActiveWindow {
@@ -480,6 +497,23 @@ mod tests {
                 height: 600.0,
             }
         );
+    }
+
+    #[test]
+    fn a_window_slid_aside_is_only_an_edge() {
+        let at = |x: f64, y: f64, width: f64, height: f64| Bounds { x, y, width, height };
+        let one = [at(0.0, 0.0, 1024.0, 768.0)];
+        // As a hosted Mac on macOS 26 reported them, before and with the desktop shown.
+        assert!(!only_an_edge_in_view(&at(0.0, 31.0, 1024.0, 679.0), &one));
+        assert!(only_an_edge_in_view(&at(0.0, -637.0, 1024.0, 679.0), &one), "up, under the menu bar");
+        assert!(!only_an_edge_in_view(&at(79.0, 56.0, 603.0, 505.0), &one));
+        assert!(only_an_edge_in_view(&at(-591.0, -405.0, 603.0, 505.0), &one), "to the left");
+
+        assert!(!only_an_edge_in_view(&at(-300.0, 100.0, 600.0, 500.0), &one), "half off the screen");
+        assert!(!only_an_edge_in_view(&at(900.0, 700.0, 120.0, 50.0), &one), "small, and all there");
+        let two = [at(0.0, 0.0, 1024.0, 768.0), at(1024.0, 0.0, 1920.0, 1080.0)];
+        assert!(!only_an_edge_in_view(&at(1012.0, 100.0, 800.0, 600.0), &two), "on the second display");
+        assert!(!only_an_edge_in_view(&at(0.0, -637.0, 1024.0, 679.0), &[]), "the displays can't be read");
     }
 
     /// Switch between browsers, tabs, and apps while it runs:
