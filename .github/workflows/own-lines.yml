@@ -62,19 +62,21 @@ jobs:
         id: built
         with:
           path: built
-          key: own-lines-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'scripts/from-published/build_*.py') }}
+          # Not over src-tauri: the build folder in it would change the key every time.
+          key: own-lines-${{ github.sha }}
+          restore-keys: own-lines-
       - name: Install the published app, for its camera files
         shell: powershell
         run: irm https://raw.githubusercontent.com/pr4nav3/Supervisor/main/scripts/install-win.ps1 | iex
       - name: Build 1.0 from its tag, and today's version
-        if: steps.built.outputs.cache-hit != 'true'
+        if: hashFiles('built/old-setup.exe') == ''
         run: |
           npm ci
           python scripts/from-published/build_old.py built
           python scripts/from-published/build_new.py built
           git checkout -q -- src-tauri package.json package-lock.json
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: steps.built.outputs.cache-hit != 'true'
+        if: hashFiles('built/old-setup.exe') == ''
         with:
           path: built
           key: ${{ steps.built.outputs.cache-primary-key }}
