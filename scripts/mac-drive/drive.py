@@ -1580,7 +1580,9 @@ def floats(mac):
 
 def card_when_hidden(mac):
     """Cmd-H: Supervisor's windows go, a card still shows, alone, and nothing is left after its
-    answer. Unhidden, the main window and the timer are both back."""
+    answer. Unhidden, the main window and the timer are both back. Once as macOS does it for
+    another app, once by Cmd-H and opening Supervisor, as a person does. A session that ends in
+    between leaves no timer to come back."""
     def visible(on):
         mac.script('tell application "System Events" to set visible of (first process whose bundle identifier is '
                    f'"{IDENTIFIER}") to {str(on).lower()}')
@@ -1594,7 +1596,11 @@ def card_when_hidden(mac):
         def hide():
             mac.start_session(STAGE)
             mac.wait("the timer", mac.timer_window, 10)
-            visible(False)
+            if turn == 2:
+                bring_forward(mac)
+                mac.look("key", 4, "cmd")  # h
+            else:
+                visible(False)
             mac.wait("Supervisor hidden", lambda: mac.main_window() is None, 10)
             open_stage(mac)
             time.sleep(2)
@@ -1606,7 +1612,10 @@ def card_when_hidden(mac):
             return away()
 
         def back():
-            visible(True)
+            if turn == 2:
+                bring_forward(mac)
+            else:
+                visible(True)
             timer = mac.wait("the main window and the timer", lambda: mac.main_window() and mac.timer_window(), 10)
             return equal(timer["w"], TIMER_WIDTH, "the timer's width")
 
@@ -1617,6 +1626,19 @@ def card_when_hidden(mac):
         mac.check(f"the timer comes back with Supervisor, {turn}", back)
         mac.end_session()
         close("Neutral")
+
+    def ended():
+        hide()
+        card_up(mac, "Neutral")
+        answer()
+        mac.end_session()
+        visible(True)
+        mac.wait("the main window", mac.main_window, 10)
+        time.sleep(4)
+        return equal(mac.timer_window(), None, "the timer once the session is over")
+    turn = 3
+    mac.check("no timer comes back when the session ended meanwhile", ended)
+    close("Neutral")
 
 
 def chrome_opened(mac):

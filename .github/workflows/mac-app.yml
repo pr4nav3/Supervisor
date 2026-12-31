@@ -123,9 +123,8 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          # main with the click fix, and the build before it as the control
-          - { app: main, commit: b6e78780bfecd41a33143c15be06ce68bf55ae99 }
-          - { app: card, commit: 606b5fd8c402d9c1674119c10e366b4342720253 }
+          # mac-hide: the timer that waits is remembered, without the sessions' lock
+          - { app: hide, commit: 999b9f630b8dc15a1e22ebd76f24b62cef27ba1f }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *build
@@ -137,9 +136,7 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          # 48 clicks as in the run that lost 2 of 16, then the ones held over a reminder.
-          - { os: macos-15-intel, app: main, accessibility: granted, scenarios: card_buttons live_bar card_buttons card_buttons card_buttons card_buttons card_buttons held_clicks }
-          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: held_clicks }
+          - { os: macos-15-intel, app: hide, accessibility: granted, scenarios: card_when_hidden corner_timer }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 80
     steps: *drive
