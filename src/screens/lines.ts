@@ -10,7 +10,7 @@ import { activeTab, draft, settingsView } from "../core/state";
 import { editorIsOpen, paintSlot, render } from "../core/shell";
 import {
   bumpClipAsset, canEditPhrases, cleanSlug, clipForPhrase, clipForPhraseId,
-  clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, freeId, isCustomTone, MINI_ORB, momentPhrases,
+  clipGenerateLockTitle, clipsVoice, dismissVoiceInfo, freeId, isCustomTone, MINI_ORB, momentPhrases, NO_ENGINE,
   paintVoiceLayer, pickVoice, pickWhenReady, ramLockMessage, refreshVoiceStatus,
   releaseAudio, releaseVoiceWorker, renameVoice, renderVoiceGapNotice, runVoiceBusy, sameTone, setPickWhenReady,
   setVoiceError, stopClip, stopVoicePreview, tonePhrases, upsertProfile, voiceBackend, voiceBusy,
@@ -386,8 +386,10 @@ function renderClipsFooter(voice: VoiceOption, phrases: PhraseDefinition[]): str
   }
   const lock = clipGenerateLockTitle(voice);
   // A failed line says why here, where the eye already is; the row only says "Failed".
-  const failed = job?.phase === "error" && !lock ? job.error || "This line could not be generated." : "";
-  const hint = lock || (failed ? `Last line failed: ${failed}` : `The first line takes about ${FIRST_CLIP_SECONDS} s while the voice engine warms up, then about ${NEXT_CLIP_SECONDS} s each.`);
+  const error = job?.phase === "error" ? job.error || "This line could not be generated." : "";
+  // The damaged file is deleted by now, and a missing engine alone wouldn't say why.
+  const failed = !lock || (lock === NO_ENGINE && error.startsWith(ENGINE_DAMAGED)) ? error : "";
+  const hint = failed ? `Last line failed: ${failed}` : lock || `The first line takes about ${FIRST_CLIP_SECONDS} s while the voice engine warms up, then about ${NEXT_CLIP_SECONDS} s each.`;
   return `
     <div class="clips-foot">
       <div class="clips-foot-actions">
@@ -642,6 +644,16 @@ let clipQueueCancelled = false;
 /** A failed line stays on screen until the user moves on; the next action clears it. */
 export function clearFailedQueue(): void {
   if (clipQueue?.phase === "error") {
+    clipQueue = null;
+  }
+}
+
+/** How ENGINE_DAMAGED in voice.rs starts. */
+const ENGINE_DAMAGED = "Part of the voice engine is damaged.";
+
+/** The engine is whole again, whichever way it was downloaded. */
+export function clearDamagedFailure(): void {
+  if (clipQueue?.error.startsWith(ENGINE_DAMAGED)) {
     clipQueue = null;
   }
 }
