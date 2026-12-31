@@ -291,6 +291,7 @@ impl Default for FocusConfig {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct FocusSnapshot {
+    #[serde(skip)]
     pub sample: ActivitySample,
     pub activity: Activity,
     /// Whether "mark current" can name exactly this (see `is_markable`).

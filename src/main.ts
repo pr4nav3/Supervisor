@@ -590,7 +590,6 @@ function sessionViewKey(current: CurrentSession | null): string {
     return "";
   }
   const focus = current.focus;
-  const sample = focus?.sample;
   const rules = current.exceptions.map((rule) => `${rule.target}\t${rule.value}`).join("\n");
   return [
     current.id,
@@ -606,7 +605,6 @@ function sessionViewKey(current: CurrentSession | null): string {
     focus?.should_nudge ? 1 : 0,
     focus?.interrupt ? 1 : 0,
     focus?.matched_rule?.value ?? "",
-    sample?.app_name ?? "",
     focus?.activity.key ?? "",
     current.metrics.nudges,
     current.camera.phone ? 1 : 0,
