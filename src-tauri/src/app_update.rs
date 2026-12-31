@@ -70,17 +70,32 @@ pub fn start_check(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(120));
         let mut last_check = None;
         loop {
-            if check_due(last_check, SystemTime::now()) && !in_session(&app) {
+            if !in_session(&app) {
                 crate::guarded("app update check", || {
-                    if let Ok(Some(version)) = tauri::async_runtime::block_on(check_app_update(app.clone())) {
+                    let check = || tauri::async_runtime::block_on(check_app_update(app.clone()));
+                    if let Some(version) = check_if_due(&mut last_check, SystemTime::now(), check) {
                         let _ = app.emit("app-update-available", version);
                     }
                 });
-                last_check = Some(SystemTime::now());
             }
             std::thread::sleep(Duration::from_secs(600));
         }
     });
+}
+
+/// Runs the check when it is due: the newer version, if it found one.
+fn check_if_due(
+    last_check: &mut Option<SystemTime>,
+    now: SystemTime,
+    check: impl FnOnce() -> Result<Option<String>, String>,
+) -> Option<String> {
+    if !check_due(*last_check, now) {
+        return None;
+    }
+    // No answer (no Wi-Fi yet) is not the day's check: the next turn asks again.
+    let found = check().ok()?;
+    *last_check = Some(now);
+    found
 }
 
 /// A day since the last check by the wall clock, which keeps counting while the machine sleeps;
@@ -99,6 +114,25 @@ fn in_session(app: &AppHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_check_is_tried_again_the_same_day() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let mut last = None;
+        let mut asked = 0;
+        let mut turn = |minutes: u64, answer: Result<Option<String>, String>| {
+            check_if_due(&mut last, start + Duration::from_secs(minutes * 60), || {
+                asked += 1;
+                answer
+            })
+        };
+        // No Wi-Fi yet when the app starts.
+        assert_eq!(turn(0, Err("offline".to_string())), None);
+        assert_eq!(turn(10, Ok(Some("9.9.9".to_string()))).as_deref(), Some("9.9.9"));
+        // That one got its answer, so the next is a day later.
+        assert_eq!(turn(20, Ok(None)), None);
+        assert_eq!(asked, 2);
+    }
 
     #[test]
     fn the_daily_check_goes_by_the_wall_clock() {

@@ -450,8 +450,8 @@ button.orb:active .orb-core {
   .card.bare { box-shadow: 4px 4px 0 var(--sv-shadow-color); }
   .card.caught { background: var(--sv-coral); }
   .card.phone, .card.done { background: var(--sv-yellow); }
-  .face { grid-area: 1 / 1; display: flex; flex-direction: column; align-self: start; padding: 12px 14px 11px; transition: opacity 160ms ease, transform 220ms var(--ease-out); }
-  .face[hidden] { display: flex; opacity: 0; transform: translateY(6px); pointer-events: none; }
+  .face { grid-area: 1 / 1; display: flex; flex-direction: column; align-self: start; padding: 12px 14px 11px; transition: opacity 160ms ease, visibility 160ms, transform 220ms var(--ease-out); }
+  .face[hidden] { display: flex; visibility: hidden; opacity: 0; transform: translateY(6px); pointer-events: none; }
   .face h3 { font-size: 1.3rem; font-weight: 750; letter-spacing: -0.03em; line-height: 1.05; }
   .face .goal { margin-top: 2px; font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .face .kicker { font: 400 0.68rem/1.2 var(--font-mono); letter-spacing: 0.05em; text-transform: uppercase; }
@@ -809,6 +809,8 @@ button.orb:active .orb-core {
     .on-phone { display: block; grid-column: 1 / -1; margin: 0; padding: 14px 16px; border: var(--border); border-radius: 7px; background: var(--sv-yellow); color: #141410; box-shadow: 2px 2px 0 var(--sv-shadow-color); font-size: 0.98rem; }
   }
   @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
     .is-speaking .wave i { animation: none; }
+    .is-speaking .orb-bars i { height: calc(var(--peak, 20px) * 0.65); animation: none; }
     .eye .shutter { animation: none; }
   }
