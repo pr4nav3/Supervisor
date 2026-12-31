@@ -1419,10 +1419,8 @@ impl Session {
     fn beat(&self) -> Beat {
         Beat {
             id: self.id,
-            status: self.status,
             nudges: self.metrics.nudges,
             pomodoro: self.pomodoro.as_ref().map(|plan| PomodoroBeat {
-                round: plan.round,
                 phase: plan.phase(),
                 moments: plan.moments,
             }),
@@ -1809,20 +1807,17 @@ pub struct PomodoroInput {
     pub rounds: u32,
 }
 
-/// What the ticker needs from each second, in place of a whole snapshot: which session runs,
-/// whether it is paused, and its reminder and Pomodoro counts (the events it sends, and the
-/// tray's pause item, come from these).
+/// What the ticker needs from each second, in place of a whole snapshot: which session runs
+/// and its reminder and Pomodoro counts (the events it sends come from these).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Beat {
     pub id: u64,
-    pub status: SessionStatus,
     pub nudges: u64,
     pub pomodoro: Option<PomodoroBeat>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PomodoroBeat {
-    pub round: u32,
     /// As in `PomodoroStatus::phase`.
     pub phase: &'static str,
     pub moments: u64,
@@ -3906,9 +3901,8 @@ mod tests {
         let current = manager.snapshot(seconds(1501)).current.unwrap();
         let pomodoro = current.pomodoro.unwrap();
         assert_eq!(beat.id, current.id);
-        assert_eq!(beat.status, current.status);
         assert_eq!(beat.nudges, current.metrics.nudges);
-        assert_eq!(beat.pomodoro, Some(PomodoroBeat { round: 1, phase: "break", moments: pomodoro.moments }));
+        assert_eq!(beat.pomodoro, Some(PomodoroBeat { phase: "break", moments: pomodoro.moments }));
         assert_eq!(pomodoro.phase, "break");
         manager.stop(seconds(1502));
         assert_eq!(manager.tick(seconds(1503)), None);
