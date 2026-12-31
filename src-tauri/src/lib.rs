@@ -385,20 +385,15 @@ fn system_line_from(os: &str, version: &str, arch: &str) -> String {
 /// emulation). Windows names them AMD64, ARM64, x86; Rust x86_64, aarch64, x86.
 fn arch_line(build: &str, machine: &str) -> String {
     let machine = machine.to_ascii_lowercase();
-    let build_as_windows = match build {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        other => other,
+    let (build_as_windows, short) = match build {
+        "x86_64" => ("amd64", "x64"),
+        "aarch64" => ("arm64", "arm64"),
+        other => (other, other),
     };
     if machine.is_empty() || machine == build_as_windows {
         return build.to_string();
     }
-    let build = match build {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    };
-    format!("{machine} (running the {build} build)")
+    format!("{machine} (running the {short} build)")
 }
 
 #[tauri::command]
