@@ -23,3 +23,4 @@ OUT=$1
     say "after F11 (Show Desktop)" 5-f11
 } > "$OUT/windows.txt" 2>&1
 cat "$OUT/windows.txt"
+
