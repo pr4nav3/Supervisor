@@ -91,7 +91,7 @@ jobs:
           echo "APP=$APP" >> "$GITHUB_ENV"
       # Before a Mac is spent on the branch's own checks.
       - if: runner.os == 'Windows'
-        run: cargo test --lib voice::
+        run: "cargo test --lib voice::"
         working-directory: src-tauri
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: 2
