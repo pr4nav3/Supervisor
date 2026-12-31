@@ -1,0 +1,26 @@
+# TESTING BRANCH ONLY, never for main. Speech-to-text over the voice lines in the repo.
+name: lines-heard
+on:
+  push:
+    branches: [test-lines-heard]
+permissions:
+  contents: read
+jobs:
+  heard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install faster-whisper "onnx-asr[cpu,hub]" && pip freeze
+      - run: python scripts/lines-heard/heard.py "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: heard
+          path: ${{ runner.temp }}/out/*.json
+          retention-days: 14
