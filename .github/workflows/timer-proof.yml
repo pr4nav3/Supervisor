@@ -20,8 +20,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
-      - name: The new tests on the page without the change, which have to fail
+      - name: The new tests on the page and app without the changes, which have to fail
         run: |
-          git checkout b6e7878 -- src
-          if node --experimental-strip-types --test --test-reporter=tap scripts/timer.test.mjs > old.txt; then echo "they pass without the change"; cat old.txt; exit 1; fi
-          grep -E "^ *(not ok|ok)|error:" old.txt
+          for old in b6e7878 4e63ec2; do
+            git checkout $old -- src src-tauri/src/lib.rs
+            if node --experimental-strip-types --test --test-reporter=tap scripts/timer.test.mjs > old.txt; then echo "they pass on $old"; cat old.txt; exit 1; fi
+            echo "== $old"; grep -E "^ *(not ok|ok)|error:" old.txt
+          done
