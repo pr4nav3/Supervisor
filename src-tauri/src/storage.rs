@@ -1044,6 +1044,18 @@ impl SessionStorage {
             .optional().map_err(|error| error.to_string())
     }
 
+    /// A saved value kept as JSON. One that can't be read is an error once: it moves to
+    /// `<key>.unreadable`, where no save writes over it, and the next read starts afresh.
+    fn json_setting<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> Result<T, String> {
+        let Some(text) = self.setting(key)? else {
+            return Ok(T::default());
+        };
+        serde_json::from_str(&text).map_err(|error| {
+            let moved = self.conn.execute("UPDATE OR REPLACE setting SET key = key || '.unreadable' WHERE key = ?1", [key]);
+            crate::plain("Something Supervisor had saved couldn't be read. Try again.", format!("{key}: {error}; set aside: {moved:?}"))
+        })
+    }
+
     /// Activity keys the user answered "work" for after a session.
     pub fn known_work(&self) -> Result<Vec<String>, String> {
         match self.setting(KNOWN_WORK_KEY)? {
@@ -1097,11 +1109,7 @@ impl SessionStorage {
     }
 
     pub fn load_phrase_library(&self) -> Result<StoredPhraseLibrary, String> {
-        let library = match self.setting(PHRASE_LIBRARY_KEY)? {
-            Some(value) => serde_json::from_str(&value).map_err(|error| error.to_string())?,
-            None => StoredPhraseLibrary::default(),
-        };
-        clean_phrase_library(library)
+        clean_phrase_library(self.json_setting(PHRASE_LIBRARY_KEY)?)
     }
 
     pub fn save_phrase_library(
