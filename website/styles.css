@@ -405,7 +405,7 @@ button.orb:active .orb-core {
   .deal.in .rise:nth-child(2) { transition-delay: 80ms; } .deal.in .rise:nth-child(3) { transition-delay: 160ms; }
   .section-head { display: grid; gap: 8px; max-width: 46ch; margin-bottom: 24px; }
   .section-head h2 { font-size: clamp(1.7rem, 3.2vw, 2.4rem); }
-  .section-head p { margin: 0; font-size: 1.02rem; }
+  .section-head p { font-size: 1.02rem; }
 
   /* ---- the app's cards ---- */
   .card { position: relative; display: grid; overflow: hidden; border: var(--border); border-radius: 7px; box-shadow: 2px 2px 0 var(--sv-shadow-color); background: var(--sv-green); transition: background 220ms ease, height 320ms var(--ease-out); }
@@ -413,7 +413,7 @@ button.orb:active .orb-core {
   .card.caught { background: var(--sv-coral); }
   .card.phone, .card.done { background: var(--sv-yellow); }
   .face { grid-area: 1 / 1; display: flex; flex-direction: column; align-self: start; padding: 12px 14px 11px; transition: opacity 160ms ease, visibility 160ms, transform 220ms var(--ease-out); }
-  .face[hidden] { display: flex; visibility: hidden; opacity: 0; transform: translateY(6px); pointer-events: none; }
+  .face[hidden] { visibility: hidden; opacity: 0; transform: translateY(6px); pointer-events: none; }
   .face h3 { font-size: 1.3rem; font-weight: 750; letter-spacing: -0.03em; line-height: 1.05; }
   .face .goal { margin-top: 2px; font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .face .kicker { font: 400 0.68rem/1.2 var(--font-mono); letter-spacing: 0.05em; text-transform: uppercase; }
@@ -464,10 +464,10 @@ button.orb:active .orb-core {
   .fcard .tag { display: flex; justify-content: space-between; align-items: center; font: 400 0.68rem/1.2 var(--font-mono); letter-spacing: 0.05em; text-transform: uppercase; }
   .fcard .tag > span:not(.p) { opacity: 0.8; }
   /* the personality: a chip in the inner colour with ink text and the orb's shadow, the button-on-a-card rule; it matches the orb in every theme */
-  .fcard .tag .p { opacity: 1; padding: 8px 14px; border: var(--border); border-radius: 6px; background: var(--sv-panel); color: var(--sv-ink); box-shadow: 3px 3px 0 var(--sv-shadow-color); font: 750 1.2rem/1 var(--font-sans); letter-spacing: -0.01em; text-transform: none; }
+  .fcard .tag .p { padding: 8px 14px; border: var(--border); border-radius: 6px; background: var(--sv-panel); color: var(--sv-ink); box-shadow: 3px 3px 0 var(--sv-shadow-color); font: 750 1.2rem/1 var(--font-sans); letter-spacing: -0.01em; text-transform: none; }
   .fcard .quote { align-self: center; font-size: 1.6rem; font-weight: 750; letter-spacing: -0.03em; line-height: 1.08; }
   .fcard .foot { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
-  .fcard .foot .wave { grid-column: 2; height: 30px; }
+  .fcard .foot .wave { height: 30px; }
   .fcard .foot .wave i { background: currentColor; opacity: 0.45; }
   .fcard.is-speaking .foot .wave i { opacity: 1; }
   /* the chip and the orb are the outer card colour, in the theme's ink; the cream card is that colour itself, so on it they take the inner colour instead */
@@ -478,7 +478,7 @@ button.orb:active .orb-core {
   .scene { position: relative; height: 420vh; }
   /* the bar is fixed over the top 72px (plus its 18px soft edge), so the screen's content is
      centred in the space below it, never under it */
-  .pin { position: sticky; top: 0; height: 100vh; height: 100svh; box-sizing: border-box; padding-top: 90px; display: grid; align-content: center; }
+  .pin { position: sticky; top: 0; height: 100vh; height: 100svh; padding-top: 90px; display: grid; align-content: center; }
   .scene-grid { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 40px; align-items: center; }
   .scene-grid.shell { width: min(100%, 1280px); }
   .slides { position: relative; display: grid; }
@@ -565,7 +565,7 @@ button.orb:active .orb-core {
   .intro { align-self: center; align-content: center; gap: 16px; background: var(--sv-yellow); color: #141410; }
   .intro .eyebrow, .intro .muted { color: #5d564a; }
   .intro h2 { font-size: clamp(1.6rem, 2.8vw, 2.2rem); }
-  .intro p { margin: 0; font-size: 1.02rem; }
+  .intro p { font-size: 1.02rem; }
   .recbox .voices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .vrow { display: grid; grid-template-columns: auto 1fr; gap: 2px 9px; align-items: center; min-height: 82px; padding: 10px 10px 10px 8px; border: var(--border); border-radius: 7px; background: var(--sv-soft-white); box-shadow: 2px 2px 0 var(--sv-shadow-color); cursor: pointer; text-align: left; font: inherit; color: var(--sv-ink); transition: transform 120ms ease-out, box-shadow 120ms ease-out; }
   .vrow .orb { grid-row: 1 / 3; width: 50px; height: 50px; }
@@ -605,12 +605,12 @@ button.orb:active .orb-core {
   .recbox.ready .rec-orb .orb-core { background: var(--sv-green); color: #141410; }
   .recbox.ready .rec-orb .dot { display: none; }
   .recbox.ready .rec-orb .orb-play { display: block; }
-  .recbox .tape { grid-column: 2; justify-content: flex-start; height: 48px; min-width: 0; overflow: hidden; }
+  .recbox .tape { justify-content: flex-start; height: 48px; min-width: 0; overflow: hidden; }
   /* forty bars always fit the tape: each takes a fortieth of it, so the row never grows past the card */
   .recbox .tape i { flex: 0 0 calc((100% - 39 * 2px) / 40); opacity: 0.4; background: var(--sv-ink); animation: pop-in 260ms var(--ease-out); transition: opacity 300ms ease; }
   @keyframes pop-in { 0% { transform: scaleY(0); } 60% { transform: scaleY(1.25); } 100% { transform: scaleY(1); } }
   .recbox.building .tape i { opacity: 0.18; }
-  .wave { display: flex; align-items: center; gap: 2px; height: 26px; grid-column: 2; }
+  .wave { display: flex; align-items: center; gap: 2px; grid-column: 2; }
   .wave i { flex: 1; height: calc(var(--h) * 1%); min-height: 2px; border-radius: 1px; transition: background 200ms ease, opacity 200ms ease; }
   .is-speaking .wave i { animation: sway 0.8s ease-in-out infinite; animation-delay: calc(var(--i) * 40ms); }
   @keyframes sway { 50% { transform: scaleY(0.45); } }
@@ -629,13 +629,13 @@ button.orb:active .orb-core {
   @keyframes blink { 0%, 95%, 100% { transform: translateY(-106px); } 97.5% { transform: translateY(0); } }
   @keyframes wink { 0%, 100% { transform: translateY(-106px); } 50% { transform: translateY(0); } }
   .promise h2 { font-size: clamp(2rem, 4.2vw, 3.1rem); max-width: 16ch; }
-  .promise .facts { display: grid; gap: 6px; margin: 0; font-size: 1.05rem; color: #3b3a2e; text-wrap: balance; }
+  .promise .facts { display: grid; gap: 6px; font-size: 1.05rem; color: #3b3a2e; text-wrap: balance; }
   /* ---- 5 · get it: one choice, two ways ---- */
   .get-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 32px; align-items: center; padding: 32px; align-content: center; }
   .os { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
   .way { display: grid; gap: 12px; padding: 18px 20px 20px; border: var(--border); border-radius: 7px; background: var(--sv-panel); box-shadow: 2px 2px 0 var(--sv-shadow-color); grid-column: 1 / -1; } /* a card inside a card: the smaller shadow, as in the app */
   .way[hidden] { display: none; }
-  .way p { margin: 0; font-size: 0.98rem; }
+  .way p { font-size: 0.98rem; }
   .cmd { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; border: var(--border); border-radius: 6px; padding: 6px 6px 6px 12px; background: var(--sv-soft-white); }
   .cmd code { font: 400 0.7rem/1.5 var(--font-mono); white-space: nowrap; overflow-x: auto; scrollbar-width: none; } /* the line still scrolls; Copy is the way to take it */
   .cmd .btn { min-height: 34px; font-size: 0.68rem; }
@@ -645,7 +645,7 @@ button.orb:active .orb-core {
   footer .who { display: flex; align-items: center; gap: 12px; }
   footer .who b { font-size: 1.15rem; font-weight: 750; letter-spacing: -0.02em; line-height: 1.1; }
   footer .links { display: flex; flex-wrap: wrap; gap: 8px; }
-  footer .btn { min-height: 38px; padding: 0 14px; font-size: 0.7rem; gap: 8px; }
+  footer .btn { min-height: 38px; font-size: 0.7rem; }
   footer .btn svg { width: 14px; height: 14px; }
   @media (max-width: 920px) {
     .hero { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 28px; padding: 16px 0 24px; }
@@ -655,7 +655,7 @@ button.orb:active .orb-core {
     .fcard.r1 { --r: 7deg; --x: 18px; } .fcard.r2 { --r: 14deg; --x: 36px; --y: 10px; } .fcard.r3 { --r: 21deg; --x: 54px; --y: 22px; }
     .fcard .quote { font-size: 1.4rem; }
     .scene { height: 400vh; }
-    .scene-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 16px; align-items: start; }
+    .scene-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
     .desk-wrap { order: 1; } .slides { order: 2; }
     /* the screen takes what the window has left after the bar and the words under it */
     .desk { height: max(300px, min(560px, calc(100svh - 330px))); min-height: 0; }
@@ -680,7 +680,7 @@ button.orb:active .orb-core {
   /* a phone held sideways is too short to stack the demo: the words go beside the screen, as on a laptop */
   @media (max-width: 920px) and (max-height: 500px) {
     .pin { padding: 80px 0 8px; }
-    .scene-grid { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); grid-template-rows: none; align-items: center; }
+    .scene-grid { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); align-items: center; }
     .desk-wrap { order: 2; } .slides { order: 1; }
     .desk { height: calc(100svh - 96px); }
     .panel { gap: 6px; padding: 12px 14px; }
