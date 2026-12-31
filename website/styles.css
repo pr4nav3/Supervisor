@@ -473,7 +473,6 @@ button.orb:active .orb-core {
   .fcard .foot .wave { grid-column: 2; height: 30px; }
   .fcard .foot .wave i { background: currentColor; opacity: 0.45; }
   .fcard.is-speaking .foot .wave i { opacity: 1; }
-  .fcard.cream .wave i { color: var(--sv-ink); }
   /* the chip and the orb are the outer card colour, in the theme's ink; the cream card is that colour itself, so on it they take the inner colour instead */
   .fcard.cream .tag .p, .fcard.cream .orb-core { background: var(--sv-soft-white); }
   /* while speaking, every orb is green with dark ink, the plain-card ones included */
@@ -611,13 +610,12 @@ button.orb:active .orb-core {
   .recbox.ready .rec-orb .orb-play { display: block; }
   .recbox .tape { grid-column: 2; justify-content: flex-start; height: 48px; min-width: 0; overflow: hidden; }
   /* forty bars always fit the tape: each takes a fortieth of it, so the row never grows past the card */
-  .recbox .tape i { flex: 0 0 calc((100% - 39 * 2px) / 40); opacity: 0.4; background: var(--sv-ink); transform: none; animation: pop-in 260ms var(--ease-out); transition: opacity 300ms ease; }
+  .recbox .tape i { flex: 0 0 calc((100% - 39 * 2px) / 40); opacity: 0.4; background: var(--sv-ink); animation: pop-in 260ms var(--ease-out); transition: opacity 300ms ease; }
   @keyframes pop-in { 0% { transform: scaleY(0); } 60% { transform: scaleY(1.25); } 100% { transform: scaleY(1); } }
   .recbox.building .tape i { opacity: 0.18; }
   .wave { display: flex; align-items: center; gap: 2px; height: 26px; grid-column: 2; }
-  .wave i { flex: 1; height: calc(var(--h) * 1%); min-height: 2px; border-radius: 1px; background: var(--sv-ink); opacity: 0.35; transform-origin: center; transform: scaleY(0); transition: transform 320ms var(--ease-out), background 200ms ease, opacity 200ms ease; transition-delay: calc(var(--i) * 18ms), 0ms, 0ms; }
-  .in .wave i { transform: none; }
-  .is-speaking .wave i { background: var(--sv-green); opacity: 1; animation: sway 0.8s ease-in-out infinite; animation-delay: calc(var(--i) * 40ms); }
+  .wave i { flex: 1; height: calc(var(--h) * 1%); min-height: 2px; border-radius: 1px; transition: background 200ms ease, opacity 200ms ease; }
+  .is-speaking .wave i { animation: sway 0.8s ease-in-out infinite; animation-delay: calc(var(--i) * 40ms); }
   @keyframes sway { 50% { transform: scaleY(0.45); } }
 
   /* ---- 4 · the promise, a green card ---- */

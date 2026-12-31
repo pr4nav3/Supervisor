@@ -101,7 +101,7 @@
   var first = document.querySelector(".first");
   var fcards = Array.from(document.querySelectorAll(".fcard")), fanOrder = [0, 1, 2, 3], fanTimer = null;
   fcards.forEach(function (c, i) {
-    drawWave(c.querySelector(".wave"), c.dataset.tone); c.classList.add("in");
+    drawWave(c.querySelector(".wave"), c.dataset.tone);
     setWords(c.querySelector(".quote"), "\u201c" + FANL[c.dataset.tone] + "\u201d");
     /* a click is the only thing that makes a card speak: a back card comes to the front and
        speaks, the front card speaks again */
