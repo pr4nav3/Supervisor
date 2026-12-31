@@ -1119,70 +1119,113 @@ def safari_full_screen(mac):
 
 
 def comes_along(mac):
-    """The timer or the card is up on the desktop when Safari goes to full screen: it has to be in
-    Safari's Space too. Nothing puts it up again by itself then, so this is not `safari_full_screen`,
-    where the card comes later. The build mac-spaces tries ways of bringing it along, 3 s after the
-    change of Space and later; what counts here is before that."""
+    """The timer or the card is up when the Space in view changes: Safari to full screen, back to
+    the desktop, and between two apps in full screen. Each time it has to be in the new Space, with
+    the user's app in front all along. A card that comes later is `safari_full_screen`. The build
+    mac-spaces tries ways of bringing it along, 3 s after the change of Space and later; what counts
+    here is before that."""
     serve_stand_ins(mac)
-    for turn in range(1, FULL_TURNS + 1):
-        what = ("timer", "card")[turn % 2]
-        facts = {}
-        said = len(mac.stderr.read_text(errors="replace").splitlines())
 
-        def lines():
-            return [line[6:] for line in mac.stderr.read_text(errors="replace").splitlines()[said:] if line.startswith("probe ")]
+    def there():
+        return any(w["on_screen"] for w in mac.look("windows", "all") if w["pid"] == mac.pid() and 200 < w["w"] < MAIN_WIDTH)
 
-        def over():
-            def to_front():
-                # With Supervisor in front the key would take Supervisor itself to full screen.
-                if mac.look("front")["app"] != "Safari":
-                    subprocess.run(["open", "-a", "Safari"], check=True, timeout=60)
-                    mac.wait("Safari in front", lambda: mac.look("front")["app"] == "Safari", 10)
+    def to_safari():
+        # With Supervisor in front the key would take Supervisor itself to full screen.
+        if mac.front() != "Safari":
+            subprocess.run(["open", "-a", "Safari"], check=True, timeout=60)
+            mac.wait("Safari in front", lambda: mac.front() == "Safari", 10)
+
+    def key():
+        to_safari()
+        mac.look("key", 3, "cmd", "ctrl")
+
+    def ready(what):
+        def test():
             subprocess.run(["open", "-a", "Safari", f"http://{DISTRACTION}/"], check=True, timeout=60)
             mac.wait("Safari's window", lambda: any(w["app"] == "Safari" and w["w"] > 300 for w in mac.windows()), 40)
             time.sleep(8)
-            to_front()
+            to_safari()
             if fills(mac, "Safari"):
-                mac.look("key", 3, "cmd", "ctrl")
+                key()
                 time.sleep(4)
             if fills(mac, "Safari"):
                 raise RuntimeError("not tested: Safari did not leave full screen")
-            mac.start_session(SITE if what == "card" else STAGE)
-            to_front()
+            mac.start_session(*((SITE, STAGE) if what == "card" else ()))
+            to_safari()
             if what == "card":
                 mac.wait("the card's words", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
-            before = mac.wait(f"the {what} up on the desktop", mac.timer_window, 15)
+            up = mac.wait(f"the {what} up on the desktop", mac.timer_window, 15)
             time.sleep(4)
-            to_front()
-            pressed = time.time()
-            mac.look("key", 3, "cmd", "ctrl")
-            # Each time the window's place among those on the screen changed, in ms after the key.
-            seen = []
-            while time.time() - pressed < 14:
-                at = round((time.time() - pressed) * 1000)
-                window = next((w for w in mac.look("windows", "all") if w["id"] == before["id"]), None)
-                there = bool(window and window["on_screen"])
-                if not seen or seen[-1][1] != there:
-                    seen.append([at, there])
-                time.sleep(0.1)
-            facts["on the screen, ms after the key"] = seen
-            facts["the app's own lines, ms after the key"] = [
-                [round(int(line.split()[0]) - pressed * 1000), line.split(" ", 1)[1]] for line in lines()][-16:]
-            full_screen(mac, "Safari")
-            tried = next((at for at, line in facts["the app's own lines, ms after the key"] if line == "step: ordered front"), 14000)
-            at_first = [there for at, there in seen if at < tried]
-            if not at_first[-1]:
-                raise Failed(f"the {what} stayed behind on the desktop: {facts}")
-            return facts
+            return up
+        return test
 
-        def leave():
-            if fills(mac, "Safari"):
-                mac.look("key", 3, "cmd", "ctrl")
-                time.sleep(3)
-            mac.end_session()
-            close("Safari")
-            time.sleep(2)
-        mac.check(f"the {what} comes along to Safari's full screen, {turn} of {FULL_TURNS}", over, leave)
+    def leg(what, move, app, full):
+        def test():
+            said = len(mac.stderr.read_text(errors="replace").splitlines())
+            began = time.time()
+            move()
+            # Each time either changed, in ms after the move began.
+            seen, fronts = [], []
+            while time.time() - began < 15:
+                at = round((time.time() - began) * 1000)
+                for changes, now in ((seen, there()), (fronts, mac.front())):
+                    if not changes or changes[-1][1] != now:
+                        changes.append([at, now])
+                time.sleep(0.1)
+            lines = [line[6:].split(" ", 1) for line in mac.stderr.read_text(errors="replace").splitlines()[said:] if line.startswith("probe ")]
+            facts = {"on the screen, ms after the move": seen, "in front": fronts,
+                     "the app's own lines": [[round(int(at) - began * 1000), line] for at, line in lines][-20:]}
+            if full:
+                full_screen(mac, app)
+            elif fills(mac, app):
+                raise RuntimeError(f"not tested: {app} did not leave full screen")
+            tried = next((at for at, line in facts["the app's own lines"] if line == "step: ordered front"), 15000)
+            if not [now for at, now in seen if at < tried][-1]:
+                raise Failed(f"the {what} was left behind: {facts}")
+            if fronts[-1][1] != app or any(now == "Supervisor" for _, now in fronts):
+                raise Failed(f"{app} did not stay in front: {facts}")
+            return facts
+        return test
+
+    def still_theirs(what):
+        def test():
+            if what == "card":
+                card_up(mac, "Neutral")
+            mac.typed.unlink(missing_ok=True)
+            mac.look("key", 7)  # x
+            typed = lambda: mac.typed.exists() and "x" in mac.typed.read_text()
+            mac.wait("a letter typed in the app before the click", typed, 5)
+            if what == "card":
+                clicked(mac, "dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)
+            else:
+                clicked(mac, "toggle-overlay-more", "More opened", lambda: mac.js("return !!document.querySelector('.overlay-more-body')", "overlay"))
+            time.sleep(3)
+            equal(mac.front(), "Neutral", "the app in front after the click")
+            equal(mac.main_window(), None, "the main window after the click")
+            full_screen(mac, "Neutral")
+            mac.typed.unlink(missing_ok=True)
+            mac.look("key", 7)
+            mac.wait("a letter typed in the app after the click", typed, 5)
+            return "typed before and after the click, and their app still fills the screen"
+        return test
+
+    for turn in range(1, FULL_TURNS + 1):
+        what = ("timer", "card")[turn % 2]
+        of = f"{turn} of {FULL_TURNS}"
+        if mac.check(f"Safari in a window, the {what} up, {of}", ready(what)):
+            neutral = lambda: open_stage(mac, "full")
+            for name, move, app, full in (
+                    ("comes along to Safari's full screen", key, "Safari", True),
+                    ("comes back to the desktop", key, "Safari", False),
+                    ("comes along to Safari's full screen again", key, "Safari", True),
+                    ("comes along to another app in full screen", neutral, "Neutral", True),
+                    ("comes back to Safari's full screen", to_safari, "Safari", True),
+                    ("comes along to the other app again", neutral, "Neutral", True)):
+                mac.check(f"the {what} {name}, {of}", leg(what, move, app, full))
+            mac.check(f"the keyboard and the screen stay with the app under the {what}, {of}", still_theirs(what))
+        mac.end_session()
+        close("Neutral", "Safari")
+        time.sleep(3)
 
 
 def card_leaves_all(mac):
