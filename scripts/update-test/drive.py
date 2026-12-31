@@ -353,6 +353,8 @@ def rounds(count):
             subprocess.run(["ditto", str(old), str(APP)], check=True)
         launch()
         assert wait("its page", lambda: js("return await inv('app_version')") == "1.0.0", 90)
+        js("[...document.querySelectorAll('button')].find((b) => b.innerText.trim().toLowerCase() === 'skip')?.click(); return true")  # Getting started would lie over the button
+        time.sleep(1)
         open_settings()
         press("check-app-update")
         assert wait("the offer", lambda: js(f"return !!{BUTTON % 'install-app-update'}"), 60)
