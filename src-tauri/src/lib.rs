@@ -1599,7 +1599,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
                 return Ok(request);
             }
         }
-        place_status_window(&app, size, center)?;
+        place_status_window(&window, size, center)?;
         return Ok(0);
     }
     // Show desktop (Win+D) can still minimize it, and on a Mac Hide (Cmd-H) or another app's
@@ -1618,14 +1618,14 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         }
         // Shown (still cloaked) before it is placed: the frame's border is measured on screen.
         let _ = window.show();
-        place_status_window(&app, size, center)?;
+        place_status_window(&window, size, center)?;
         finish_status_window_later(request, window);
         Ok(request)
     }
     #[cfg(not(windows))]
     {
         drop(pending);
-        place_status_window(&app, size, center)?;
+        place_status_window(&window, size, center)?;
         let _ = window.show();
         Ok(0)
     }
@@ -1671,7 +1671,7 @@ fn reveal_status_window(request: u64, window: tauri::WebviewWindow) {
     match done {
         Some((_, Some(size))) => {
             let center = STATUS_WINDOW_CENTRED.load(std::sync::atomic::Ordering::SeqCst);
-            if let Err(error) = place_status_window(window.app_handle(), size, center) {
+            if let Err(error) = place_status_window(&window, size, center) {
                 eprintln!("Could not size the timer window: {error}");
             }
         }
@@ -1783,17 +1783,19 @@ fn mac_work_area_under_pointer(app: &AppHandle) -> Option<crate::macos::ScreenAr
     receiver.recv_timeout(Duration::from_secs(2)).ok().flatten()
 }
 
-fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: bool) -> Result<(), String> {
-    let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-        return Ok(());
-    };
+fn place_status_window(
+    window: &tauri::WebviewWindow,
+    (width, height): (f64, f64),
+    center: bool,
+) -> Result<(), String> {
+    let app = window.app_handle();
     // On a Mac the display the pointer is on, in points: the user is looking there, and two
     // displays at different scales (a Retina laptop beside an external screen) would otherwise
     // mix pixel sizes, landing the card on the wrong screen or off it.
     #[cfg(target_os = "macos")]
     if let Some(area) = mac_work_area_under_pointer(app) {
         // The size first: the window keeps the one it was built with until told otherwise.
-        let height = height + titlebar_inset(&window);
+        let height = height + titlebar_inset(window);
         window
             .set_size(tauri::LogicalSize::new(width, height))
             .map_err(|error| error.to_string())?;
@@ -1827,10 +1829,10 @@ fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: boo
     // is set where it is (in its own scale) and the move follows.
     #[cfg(windows)]
     if window.scale_factor().ok() == Some(scale) {
-        return move_and_resize(&window, area, size, center);
+        return move_and_resize(window, area, size, center);
     }
     window
-        .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(&window)))
+        .set_size(tauri::LogicalSize::new(width, height + titlebar_inset(window)))
         .map_err(|error| error.to_string())?;
     let min_x = area.position.x;
     let max_x = area.position.x + area.size.width as i32 - size.width as i32;
@@ -1852,7 +1854,7 @@ fn place_status_window(app: &AppHandle, (width, height): (f64, f64), center: boo
     // The size above is the page's, not the frame's, and on Windows the frame's reported size
     // counts an invisible border too. Measure where the frame really ended up and shift it
     // the rest of the way, so its visible edges touch the corner.
-    if let (Ok(at), Some(frame)) = (window.outer_position(), visible_frame(&window)) {
+    if let (Ok(at), Some(frame)) = (window.outer_position(), visible_frame(window)) {
         let dx = area.position.x + area.size.width as i32 - frame.right;
         let dy = area.position.y - frame.top;
         if dx != 0 || dy != 0 {
