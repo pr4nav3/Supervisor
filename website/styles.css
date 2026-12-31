@@ -196,13 +196,8 @@ a {
 }
 .voice .orb-core {
   background: var(--sv-soft-white); /* cream in light, the inner card grey in dark */
-  color: var(--sv-ink);
   border-color: var(--sv-border);
   box-shadow: 3px 3px 0 var(--sv-theme-shadow);
-}
-.voice.is-speaking .orb-core {
-  background: var(--sv-green);
-  color: #141410;
 }
 
 .voice .who {
@@ -229,17 +224,18 @@ button.orb {
   cursor: pointer;
 }
 
+/* a play button on a plain card: the card's outer colour, ink for the icon, the theme's own border and shadow */
 .orb-core {
   position: absolute;
   inset: 7px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid #101010;
+  border: var(--border);
   border-radius: 50%;
-  background: #fff7df;
-  box-shadow: 3px 3px 0 rgba(17, 16, 14, 0.68);
-  color: #141410;
+  background: var(--sv-panel);
+  box-shadow: 3px 3px 0 var(--sv-shadow-color);
+  color: var(--sv-ink);
   transition: background 200ms ease;
 }
 
@@ -269,10 +265,6 @@ button.orb:active .orb-core {
   height: 5px;
   border-radius: 2px;
   background: #141410;
-}
-
-.is-speaking .orb-core {
-  background: var(--sv-green);
 }
 
 .is-speaking .orb-play {
@@ -486,10 +478,9 @@ button.orb:active .orb-core {
   .fcard.is-speaking .foot .wave i { opacity: 1; }
   .fcard.cream .wave i { color: var(--sv-ink); }
   /* the chip and the orb are the outer card colour, in the theme's ink; the cream card is that colour itself, so on it they take the inner colour instead */
-  .fcard .orb-core { background: var(--sv-panel); color: var(--sv-ink); border: var(--border); box-shadow: 3px 3px 0 var(--sv-shadow-color); }
   .fcard.cream .tag .p, .fcard.cream .orb-core { background: var(--sv-soft-white); }
   /* while speaking, every orb is green with dark ink, the plain-card ones included */
-  .fcard.is-speaking .orb-core, .vrow.is-speaking .orb-core { background: var(--sv-green); color: #141410; }
+  .voice.is-speaking .orb-core, .fcard.is-speaking .orb-core, .vrow.is-speaking .orb-core { background: var(--sv-green); color: #141410; }
   /* ---- 2 · the demo ---- */
   .scene { position: relative; height: 420vh; }
   /* the bar is fixed over the top 72px (plus its 18px soft edge), so the screen's content is
@@ -590,8 +581,6 @@ button.orb:active .orb-core {
   /* the playing bars stay inside the smaller orbs: shorter and thinner the smaller the orb */
   .vrow .orb-bars, .face .voice .orb-bars { --peak: 14px; gap: 2px; }
   .vrow .orb-bars i, .face .voice .orb-bars i { width: 3px; }
-  /* a play button on a plain card: the card's outer colour, ink for the icon, the theme's own border and shadow */
-  .vrow .orb-core, .recbox .rec-orb .orb-core { background: var(--sv-panel); color: var(--sv-ink); border: var(--border); box-shadow: 3px 3px 0 var(--sv-shadow-color); }
   .vrow b { font-size: 1.02rem; font-weight: 700; }
   .vrow .line { font-size: 0.76rem; font-weight: 600; letter-spacing: -0.01em; line-height: 1.18; color: var(--sv-ink); }
   /* captions: while a clip plays, the words of its line come up one by one, in time with the voice */
