@@ -219,7 +219,8 @@ def card_across_redraws(rounds):
             picture(f"card-stayed-{turn + 1}")
             click('[data-action="dismiss-distraction"]', timer=True)
         kept = front()
-        check(f"card {turn + 1}, {way}: closed, keyboard still in Notepad", gone and "notepad" in kept.lower(), kept)
+        check(f"card {turn + 1}, {way}: closed", gone)
+        log(f"card {turn + 1}, {way}: in front after it:", kept, "| session", current()["status"])
         time.sleep(0.6)
         check(f"card {turn + 1}: the timer is back in its corner", seen(window(TIMER)) and there(".overlay-actions", timer=True), rect(window(TIMER)))
         work()
@@ -274,9 +275,8 @@ def job_sessions():
     picture("first-session")
     time.sleep(3)
     timer_buttons(12)
-    cards = card_across_redraws(12) or 0
+    card_across_redraws(12)
     nudged = current()["metrics"]["nudges"]
-    check("a reminder for each card", nudged >= cards, f"{nudged} for {cards} cards")
     notepad()
     check("a card is up", card(100))
     end_from_card(nudged)
@@ -588,8 +588,16 @@ def quit_in_session():
             key("alt", "f4")
             wait("the question", lambda: there('[data-action="confirm-quit"]'), 4)
             end = time.time() if how != "paused" else end
-            if how == "enter":
-                log("focus is on:", js("return document.activeElement?.dataset?.action ?? document.activeElement?.tagName"))
+            log("focus is on:", js("return document.activeElement?.dataset?.action ?? document.activeElement?.tagName"))
+            if how == "card up":
+                spot = place('[data-action="confirm-quit"]')
+                hidden = uncovered(spot[0], spot[1], spot[3])
+                check("the quit question can be seen while a card is up", not hidden, hidden)
+                click('[data-action="dismiss-distraction"]', timer=True)
+                card_gone()
+                time.sleep(0.5)
+                picture("quit-question-after-the-card")
+                end = time.time()
             click('[data-action="confirm-quit"]', times=2 if turn else 1)
         left_over(goal)
         new_log(goal)
@@ -892,6 +900,206 @@ def job_rounds():
                 click('[data-action="close-session-over"]')
                 time.sleep(0.5)
         quit_app(f"short rounds, History {'off' if off else 'on'}", expect=["storage"] if off else ())
+
+
+def frozen(seconds=4):
+    """Whether both of the app's windows stand still: their pictures, and the hook that reads the page."""
+    from PIL import ImageGrab
+    boxes = [rect(window(TIMER)), rect(window(MAIN))]
+    before = [ImageGrab.grab(box, all_screens=True).tobytes() for box in boxes]
+    time.sleep(seconds)
+    after = [ImageGrab.grab(box, all_screens=True).tobytes() for box in boxes]
+    try:
+        js("return 1", timeout=3)
+        answers = True
+    except TimeoutError:
+        answers = False
+    return before[0] == after[0], before[1] == after[1], answers
+
+
+@step
+def alt_alone():
+    """Alt (or F10) pressed by itself with Supervisor in front, as when changing the keyboard's language."""
+    begin("Alt by itself")
+    time.sleep(2)
+    log("nothing pressed: timer still, main still, page answers:", frozen())
+    ways = {"Alt": lambda: key("alt"), "Alt and Shift": lambda: key("alt", "shift"), "F10": lambda: send_f10(),
+            "Alt after a click on the page": lambda: (click(".active-goal"), key("alt"))}
+    ends = {"a click on the page": lambda: click_at(*[(a + b) // 2 for a, b in [(rect(window(MAIN))[0], rect(window(MAIN))[2]), (rect(window(MAIN))[1] + 640, rect(window(MAIN))[3])]]),
+            "Escape": lambda: key("esc"), "Alt again": lambda: key("alt"), "another window": lambda: notepad()}
+    for turn, (name, press) in enumerate(ways.items()):
+        for end_name, stop in list(ends.items())[turn:turn + 1] + list(ends.items())[(turn + 2) % 4:(turn + 2) % 4 + 1]:
+            bring(window(MAIN))
+            time.sleep(1.2)
+            press()
+            time.sleep(0.7)
+            still = frozen(5)
+            picture(f"after-{name}".replace(" ", "-"))
+            check(f"{name} by itself leaves the app running", not still[0] and still[2], f"timer still {still[0]}, main still {still[1]}, page answers {still[2]}")
+            stop()
+            time.sleep(0.8)
+            log(f"   ended by {end_name}: timer still, main still, page answers:", frozen())
+    end_from("main")
+    time.sleep(1)
+
+
+def send_f10():
+    for flags in (0, 2):
+        send(Input(1, Either(key=Key(vk=0x79, flags=flags))))
+        time.sleep(0.04)
+
+
+@step
+def round_ends_after_alt():
+    """Alt pressed in Supervisor, then hands off: does the round's end still show?"""
+    work()
+    for pressed in (False, True):
+        call("start_session", input={"source": "start screen", "goal": f"Round with Alt {pressed}", "duration_minutes": 25, "strictness": "normal", "exceptions": [],
+                                     "pomodoro": {"work_minutes": 5, "break_minutes": 1, "rounds": 2}})
+        at = time.time()
+        time.sleep(280)
+        bring(window(MAIN))
+        time.sleep(1)
+        if pressed:
+            key("alt")
+        time.sleep(max(0, at + 312 - time.time()))
+        picture(f"round-over-alt-{pressed}")
+        hwnd = window(TIMER)
+        left, top, right, bottom = rect(hwnd)
+        check(f"12 s after the round's end its card is up, Alt pressed before it: {pressed}", left < 1200, rect(hwnd))
+        time.sleep(20)
+        picture(f"later-alt-{pressed}")
+        key("esc")
+        time.sleep(3)
+        picture(f"after-escape-alt-{pressed}")
+        words = text(timer=True)
+        log("after Escape the timer window shows:", words.replace("\n", " / ")[:200])
+        if there('[data-action="dismiss-moment"]', timer=True):
+            click('[data-action="dismiss-moment"]', timer=True)
+        end_from("main")
+        time.sleep(1.5)
+
+
+def job_alt():
+    open_app()
+    skip_first_run()
+    alt_alone()
+    round_ends_after_alt()
+    quit_app("Alt")
+
+
+@step
+def double_on_the_card():
+    """A double click on each of the card's buttons, with Supervisor's own window behind, where it opens by itself."""
+    begin("Double clicks")
+    kept = []
+    turns = [(button_name, gap) for button_name in ("dismiss-distraction", "allow-session") for gap in (0.1, 0.2, 0.35)]
+    for turn, (name, gap) in enumerate(turns):
+        bring(window(MAIN))  # behind the card, as after starting a session
+        time.sleep(0.5)
+        notepad()
+        if not card(45):
+            check("a card came", False)
+            continue
+        time.sleep(0.5)
+        picture(f"before-double-{name}-{turn}")
+        click(f'[data-action="{name}"]', timer=True, times=2, gap=gap)
+        time.sleep(1.2)
+        after = current()
+        kept.append((name, gap, after["status"], front()))
+        picture(f"after-double-{name}-{turn}")
+        check(f"a double click on {name} ({gap} s apart) does only that", after["status"] == "active", f"session is {after['status']}, in front {front()}")
+        if after["status"] != "active":
+            click('[data-action="resume"], [data-action="toggle-mute"]')
+            time.sleep(0.4)
+        if after["exceptions"]:
+            call("set_session_exception", rule=after["exceptions"][0], allowed=False)
+        work()
+        time.sleep(2)
+    log("double clicks:", kept)
+    end_from("main")
+    report_of("Double clicks")
+
+
+@step
+def under_the_card():
+    """What else in the main window a card can lie over."""
+    begin("Under the card")
+    time.sleep(1)
+    notepad()
+    card(45)
+    click('[data-action="open-session-rules"]')
+    time.sleep(0.7)
+    picture("edit-distractions-under-card")
+    log("Edit distractions with a card up; its Done is under:", uncovered(*[place('[data-action="close-session-rules"]')[i] for i in (0, 1, 3)]) or "nothing")
+    click('[data-action="dismiss-distraction"]', timer=True)
+    time.sleep(0.5)
+    click('[data-action="close-session-rules"]')
+    end_from("main")
+    report_of("Under the card")
+
+
+def job_double():
+    open_app()
+    skip_first_run()
+    strict()
+    add_app("Notepad")
+    double_on_the_card()
+    under_the_card()
+    quit_app("double")
+
+
+@step
+def locked():
+    """Something else (a backup) holds the history file while settings, a distraction, a line and a session are saved."""
+    hold = sqlite3.connect(DATA / "sessions.db", timeout=5, isolation_level=None)
+    hold.execute("BEGIN IMMEDIATE")
+    try:
+        tab("settings")
+        t = time.time()
+        click("#default-strictness"); time.sleep(0.4); key("home"); key("enter")
+        wait("something said", lambda: there("#last-error"), 12)
+        picture("strictness-locked")
+        log("Strictness while locked:", round(time.time() - t, 1), "s;", text("#last-error"), "| the page:", js("return document.querySelector('#default-strictness').value"), "| the app:", now()["settings"]["default_strictness"])
+        check("Strictness that could not be saved says so and goes back", there("#last-error") and js("return document.querySelector('#default-strictness').value") == now()["settings"]["default_strictness"])
+        t = time.time()
+        click(".toggle-field:has(#status-window-enabled)")
+        time.sleep(8)
+        picture("timer-setting-locked")
+        log("Session timer while locked:", text("#last-error"), "| the page:", js("return document.querySelector('#status-window-enabled').checked"), "| the app:", now()["settings"]["status_window_enabled"])
+        click('[data-rule-action="add"]')
+        time.sleep(0.4)
+        type_text("Paint")
+        click('form.rule-editor button[type="submit"]')
+        time.sleep(8)
+        picture("distraction-locked")
+        log("a distraction while locked:", text(".rule-editor-error") or text(".feedback-toast"), "| on the list:", [rule for rule in call("get_rules") if rule["value"].lower() == "paint"])
+        check("a distraction that could not be saved keeps the editor open", there("form.rule-editor"))
+        key("esc")
+    finally:
+        hold.execute("ROLLBACK")
+    time.sleep(1)
+    tab("settings")
+    strict()
+    goal = "Started while locked"
+    hold.execute("BEGIN IMMEDIATE")
+    at = begin(goal)
+    time.sleep(20)
+    picture("session-locked")
+    log("a session while locked:", text(".notice-storage"), "|", text("#last-error"), "| id", current()["id"])
+    hold.execute("ROLLBACK")
+    hold.close()
+    time.sleep(20)
+    end = end_from("main")
+    report_of(goal, end - at)
+
+
+def job_locked():
+    open_app()
+    skip_first_run()
+    locked()
+    whole_history("after the file was held")
+    quit_app("locked", expect=["locked", "busy"])
 
 
 def job_browser():

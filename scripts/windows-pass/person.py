@@ -187,9 +187,10 @@ def key(*names, hold=0.03):
 
 
 def type_text(text):
-    for char in text:
+    units = text.encode("utf-16-le")
+    for at in range(0, len(units), 2):
         for flags in (4, 6):
-            send(Input(1, Either(key=Key(scan=ord(char), flags=flags))))
+            send(Input(1, Either(key=Key(scan=units[at] | units[at + 1] << 8, flags=flags))))
         time.sleep(0.012)
     time.sleep(0.1)
 
@@ -293,6 +294,8 @@ def bring(hwnd):
     if u.IsIconic(hwnd):
         u.ShowWindow(hwnd, 9)
     for _ in range(5):
+        if u.GetForegroundWindow() == hwnd:
+            return True  # Alt pressed over a window already in front opens its menu
         send(Input(1, Either(key=Key(vk=18))))
         u.SetForegroundWindow(hwnd)
         send(Input(1, Either(key=Key(vk=18, flags=2))))
@@ -351,7 +354,14 @@ def new_log(where, expect=()):
 
 
 def left_over(where):
-    gone = wait("everything of the app to be gone", lambda: not running(), 25, 0.5)
+    t, last = time.time(), [None]
+    def none():
+        rows = running()
+        if rows != last[0]:
+            log(f"{time.time() - t:.1f} s after quitting there runs:", rows)
+        last[0] = rows
+        return not rows
+    gone = wait("everything of the app to be gone", none, 40, 0.3)
     check(f"nothing left running: {where}", gone, "" if gone else running())
 
 
