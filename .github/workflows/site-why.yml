@@ -1,0 +1,40 @@
+# Testing branch only, never merged: the hand holds still under a mouse and starts its count again at a press; does the card aimed at speak?
+name: site-why
+on:
+  push:
+    branches: [test-site-pictures]
+permissions:
+  contents: read
+jobs:
+  hold:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium]
+        part: [held]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: scripts/site-compare
+    env:
+      ENGINE: ${{ matrix.engine }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Playwright and a silent speaker, for this machine only
+        run: |
+          echo '{"private":true}' > package.json
+          npm i playwright && npx playwright install --with-deps ${{ matrix.engine }}
+          pip install pillow || pip install --break-system-packages pillow
+          sudo apt-get install -y pulseaudio pulseaudio-utils && pulseaudio --start --exit-idle-time=-1 && pactl load-module module-null-sink sink_name=quiet && pactl set-default-sink quiet
+      - run: |
+          for s in now:0c760ad slip:0c760ad held:0c760ad; do (cd ../.. && git archive ${s#*:} website) | tar x && mv website ${s%:*}; done
+          cp slip-site.js slip/site.js; cp hold-site.js held/site.js; diff now/site.js $PART/site.js || true
+          node why.mjs
