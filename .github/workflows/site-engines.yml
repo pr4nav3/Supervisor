@@ -2,8 +2,7 @@
 # and what a late font does to where the page puts its cards.
 name: site-engines
 on:
-  push:
-    branches: [test-site-pictures]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -42,8 +41,8 @@ jobs:
       - &sites
         name: Before is main, after is the clean-up, late is the clean-up with the font fix, broken has two mistakes
         run: |
-          for s in before:739cf0a after:3ed6256 late:HEAD; do (cd ../.. && git archive ${s#*:} website) | tar x && mv website ${s%:*}; done
-          cp -r after broken; cp -r late fan; (cd ../.. && git apply -C2 -p2 --directory=scripts/site-compare/fan scripts/site-compare/fan.patch)
+          for s in before:739cf0a after:3ed6256 late:5ca6d0e fan:HEAD; do (cd ../.. && git archive ${s#*:} website) | tar x && mv website ${s%:*}; done
+          cp -r after broken
           sed -i 's/  \.vcard b { font-size: 1\.02rem;/  .vcard b { font-size: 1.03rem;/; s/\.btn:active, \.tab:active, \.vrow:active, /.btn:active, .tab:active, /' broken/styles.css
           diff after/styles.css broken/styles.css && exit 1 || true; diff after/site.js late/site.js || true
       - name: The comparison notices the two mistakes
