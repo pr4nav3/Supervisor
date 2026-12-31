@@ -19,7 +19,7 @@
    wins the tie and pushes the state 30px away from its label. */
 .state-slab.active-state-card h2 {
   margin-top: 6px;
-  font-size: clamp(2.4rem, 7cqi, 3.5rem);
+  font-size: clamp(2.4rem, 7vw, 3.5rem);
   font-weight: 750;
   letter-spacing: -0.04em;
 }
@@ -53,7 +53,7 @@
 }
 
 .active-timer strong {
-  font-size: clamp(2.6rem, 8cqi, 3.8rem);
+  font-size: clamp(2.6rem, 8vw, 3.8rem);
   font-weight: 750;
   letter-spacing: -0.05em;
   line-height: 0.9;

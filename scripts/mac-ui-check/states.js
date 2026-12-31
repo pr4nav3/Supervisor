@@ -74,6 +74,8 @@ const STATES = [
   ["preflight-slider", M, async (d) => { click(d, '[data-action="open-preflight"]'); await sleep(300); const r = d.querySelector('.preflight-panel input[type="range"]'); r.value = r.max; r.dispatchEvent(new Event("input", { bubbles: true })); }],
   ["live-mac", M + "?live=1&mac=1", null],
   ["live-unreadable", M + "?live=1&unreadable=1", null],
+  // The window made shorter with the page up: at 650px it just fits, and at 600 the scrollbar comes and narrows it. Looked at at once, since the next tick redraws the page.
+  ["live-mac-shorter", M + "?live=1&mac=1", async (d) => { const w = d.defaultView, { style } = w.frameElement; for (const h of [1000, 650]) { style.height = `${h}px`; await sleep(300); } style.height = `${H}px`; await new Promise((r) => w.requestAnimationFrame(() => w.requestAnimationFrame(r))); if (d.querySelector(".session-side").getBoundingClientRect().bottom > d.querySelector(".active-session-controls").getBoundingClientRect().top) throw new Error("the cards run over the buttons as the window gets shorter"); }],
   ["live-dark", M + "?live=1&drift=1&dark=1", null],
   ["overlay-interrupt-voice-dark", M + "?view=overlay&live=1&drift=1&voice=1&speak_ms=60000&dark=1", () => sleep(1500), 420, 600],
   ["overlay-corner-dark", M + "?view=overlay&live=1&dark=1", null, 228, 400],
@@ -143,6 +145,39 @@ for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.incl
         if (Math.abs(mid(a) - mid(b)) > 1) misaligned.push(`${tag(row)}: ${tag(items[i].c)} and ${tag(items[j].c)} centres ${Math.abs(mid(a) - mid(b)).toFixed(1)}px apart`);
       }
     }
+    // Blocks that stand one under the other: what is above, with all it holds, ends before the
+    // next begins. Popups and whatever else lies over the page on purpose are out of its flow.
+    const flow = (el) => [...el.children].flatMap((c) => {
+      const k = w2.getComputedStyle(c);
+      if (k.display === "contents") return flow(c);
+      return /static|relative/.test(k.position) && !/^(none|inline)$/.test(k.display) && k.visibility === "visible" && c.getBoundingClientRect().height > 0 ? [c] : [];
+    });
+    const held = new Map();
+    const boxes = (el) => {
+      if (!held.has(el)) held.set(el, [el.getBoundingClientRect(), ...(w2.getComputedStyle(el).overflowY === "visible" && el.tagName !== "svg" ? flow(el).flatMap(boxes) : [])]);
+      return held.get(el);
+    };
+    const beside = (a, b) => a.right <= b.left + 1 || b.right <= a.left + 1;
+    // Two faces put in one grid cell (a flip tile) share their place on purpose.
+    const cell = (el) => { const k = w2.getComputedStyle(el); return `${k.gridRowStart} ${k.gridColumnStart}`; };
+    const overlaps = [];
+    for (const parent of d.querySelectorAll("body, body *:not(svg, svg *)")) {
+      const blocks = flow(parent);
+      for (const above of blocks) for (const below of blocks) {
+        const a = above.getBoundingClientRect(), b = below.getBoundingClientRect();
+        if (b.top <= a.top + 1 || beside(a, b) || (cell(above) === cell(below) && !cell(above).includes("auto"))) continue;
+        const over = Math.max(...boxes(above).filter((r) => !beside(r, b)).map((r) => r.bottom)) - b.top;
+        if (over > 1) overlaps.push(`${tag(above)} runs ${Math.round(over)}px into ${tag(below)}`);
+      }
+    }
+    // The session's buttons take their own clicks. Under a popup they aren't meant to.
+    const covered = [];
+    for (const b of d.querySelectorAll(".active-session-page button")) {
+      b.scrollIntoView({ block: "center" });
+      const r = b.getBoundingClientRect(), hit = d.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (!b.contains(hit) && !hit?.closest(".modal-backdrop, .feedback-toast")) covered.push(`${tag(b)} "${b.textContent.trim()}" under ${hit ? tag(hit) : "nothing"}`);
+    }
+    w2.scrollTo(0, 0);
     // A sticky Start button still in the window.
     const start = d.querySelector(".preflight-start");
     const startBottom = start ? Math.round(start.getBoundingClientRect().bottom) : null;
@@ -156,7 +191,7 @@ for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.incl
       }
       w2.scrollTo(0, 0);
     }
-    results.push({ name, viewport: [w2.innerWidth, w2.innerHeight], docH: d.documentElement.scrollHeight, hOverflow: d.documentElement.scrollWidth > w2.innerWidth, modals: d.querySelectorAll(".modal-panel").length, sizes, clipped, misaligned: [...new Set(misaligned)], startBottom });
+    results.push({ name, viewport: [w2.innerWidth, w2.innerHeight], docH: d.documentElement.scrollHeight, hOverflow: d.documentElement.scrollWidth > w2.innerWidth, modals: d.querySelectorAll(".modal-panel").length, sizes, clipped, misaligned: [...new Set(misaligned)], overlaps: [...new Set(overlaps)], covered, startBottom });
   } catch (e) { results.push({ name, error: String(e) }); }
   frame.remove();
 }
