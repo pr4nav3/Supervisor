@@ -1264,6 +1264,8 @@ def comes_along(mac):
 
     def still_theirs(what):
         def test():
+            # In a window it has the desktop round it, and Supervisor's main window with it.
+            full_screen(mac, "Neutral")
             if what == "card":
                 card_up(mac, "Neutral")
             mac.typed.unlink(missing_ok=True)
