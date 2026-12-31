@@ -799,6 +799,68 @@ def report(mac):
     return newest, seconds
 
 
+def unseen_site(mac):
+    """Without Accessibility a website on the list is open and the app can't tell: the timer says
+    so instead of On task, only over a browser, and the time still counts as work."""
+    if mac.granted:
+        mac.note("a site that can't be told", "not tested: this drive has the permission")
+        return
+    serve_stand_ins(mac)
+    unseen = {"heading": "Can't see site", "under it": "Allow Accessibility.", "colour": "state-suspicious"}
+    on_task = {"heading": "On task", "under it": "Check the Mac build", "colour": "state-focused"}
+
+    def label(wanted):
+        def said():
+            return mac.js("const slab = document.querySelector('.overlay-slab'), words = (tag) => slab?.querySelector(tag)?.textContent.trim();"
+                          "return { heading: words('h2'), 'under it': words('p'), colour: [...slab?.classList ?? []].find((name) => /^state-(?!slab)/.test(name)) }", "overlay")
+        try:
+            mac.wait("the timer's words", lambda: said() == wanted, 15)
+        except Failed:
+            raise Failed(f"the timer says {said()}, wanted {wanted}") from None
+        # Long enough to count for something in the report.
+        stay(mac, 12)
+        return {"the timer": equal(said(), wanted, "the timer 12 s later"), "the app counts": (mac.focus().get("activity") or {}).get("key"), "as": mac.focus().get("state")}
+
+    def safari():
+        subprocess.run(["open", "-a", "Safari", f"http://{DISTRACTION}/"], check=True, timeout=60)
+        mac.wait("Safari in front", lambda: mac.front() == "Safari", 40)
+
+    def over(go, wanted):
+        def test():
+            go()
+            return label(wanted)
+        return test
+
+    def counted():
+        mac.end_session()
+        newest = mac.call("get_history")[0]["id"]
+        whole = mac.call("get_session_report", id=newest)
+        seen = {name: whole[name] for name in ("focus_percent", "nudge_count")}
+        equal(seen, {"focus_percent": 100, "nudge_count": 0}, "what the report says")
+        seconds = {app["key"].lower(): app["seconds"] for app in whole["apps"]}
+        if seconds.get("other-websites", 0) < 20 or seconds.get("neutral", 0) < 10:
+            raise Failed(f"the report's time by app: {seconds}")
+        return {**seen, "seconds by app": seconds}
+
+    mac.start_session(SITE)
+    mac.check("over a website the timer says it can't see the site", over(safari, unseen))
+    mac.check("over another app it says On task", over(lambda: open_stage(mac), on_task))
+    mac.check("over the website again it can't see the site", over(safari, unseen))
+    mac.check("the report counts all of it as work, without a reminder", counted)
+
+    # Hosted Macs tell no running app that its permission changed, so the app is started again.
+    mac.stop()
+    grant.grant(str(mac.app), "Accessibility")
+    mac.start()
+    mac.start_session()
+    mac.check("with the permission given the timer says On task over the website", over(safari, on_task))
+    mac.end_session()
+    close("Neutral", "Safari")
+    mac.stop()
+    grant.revoke(str(mac.app), "Accessibility")
+    mac.start()
+
+
 def closed_window(mac):
     """Audit B16. The app stays in front with no window: once its last one is gone the time is
     the desktop's, which is Finder's."""
@@ -2005,7 +2067,7 @@ def quits_clean(mac):
 
 SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
-    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "timer_switch": timer_switch, "held_clicks": held_clicks, "card_leaves_all": card_leaves_all,
+    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "timer_switch": timer_switch, "held_clicks": held_clicks, "unseen_site": unseen_site, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,
@@ -2014,7 +2076,7 @@ SCENARIOS = {
     "after_sleep": after_sleep, "quits_clean": quits_clean, "screen_off": screen_off,
 }
 # Without the permission only what it changes is worth the time.
-MISSING = ("launch", "permission", "sites", "card_over_an_app", "corner_timer", "history_off", "permission_changes", "chrome")
+MISSING = ("launch", "permission", "sites", "card_over_an_app", "corner_timer", "history_off", "unseen_site", "permission_changes", "chrome")
 
 
 def serve_stand_ins(mac):
