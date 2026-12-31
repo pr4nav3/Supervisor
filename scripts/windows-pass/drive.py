@@ -1244,7 +1244,7 @@ def in_the_browser(go, browser):
     tab("session")
     names = js("return [...document.querySelectorAll('.session-rule-chips .rule-chip')].map((c) => [c.innerText, c.getAttribute('aria-pressed')])")
     log("the live card's chips:", names)
-    index = next((i for i, (name, _) in enumerate(names) if "eddit" in name), None)
+    index = next((i for i, (name, _) in enumerate(names) if "reddit" in name.lower()), None)
     if index is not None:
         click(f'.session-rule-chips [data-rule-index="{index}"]', times=1)
         time.sleep(1.2)
