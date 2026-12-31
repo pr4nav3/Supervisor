@@ -103,6 +103,10 @@ class Fake(drive.Mac):
         if w[0]=='click' and w[1:]==(40,300): self.frontapp='Finder'; self.desk=True; return
         if w[0]=='click':
             if 'deadclick' in self.f: return
+            self.held=len(w)>3
+            if self.held:
+                clock[0]+=w[3]
+                if 'heldlost' in self.f: return
             self.clicked()
     def quit_(self, ask=True, twice=False):
         if self.cur and ask: self.quitask=True; self.asks=getattr(self,'asks',0)+(2 if 'twice' in self.f or twice else 1)
@@ -152,7 +156,7 @@ class Fake(drive.Mac):
         if not self.running: raise drive.Failed('no app')
         if not self.cur: return None
         return dict(status=self.cur.get('status','active'),exceptions=self.cur['exceptions'],metrics=dict(focused_seconds=self.focused),
-                    focus=dict(state='idle' if clock[0]-self.lastinput>120 else 'focused',activity=dict(key=self.key()),distracting=self.matched()))
+                    focus=dict(state='idle' if clock[0]-self.lastinput>120 else 'focused',activity=dict(key=self.key()),distracting=self.matched(),next_nudge_in_seconds=90-int(clock[0]-self.since-30)%90 if self.carded() else None))
     def js(self, body, window='main', timeout=15):
         self.upd(); clock[0]+=0.2
         if not self.running: raise drive.Failed('no app')
@@ -188,6 +192,8 @@ class Fake(drive.Mac):
         if '.notice-access' in body: return 'macOS hasn\'t allowed Accessibility.' if not self.row and 'nonotice' not in self.f else None
         if 'splice(0)' in body: return ([[True,228]]*3 if 'flash' in self.f else [])+[[True,312 if 'nosize' in self.f else 420]]*30 if self.carded() else []
         if 'visibilitychange' in body: return
+        if 'drivePress = null' in body: return
+        if 'return window.drivePress' in body: return dict(held_ms=4500,button_replaced=False,readings=[dict(after_ms=900,changed=['nudges','should_nudge'] if 'noreminder' not in self.f else [])])
         if '.overlay-shell' in body and 'textContent' in body: return 'On task'
         if 'localStorage.setItem' in body: self.notimer="'1'" in body; return
         if 'localStorage.getItem' in body: return '1' if self.notimer and 'switchlost' not in self.f else ''
@@ -278,7 +284,7 @@ for g in (True,False):
         if r['verdict'] in('failed','broken'): bad+=1; print('  UNEXPECTED',r['verdict'],r['check'],str(r['detail'])[-500:])
 for g,fault,expect in [(1,'nosize','card'),(1,'nosize','timer is on screen'),(1,'offscreen','timer is on screen'),(1,'covered','full-screen'),(1,'notoverfull','full-screen'),(1,'nocard','card over an app'),(1,'slowlaunch','once its page'),
   (1,'stealskeys','typing'),(1,'deadclick','real click'),(1,'trayquits',"tray's Quit"),(1,'cmdw','Cmd-W'),(1,'losesspans','killed'),(1,'twocopies','second copy'),(1,'countslocked','locked screen'),(1,'countslocked','sleeping'),
-  (1,'timerstays','timer goes'),(1,'buried','without taking the keyboard'),(1,'grabs','without taking the keyboard'),(1,'ghost','window was closed'),(1,'ghost','window was minimized'),(1,'desktoplost','still in view'),(1,'flicker','from app to app'),(1,'asksfinder','ask about Finder'),(1,'unhides','main window hidden'),(1,'unhides','out of sight again'),(1,'timerout','timer hides with'),(1,'timerout','out of sight again'),(1,'timerlost','comes back with'),(1,'switchlost2','turned off and on'),(1,'noax','VoiceOver can press'),(1,'notab','the keyboard can go to'),(1,'traytwice',"tray's Quit asks to quit once"),(1,'raisesmain','still in front after Back to my task, 1'),(1,'raisesmain','Allow once with the main window minimized brings nothing else up, 1'),(1,'raisesmain','Back to my task with their app in full screen'),(1,'stuckbox','a real click works in the main window'),(1,'blindstart','a real click works in the main window'),(1,'latespace','the card comes along'),(1,'latespace','the timer comes along'),(1,'escnothing','with Supervisor in use'),(1,'blinks','card that grows'),(1,'nogrow','card that grows'),(1,'blindwatch','seen to go'),(1,'emptybar','bar shows'),(1,'deafpage','with Supervisor in use'),(1,'deadtimer','with another app in use'),(1,'clickactivates','with another app in use'),(1,'nocycle','the keyboard can go to'),(1,'notoverfull','over full-screen Safari, 1'),(1,'nodrag','moved by its title bar'),(1,'sleepmoves','keeps its place'),(1,'crashquit','no crash report'),(1,'silentcrash','a crash does leave'),(1,'fourth','still in front after Allow once, 2 of 4'),(1,'desktoplost','with Finder in front'),(1,'stuckpage','walked through'),(1,'twice','asks to quit once'),(1,'lostlist','counts the distractions'),(0,'lostlist','missing permission is still said'),(1,'clickactivates','still in front'),(1,'flash','corner window first'),(1,'stuckgrant','taken away'),(0,'stuckgrant','given during'),(1,'noinput','stand in for a person'),(1,'notoverfull','full-screen Safari'),(0,'leaky','no permission, no site'),(0,'nonotice','says why'),(0,'wrongaccess','Accessibility is')]:
+  (1,'timerstays','timer goes'),(1,'buried','without taking the keyboard'),(1,'grabs','without taking the keyboard'),(1,'ghost','window was closed'),(1,'ghost','window was minimized'),(1,'desktoplost','still in view'),(1,'flicker','from app to app'),(1,'asksfinder','ask about Finder'),(1,'unhides','main window hidden'),(1,'unhides','out of sight again'),(1,'timerout','timer hides with'),(1,'timerout','out of sight again'),(1,'timerlost','comes back with'),(1,'switchlost2','turned off and on'),(1,'heldlost','held over a reminder'),(1,'noax','VoiceOver can press'),(1,'notab','the keyboard can go to'),(1,'traytwice',"tray's Quit asks to quit once"),(1,'raisesmain','still in front after Back to my task, 1'),(1,'raisesmain','Allow once with the main window minimized brings nothing else up, 1'),(1,'raisesmain','Back to my task with their app in full screen'),(1,'stuckbox','a real click works in the main window'),(1,'blindstart','a real click works in the main window'),(1,'latespace','the card comes along'),(1,'latespace','the timer comes along'),(1,'escnothing','with Supervisor in use'),(1,'blinks','card that grows'),(1,'nogrow','card that grows'),(1,'blindwatch','seen to go'),(1,'emptybar','bar shows'),(1,'deafpage','with Supervisor in use'),(1,'deadtimer','with another app in use'),(1,'clickactivates','with another app in use'),(1,'nocycle','the keyboard can go to'),(1,'notoverfull','over full-screen Safari, 1'),(1,'nodrag','moved by its title bar'),(1,'sleepmoves','keeps its place'),(1,'crashquit','no crash report'),(1,'silentcrash','a crash does leave'),(1,'fourth','still in front after Allow once, 2 of 4'),(1,'desktoplost','with Finder in front'),(1,'stuckpage','walked through'),(1,'twice','asks to quit once'),(1,'lostlist','counts the distractions'),(0,'lostlist','missing permission is still said'),(1,'clickactivates','still in front'),(1,'flash','corner window first'),(1,'stuckgrant','taken away'),(0,'stuckgrant','given during'),(1,'noinput','stand in for a person'),(1,'notoverfull','full-screen Safari'),(0,'leaky','no permission, no site'),(0,'nonotice','says why'),(0,'wrongaccess','Accessibility is')]:
     code,res=go(bool(g),*fault.split('+')); red=[r['check'] for r in res if r['verdict']=='failed']; br=[(r['check'],str(r['detail'])[-300:]) for r in res if r['verdict']=='broken']
     ok=code==1 and any(expect in c for c in red) and all('not tested' in d for _,d in br)
     bad+=not ok
@@ -301,6 +307,8 @@ for f,want,verdict in (('notimes',12,'failed'),('timeranyway',6,'failed'),('swit
 code,res=go(True,'coldmac'); c=[(r['verdict'],r['check']) for r in res if ('once its page' in r['check'] or 'second launch' in r['check']) and 'call by call' not in r['check']]; ok=len(c)==2 and all(v=='noted' and 'not tested' in n for v,n in c); bad+=not ok; print('ok ' if ok else 'BAD','coldmac',c)
 
 code,res=go(True,'secondclick'); c=[(r['verdict'],str(r['detail'])[:200]) for r in res if 'real click on' in r['check']]; ok=code==1 and len(c)==8 and all(v=='failed' and 'a second click did it' in d for v,d in c); bad+=not ok; print('ok ' if ok else 'BAD','secondclick',c)
+
+code,res=go(True,'noreminder'); c=[(r['verdict'],str(r['detail'])[-260:]) for r in res if 'held over' in r['check']]; ok=code==1 and len(c)==6 and all(v=='broken' and 'not tested' in d for v,d in c); bad+=not ok; print('ok ' if ok else 'BAD','a press no reminder came in proves nothing',c)
 
 code,res=go(True,'deadclick'); c=[r['check'] for r in res if r['verdict']=='failed']; ok='a real click works in the main window' in c; bad+=not ok; print('ok ' if ok else 'BAD','deadclick reddens the control too',c)
 print('PROBLEMS',bad)

@@ -351,7 +351,7 @@ class Mac(App):
             raise RuntimeError(f"not tested: no picture of {app}'s window in {seconds} s")
         return [(round((frame["at"] - began) * 1000), round(frame["one_colour"], 3)) for frame in seen]
 
-    def click(self, action, page="overlay"):
+    def click(self, action, page="overlay", hold=()):
         """A real click, by the mouse, on a button of the main window or of the timer window (the card)."""
         window = self.main_window() if page == "main" else self.timer_window()
         if not window:
@@ -368,7 +368,7 @@ class Mac(App):
         if at["right"] > window["w"] + 1 or at["bottom"] > at["h"] + 1:
             raise Failed(f"the {action} button is outside its window: {at} in {window}")
         # The page is laid out under the title bar.
-        self.look("click", window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"])
+        self.look("click", window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"], *hold)
 
 
 # The checks. Each takes the Mac and raises Failed when the behaviour is not there.
@@ -382,6 +382,46 @@ def open_stage(mac, *words):
         if time.time() > until:
             raise RuntimeError("not tested: the neutral app opened no window in 60 s")
         time.sleep(1)
+
+
+def watch_presses(mac):
+    """From here on the card's page writes down what each reading of the session changes when it
+    comes between a press and its release: those are the clicks a redraw could lose. Read where
+    the answer arrives, so it is the same measure whatever the page then does with it."""
+    mac.js("""
+        window.drivePress = null;
+        if (window.driveWatches) return;
+        window.driveWatches = true;
+        let last = null, down = 0, button = null;
+        const read = ({ status, focus, metrics, exceptions, supervisor_in_front }) => ({
+          status, state: focus?.state, distracting: focus?.distracting, interrupt: focus?.interrupt, should_nudge: focus?.should_nudge,
+          app: focus?.activity?.key, nudges: metrics.nudges, allowed: exceptions.length, supervisor_in_front });
+        const json = Response.prototype.json;
+        Response.prototype.json = function () {
+          return json.call(this).then((reply) => {
+            if (reply && typeof reply === "object" && "current" in reply && "storage_notice" in reply) {
+              const next = reply.current ? read(reply.current) : {};
+              if (down) window.drivePress.readings.push({ after_ms: Math.round(performance.now() - down),
+                changed: Object.keys(next).filter((name) => last && next[name] !== last[name]) });
+              last = next;
+            }
+            return reply;
+          });
+        };
+        window.addEventListener("pointerdown", (event) => {
+          down = performance.now();
+          button = event.target.closest?.("[data-action]");
+          window.drivePress = { readings: [] };
+        }, true);
+        window.addEventListener("pointerup", () => {
+          if (!down) return;
+          Object.assign(window.drivePress, { held_ms: Math.round(performance.now() - down), button_replaced: !!button && !button.isConnected });
+          down = 0;
+        }, true);""", "overlay")
+
+
+def the_press(mac):
+    return mac.js("return window.drivePress", "overlay")
 
 
 def clicked(mac, action, what, done):
@@ -514,6 +554,7 @@ def launch(mac):
 
 BLANK = 0.97
 CLICK_TURNS = 4
+HELD_TURNS = 3
 FULL_TURNS = 6
 
 
@@ -953,6 +994,7 @@ def card_buttons(mac):
         def test():
             mac.start_session(STAGE)
             open_stage(mac)
+            watch_presses(mac)
             mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
             still_in_front()
             mac.typed.unlink(missing_ok=True)
@@ -1015,6 +1057,37 @@ def card_buttons(mac):
                 mac.check(f"typing goes on in the app underneath after {time_of}", keyboard_kept)
                 if button == "Allow once":
                     mac.check(f"the app is allowed after {time_of}", allowed)
+            mac.note(f"what reached the page during the press on {time_of}", the_press(mac))
+            mac.end_session()
+            close("Neutral")
+
+
+def held_clicks(mac):
+    """A click on the card's button held down over the next reminder, which draws the card again:
+    with an ordinary click that meeting is a matter of luck."""
+    def held(action, what, done):
+        def test():
+            mac.start_session(STAGE)
+            open_stage(mac)
+            watch_presses(mac)
+            mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+            mac.wait("the next reminder about to come", lambda: 2 <= (mac.focus().get("next_nudge_in_seconds") or 0) <= 3, 120)
+            # The page keeps its buttons for a press of up to 5 s.
+            mac.click(action, hold=(4.5,))
+            press = the_press(mac)
+            if not press or not any("nudges" in reading["changed"] for reading in press["readings"]):
+                raise RuntimeError(f"not tested: no reminder came during the press, {press}")
+            try:
+                mac.wait(what, done, 5)
+            except Failed as error:
+                raise Failed(f"{error}; the page got {mac.js('return window.driveClicks', 'overlay')}; {press}") from None
+            return press
+        return test
+    for turn in range(1, HELD_TURNS + 1):
+        for button, test in (
+                ("Back to my task", held("dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)),
+                ("Allow once", held("allow-session", "Neutral allowed", lambda: mac.session()["exceptions"]))):
+            mac.check(f"a click on {button} held over a reminder is taken, {turn} of {HELD_TURNS}", test)
             mac.end_session()
             close("Neutral")
 
@@ -1885,7 +1958,7 @@ def quits_clean(mac):
 
 SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
-    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "timer_switch": timer_switch, "card_leaves_all": card_leaves_all,
+    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "timer_switch": timer_switch, "held_clicks": held_clicks, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,

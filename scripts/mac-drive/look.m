@@ -439,6 +439,7 @@ int main(int argc, const char **argv) {
             mouse(kCGEventMouseMoved, at);
             if ([job isEqual:@"click"]) {
                 mouse(kCGEventLeftMouseDown, at);
+                if (argc > 4) usleep((useconds_t)(args[4].doubleValue * 1e6));
                 mouse(kCGEventLeftMouseUp, at);
             }
         } else if ([job isEqual:@"stage"] && argc > 3) stage(args[2], args[3].doubleValue, [args containsObject:@"full"], [args.lastObject hasPrefix:@"/"] ? args.lastObject : nil);
