@@ -47,12 +47,22 @@ def plain(text):
     return " ".join(numbers.get(word, word) for word in text.split())
 
 
+def sixteen(path):
+    """The clip at 16 kHz as numbers: the package's own reader does not work with today's PyAV."""
+    import numpy
+    with wave.open(str(path)) as clip:
+        rate, count = clip.getframerate(), clip.getnframes()
+        samples = numpy.frombuffer(clip.readframes(count), dtype="<i2") / 32768
+    wanted = count * 16000 // rate
+    return (numpy.fft.irfft(numpy.fft.rfft(samples)[:wanted // 2 + 1], wanted) * wanted / count).astype("float32")
+
+
 def whisper(size):
     from faster_whisper import WhisperModel
     model = WhisperModel(size, device="cpu", compute_type="int8")
 
     def hear(path):
-        parts, _ = model.transcribe(str(path), language="en", beam_size=5, temperature=0.0, word_timestamps=True, condition_on_previous_text=False)
+        parts, _ = model.transcribe(sixteen(path), language="en", beam_size=5, temperature=0.0, word_timestamps=True, condition_on_previous_text=False)
         parts = list(parts)
         words = [(word.word.strip(), round(word.probability, 2)) for part in parts for word in part.words]
         return " ".join(part.text.strip() for part in parts), sorted(words, key=lambda word: word[1])[:2]
