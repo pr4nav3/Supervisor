@@ -15,6 +15,7 @@ if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
 WINDOWS = sys.platform == "win32"
 NAME, IDENTIFIER = "Supervisor Updater Test", "app.supervisor.updatertest"
 OLD = os.environ.get("OLD")  # the older copy is the published app (see build.py)
+ROUNDS = os.environ.get("ROUNDS")  # only count who is in front, this many times
 built, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 hook = out / "hook"
 hook.mkdir(parents=True)
@@ -319,8 +320,43 @@ def main():
     subprocess.run([str(EXE), "--quit"], timeout=60)
 
 
+def rounds(count):
+    """The same clicked update many times over: how often is the new window in front afterwards?"""
+    threading.Thread(target=ThreadingTCPServer(("127.0.0.1", 8779), Feed).serve_forever, daemon=True).start()
+    serve(entry["signature"], package)
+    ahead = 0
+    for turn in range(1, count + 1):
+        if WINDOWS:
+            installer, = (built / "old").glob("*.exe")
+            subprocess.run([str(installer), "/S"], check=True, timeout=300)
+        else:
+            old, = (built / "old").glob("*.app")
+            shutil.rmtree(APP, ignore_errors=True)
+            subprocess.run(["ditto", str(old), str(APP)], check=True)
+        launch()
+        assert wait("its page", lambda: js("return await inv('app_version')") == "1.0.0", 90)
+        open_settings()
+        press("check-app-update")
+        assert wait("the offer", lambda: js(f"return !!{BUTTON % 'install-app-update'}"), 60)
+        time.sleep(2)
+        first, before = running(), front()
+        assert click("Update and restart")
+        # Nothing is looked at while it happens, or the looking could change who gets the front.
+        time.sleep(20)
+        assert version() == "1.0.1" and running() and not first & running(), (version(), running())
+        after = front()
+        in_front = "supervisor" in after.lower() and "Hosted" not in after
+        ahead += in_front
+        log(f"round {turn}: before the click {before!r}, 20 s after it {after!r}:", "in front" if in_front else "BEHIND")
+        if turn <= 2 or not in_front:
+            picture(f"round-{turn}")
+        subprocess.run([str(EXE), "--quit"], timeout=60) if WINDOWS else subprocess.run(["pkill", "-TERM", "-f", str(EXE)])
+        wait("closed", lambda: not running(), 30)
+    log(f"in front {ahead} of {count} times")
+
+
 try:
-    main()
+    rounds(int(ROUNDS)) if ROUNDS else main()
 except Exception as error:  # a fault of this script is a failed run, with its results kept
     check("the test ran to its end", False, repr(error))
 finally:
@@ -331,4 +367,4 @@ finally:
     (out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
 failed = [result["check"] for result in results if not result["ok"]]
 log(f"{len(results) - len(failed)} of {len(results)} checks passed", failed or "")
-sys.exit(1 if failed or len(results) < (10 if OLD else 20) else 0)
+sys.exit(1 if failed or not ROUNDS and len(results) < (10 if OLD else 20) else 0)

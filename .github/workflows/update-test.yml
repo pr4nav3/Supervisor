@@ -19,6 +19,7 @@ jobs:
     env: &env
       # The commit the published Windows installer was built from.
       OLD: ${{ contains(github.event.head_commit.message, '[update published windows]') && '07a1ae260a179e8063b16141e1c9addde8292ab4' || '' }}
+      ROUNDS: ${{ contains(github.event.head_commit.message, '[ten rounds]') && '10' || '' }}
     defaults:
       run:
         shell: bash
