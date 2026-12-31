@@ -37,7 +37,7 @@ class Fake(drive.Mac):
         if self.cur and clock[0]-self.cur['t0']>=self.cur['min']*60: (self.end('completed'), setattr(self,'raised','buried' not in self.f), 'grabs' in self.f and self.go('Supervisor'))
     def end(self, why):
         if self.cur:
-            self.over=True; self.late=False; self.more=False; self.washidden=False
+            self.over=True; self.late=False; self.more=False; self.washidden=False; self.timeroff=False
             n=clock[0]-self.cur['t0']; self.db.append(dict(goal=self.cur['goal'],ended_reason=why,span_seconds=0 if 'losesspans' in self.f else n)); self.reports.append(self.secs); self.secs={}; self.cur=None
     def go(self,a):
         self.upd(); self.raised=False
