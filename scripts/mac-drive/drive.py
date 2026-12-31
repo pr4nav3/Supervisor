@@ -517,7 +517,7 @@ def first_moments(mac):
         seen = mac.first_frames("Neutral", "blank window", lambda: subprocess.run(
             ["open", "-n", str(mac.stage_app), "--args", "stage", " ", "4"], check=True, timeout=30), 5)
         if min(share for _, share in seen) < BLANK:
-            raise Failed(f"an empty window did not read as blank: {seen[:5]}")
+            raise Failed(f"an empty window did not read as blank: {[one for one in seen if one[1] < BLANK][:5]} of {len(seen)}")
         return f"{len(seen)} pictures, all blank"
     mac.check("an empty window reads as blank", tells_blank)
     close("Neutral")

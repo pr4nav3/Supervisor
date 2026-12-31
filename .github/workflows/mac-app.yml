@@ -32,11 +32,13 @@ jobs:
       matrix:
         include:
           # main with audit-bugs-rust and the card made as a panel (mac-card)
-          - { app: card, commit: 42b3c5525009b141ff5fdca9b01b1bbc7dda8136 }
+          - { app: card, commit: 9a3fd50630d3660b0d17c77e3101f802238b20ac }
           # mac-fixed: main with every fix that is on GitHub, the card as it was
           - { app: after, commit: f41476e56571c833e45ed8cb178f3459568c126a }
           # mac-fixed without the 50 ms timer at launch, to compare
           - { app: nofix, commit: 1460c9bf0930ca2f56f1a974f91c235d13ea39cf }
+          # mac-fixed saying when each startup call comes back
+          - { app: timed, commit: 9fddfde30db1b8fbf19781740d856497a697ae09 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -81,10 +83,11 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden }
-          - { os: macos-26, app: nofix, accessibility: missing, scenarios: launch first_moments }
-          - { os: macos-26, app: after, accessibility: missing, scenarios: launch first_moments }
-          - { os: macos-15, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden }
+          - { os: macos-26, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean }
+          - { os: macos-15, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean }
+          - { os: macos-26, app: after, accessibility: granted, scenarios: launch first_moments card_buttons desktop_clicked quitting }
+          - { os: macos-26, app: nofix, accessibility: granted, scenarios: launch first_moments }
+          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch card_over_full_screen }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: &drive
@@ -118,7 +121,7 @@ jobs:
       matrix:
         include:
           # main with audit-bugs-rust and the card made as a panel (mac-card)
-          - { app: card, commit: 42b3c5525009b141ff5fdca9b01b1bbc7dda8136 }
+          - { app: card, commit: 9a3fd50630d3660b0d17c77e3101f802238b20ac }
           # mac-fixed: main with every fix that is on GitHub, the card as it was
           - { app: after, commit: f41476e56571c833e45ed8cb178f3459568c126a }
     runs-on: macos-15-intel
@@ -133,7 +136,9 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden }
+          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: card_buttons card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean desktop_clicked quitting }
+          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: card_buttons card_reached desktop_clicked quitting }
+          - { os: macos-26-intel, app: card, accessibility: granted, scenarios: card_buttons card_reached corner_timer quits_clean }
           - { os: macos-26-intel, app: after, accessibility: granted, scenarios: card_buttons card_reached }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
