@@ -70,7 +70,6 @@ pub struct StoredPhraseLibrary {
     pub custom_phrases: Vec<StoredPhrase>,
     pub phrase_overrides: Vec<StoredPhrase>,
     /// Bundled phrase ids the user deleted. Older libraries have none.
-    #[serde(default)]
     pub hidden_phrases: Vec<String>,
 }
 
@@ -378,7 +377,6 @@ pub struct ReportSpan {
     pub state: String,
     /// The session was paused (or on a Pomodoro break) just before this span. Pauses are cut out
     /// of the timeline, so without this the spans on either side would read as one run.
-    #[serde(default)]
     pub after_pause: bool,
 }
 
@@ -1147,8 +1145,7 @@ impl SessionStorage {
             )
             .map_err(|error| error.to_string())?;
         }
-        tx.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('rules.initialized', 'true')", [])
-            .map_err(|error| error.to_string())?;
+        self.set_setting("rules.initialized", "true")?;
         tx.commit().map_err(|error| error.to_string())
     }
 
@@ -1497,7 +1494,8 @@ impl SessionStorage {
 
     pub fn get_trends(&self) -> Result<TrendsData, String> {
         let sessions = self.recap_sessions(None, None)?;
-        let monday = this_monday();
+        let today = local_today();
+        let monday = monday_on_or_before(today);
         let oldest = monday.saturating_sub(time::Duration::days(((TREND_WEEK_COUNT - 1) * 7) as i64));
         let oldest_day = format_day(oldest);
         let has_earlier = sessions.iter().any(|session| session.day < oldest_day);
@@ -1507,7 +1505,7 @@ impl SessionStorage {
             daily_focus = daily_focus.split_off(daily_focus.len() - 400);
         }
 
-        let weeks = self.trend_periods(TrendUnit::Week, local_today(), Some(oldest))?;
+        let weeks = self.trend_periods(TrendUnit::Week, today, Some(oldest))?;
         Ok(TrendsData {
             daily_focus,
             weeks,
@@ -1522,7 +1520,7 @@ impl SessionStorage {
         let sessions = self.summaries(
             "AND substr(started_at, 1, 10) >= ?1 AND substr(started_at, 1, 10) < ?2 ORDER BY started_at DESC",
             params![from, to],
-            |summary| local_day_in(&summary.started_at, &start, &end).is_some(),
+            |summary| local_day_in(&summary.started_at, &start, &end),
         )?;
         // Start times are UTC and sort as text, so the first one is the oldest day.
         let oldest: Option<String> = self
@@ -1928,7 +1926,7 @@ impl SessionStorage {
                 let stored: String = row.get(4)?;
                 let legacy_shell = kind == "app" && legacy_unidentified_window(&activity_key);
                 if legacy_shell {
-                    activity_key = "untracked".to_string();
+                    activity_key = UNKNOWN_KEY.to_string();
                 }
                 let lost_time = kind == "app" && activity_key == UNKNOWN_KEY;
                 let state = if lost_time { "unknown".to_string() } else { row.get(5)? };
@@ -2024,11 +2022,6 @@ pub fn ratable(kind: &str, key: &str) -> bool {
     }
 }
 
-/// Spans that are not drift: they extend a focus stretch and end a drift.
-fn on_task(state: &str) -> bool {
-    state == "focused"
-}
-
 /// Rows written by the old window-class fallback have no trustworthy app identity.
 fn legacy_unidentified_window(key: &str) -> bool {
     [
@@ -2077,7 +2070,7 @@ fn drift_recoveries(spans: &[ReportSpan]) -> Vec<u64> {
         }
         previous_end = span.started_offset_seconds.saturating_add(span.seconds);
         match span.state.as_str() {
-            state if on_task(state) => {
+            "focused" => {
                 if let Some(seconds) = drifting.take() {
                     recoveries.push(seconds);
                 }
@@ -2105,7 +2098,7 @@ fn focused_stretches(spans: &[ReportSpan]) -> Vec<u64> {
         }
         previous_end = span.started_offset_seconds.saturating_add(span.seconds);
         match span.state.as_str() {
-            state if on_task(state) => current += span.seconds,
+            "focused" => current += span.seconds,
             "distracted" | "idle" | "suspicious" | "phone" | "unknown" if current > 0 => {
                 stretches.push(current);
                 current = 0;
@@ -2165,10 +2158,6 @@ fn local_today() -> time::Date {
     now.to_offset(local_offset_at(now)).date()
 }
 
-fn this_monday() -> time::Date {
-    monday_on_or_before(local_today())
-}
-
 fn calendar_day(instant: time::OffsetDateTime, offset: time::UtcOffset) -> String {
     format_day(instant.to_offset(offset).date())
 }
@@ -2209,13 +2198,9 @@ fn longest_stretch(sessions: &[RecapSession]) -> u64 {
     sessions.iter().map(|session| session.longest_stretch_seconds).max().unwrap_or(0)
 }
 
-fn local_day_in(started_at: &str, start: &str, end_exclusive: &str) -> Option<String> {
+fn local_day_in(started_at: &str, start: &str, end_exclusive: &str) -> bool {
     let day = local_day(started_at);
-    if day.as_str() >= start && day.as_str() < end_exclusive {
-        Some(day)
-    } else {
-        None
-    }
+    day.as_str() >= start && day.as_str() < end_exclusive
 }
 
 // ponytail: ±1 UTC day covers every real zone. Widen this if a zone ever exceeds 24 hours.

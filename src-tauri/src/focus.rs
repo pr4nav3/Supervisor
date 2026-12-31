@@ -351,7 +351,7 @@ impl AppRule {
     fn unseen_app(name: &str) -> Self {
         let mut chars = name.chars();
         let first = chars.next().into_iter().flat_map(char::to_uppercase);
-        Self::app(&first.chain(chars.clone()).collect::<String>())
+        Self::app(&first.chain(chars).collect::<String>())
     }
 
     pub fn website(key: &str) -> Self {

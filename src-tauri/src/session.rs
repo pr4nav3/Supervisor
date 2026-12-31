@@ -563,9 +563,6 @@ impl SessionManager {
         if let Some(strictness) = update.default_strictness {
             self.settings.default_strictness = strictness;
         }
-        if let Some(enabled) = update.status_window_on_top {
-            self.settings.status_window_on_top = enabled;
-        }
         if let Some(enabled) = update.webcam_gpu {
             self.settings.webcam_gpu = enabled;
         }
@@ -802,7 +799,6 @@ impl Pomodoro {
 #[derive(Debug, Default)]
 struct Camera {
     last_frame_at: Option<Duration>,
-    present: bool,
     absent_since: Option<Duration>,
     /// While a phone is in view: when it was first seen. Its span is the open span.
     phone_since: Option<Duration>,
@@ -1122,7 +1118,6 @@ impl Session {
             self.status = if still_muted { SessionStatus::Snoozed } else { SessionStatus::Active };
             self.last_accounted_at = now;
             self.engine.set_muted(still_muted);
-            self.engine.set_camera_away(false);
             self.persist_event(now, "resume", None, storage);
         } else if self.status == SessionStatus::Snoozed {
             self.unmute();
@@ -1213,8 +1208,6 @@ impl Session {
     ) {
         if self.is_recording() {
             self.account_current(now);
-        } else {
-            self.last_accounted_at = now;
         }
         // A phone span stays a phone span; the decision applies once it is put down.
         let on_phone = self.phone_active();
@@ -1419,10 +1412,8 @@ impl Session {
     fn beat(&self) -> Beat {
         Beat {
             id: self.id,
-            status: self.status,
             nudges: self.metrics.nudges,
             pomodoro: self.pomodoro.as_ref().map(|plan| PomodoroBeat {
-                round: plan.round,
                 phase: plan.phase(),
                 moments: plan.moments,
             }),
@@ -1616,7 +1607,6 @@ impl Session {
             state.since = None;
         }
 
-        let state = &mut self.unreadable;
         if state.shown.as_ref() == Some(label) {
             state.away_since = None;
             if address_read {
@@ -1656,8 +1646,7 @@ impl Session {
         if (phone || self.phone_active()) && now.saturating_sub(self.last_accounted_at) > LOST_TIME_AFTER {
             return;
         }
-        self.camera.present = present;
-        if self.camera.present {
+        if present {
             self.camera.absent_since = None;
             self.seen_at = self.seen_at.max(now);
         } else {
@@ -1794,11 +1783,9 @@ pub struct StartSessionInput {
     /// Distractions allowed for this session.
     pub exceptions: Option<Vec<AppRule>>,
     /// Rounds of work with breaks between them; the session is the rounds' work time.
-    #[serde(default)]
     pub pomodoro: Option<PomodoroInput>,
     /// What started it ("start screen", "Enter", "practice"): kept as the
     /// session's first event, so a session nobody remembers starting can be traced.
-    #[serde(default)]
     pub source: Option<String>,
 }
 
@@ -1809,20 +1796,17 @@ pub struct PomodoroInput {
     pub rounds: u32,
 }
 
-/// What the ticker needs from each second, in place of a whole snapshot: which session runs,
-/// whether it is paused, and its reminder and Pomodoro counts (the events it sends, and the
-/// tray's pause item, come from these).
+/// What the ticker needs from each second, in place of a whole snapshot: which session runs
+/// and its reminder and Pomodoro counts (the events it sends come from these).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Beat {
     pub id: u64,
-    pub status: SessionStatus,
     pub nudges: u64,
     pub pomodoro: Option<PomodoroBeat>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PomodoroBeat {
-    pub round: u32,
     /// As in `PomodoroStatus::phase`.
     pub phase: &'static str,
     pub moments: u64,
@@ -1853,13 +1837,9 @@ pub struct PomodoroStatus {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct SettingsUpdate {
     pub default_strictness: Option<Strictness>,
-    pub status_window_on_top: Option<bool>,
     pub voice_profile: Option<String>,
-    #[serde(default)]
     pub webcam_gpu: Option<bool>,
-    #[serde(default)]
     pub webcam_enabled: Option<bool>,
-    #[serde(default)]
     pub webcam_camera: Option<u32>,
 }
 
@@ -2462,7 +2442,6 @@ mod tests {
         let mut manager = test_manager();
         manager.update_settings(SettingsUpdate {
             default_strictness: None,
-            status_window_on_top: None,
             voice_profile: None,
             webcam_gpu: None,
             webcam_enabled: Some(true),
@@ -3856,7 +3835,6 @@ mod tests {
         let mut manager = test_manager();
         let strict = || SettingsUpdate {
             default_strictness: Some(Strictness::Strict),
-            status_window_on_top: None,
             voice_profile: None,
             webcam_gpu: None,
             webcam_enabled: None,
@@ -3906,9 +3884,8 @@ mod tests {
         let current = manager.snapshot(seconds(1501)).current.unwrap();
         let pomodoro = current.pomodoro.unwrap();
         assert_eq!(beat.id, current.id);
-        assert_eq!(beat.status, current.status);
         assert_eq!(beat.nudges, current.metrics.nudges);
-        assert_eq!(beat.pomodoro, Some(PomodoroBeat { round: 1, phase: "break", moments: pomodoro.moments }));
+        assert_eq!(beat.pomodoro, Some(PomodoroBeat { phase: "break", moments: pomodoro.moments }));
         assert_eq!(pomodoro.phase, "break");
         manager.stop(seconds(1502));
         assert_eq!(manager.tick(seconds(1503)), None);

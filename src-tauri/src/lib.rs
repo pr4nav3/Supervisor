@@ -385,20 +385,15 @@ fn system_line_from(os: &str, version: &str, arch: &str) -> String {
 /// emulation). Windows names them AMD64, ARM64, x86; Rust x86_64, aarch64, x86.
 fn arch_line(build: &str, machine: &str) -> String {
     let machine = machine.to_ascii_lowercase();
-    let build_as_windows = match build {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        other => other,
+    let (build_as_windows, short) = match build {
+        "x86_64" => ("amd64", "x64"),
+        "aarch64" => ("arm64", "arm64"),
+        other => (other, other),
     };
     if machine.is_empty() || machine == build_as_windows {
         return build.to_string();
     }
-    let build = match build {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    };
-    format!("{machine} (running the {build} build)")
+    format!("{machine} (running the {short} build)")
 }
 
 #[tauri::command]
@@ -798,11 +793,9 @@ fn sync_session_webcam(app: &AppHandle) {
         let sessions = sessions(&state);
         (sessions.wants_webcam(), sessions.settings())
     };
-    let gpu = settings.webcam_gpu;
-    let camera = settings.webcam_camera;
     let webcam = &state.webcam;
     // GPU mode that failed once this run would fail again every 30 s; CPU always works.
-    let gpu = gpu && !webcam.gpu_failed();
+    let gpu = settings.webcam_gpu && !webcam.gpu_failed();
     if wants && webcam.is_stalled() {
         // Frozen, not crashed: kill it so the next tick starts a fresh one.
         eprintln!("webcam: worker sent nothing for a while; restarting it");
@@ -814,7 +807,7 @@ fn sync_session_webcam(app: &AppHandle) {
             let app = app.clone();
             std::thread::spawn(move || {
                 let state = app.state::<AppState>();
-                if let Err(error) = webcam::start_worker(app.clone(), &state.webcam, gpu, camera, false) {
+                if let Err(error) = webcam::start_worker(app.clone(), &state.webcam, gpu, settings.webcam_camera, false) {
                     eprintln!("webcam: {error}");
                     webcam::report_error(&app, error);
                 }
@@ -2146,11 +2139,10 @@ fn start_session_ticker(app: AppHandle) {
 
             let ended = {
                 let state = app.state::<AppState>();
-                let identity = state.identity.clone();
                 let mut sessions = sessions(&state);
                 let now = state.started_at.elapsed();
                 let was_polling = sessions.should_poll_activity();
-                let beat = sessions.record_sample(sample, now, &identity);
+                let beat = sessions.record_sample(sample, now, &state.identity);
                 // A slow capture (a hung Accessibility read) is not the machine sleeping.
                 last_loop = now;
                 announce(&app, beat.as_ref(), &mut nudges_seen, &mut moments_seen);
