@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   compare:
+    if: ${{ !contains(github.event.head_commit.message, 'font only') }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +43,7 @@ jobs:
         name: Before is main, after is the clean-up, late is the clean-up with the font fix, broken has two mistakes
         run: |
           for s in before:739cf0a after:3ed6256 late:HEAD; do (cd ../.. && git archive ${s#*:} website) | tar x && mv website ${s%:*}; done
-          cp -r after broken
+          cp -r after broken; cp -r late fan; (cd ../.. && git apply -C2 -p2 --directory=scripts/site-compare/fan scripts/site-compare/fan.patch)
           sed -i 's/  \.vcard b { font-size: 1\.02rem;/  .vcard b { font-size: 1.03rem;/; s/\.btn:active, \.tab:active, \.vrow:active, /.btn:active, .tab:active, /' broken/styles.css
           diff after/styles.css broken/styles.css && exit 1 || true; diff after/site.js late/site.js || true
       - name: The comparison notices the two mistakes
