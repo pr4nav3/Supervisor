@@ -311,13 +311,13 @@ function renderOverlayWatchControls(current: CurrentSession, held: boolean, nudg
       <span>Mute for 5 min</span>
       ${toggle("overlay-snooze", nudgesMuted, "Mute reminders for 5 minutes", held)}
     </label>
-    <div class="overlay-marks">
+    ${current.site_unseen && !held ? "" : `<div class="overlay-marks">
       ${
         addable
           ? `<button class="mark-distraction" type="button" data-action="mark-distracting">Add ${escapeHtml(name)} to distractions</button>`
           : `<p class="overlay-why">${escapeHtml(why)}</p>`
       }
-    </div>
+    </div>`}
   `;
 }
 
