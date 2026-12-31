@@ -76,6 +76,13 @@ for version in ("1.0.0", "1.0.1"):
         prepare(root)  # its number is 1.0.0 already
     else:
         run(sys.executable, "scripts/bump_version.py", version)
+    if os.environ.get("FRONT") and version == "1.0.1":
+        # A trial in this copy alone: does the new version come to the front if it asks to?
+        source = ROOT / "src-tauri/src/lib.rs"
+        text = source.read_text(encoding="utf-8")
+        old = "        let _ = window.show();\n        after_first_show(window);\n"
+        assert text.count(old) == 1
+        source.write_text(text.replace(old, "        let _ = window.show();\n        after_first_show(window.clone());\n        let _ = window.set_focus();\n"), encoding="utf-8")
     (root / "build/webcam/version.txt").write_text(version)
     run(npx, "tauri", "build", "--bundles", bundle, "--config", "src-tauri/tauri.bundle.conf.json", cwd=root, env=signing)
     if bundle == "nsis":
