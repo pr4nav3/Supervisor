@@ -10,6 +10,7 @@ list, and a picture. OUT_DIR gets log.txt (every step), steps/ (a picture and th
 and results.json. Any failed check makes the exit code 1, and so does a run that checked nothing.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -993,9 +994,14 @@ def timer_in_use(mac):
         bring_forward(mac)
         mac.wait("the session timer", mac.timer_window, 15)
         pressed()
-        mac.js("window.driveKeys = []; document.addEventListener('keydown', (event) => window.driveKeys.push(event.key))", "overlay")
+        more = lambda: mac.js("return !!document.querySelector('.overlay-more-body')", "overlay")
+        clicked(mac, "toggle-overlay-more", "More opened", more)
+        mac.js("window.driveKeys = []; document.addEventListener('keydown', (event) => window.driveKeys.push(event.key), true)", "overlay")
         mac.look("key", 53)  # Escape
-        return mac.wait("Escape in the timer's page", lambda: mac.js("return window.driveKeys", "overlay"), 5)
+        try:
+            mac.wait("More closed by one Escape", lambda: not more(), 5)
+        except Failed as error:
+            raise Failed(f"{error}; the keys the page got: {mac.js('return window.driveKeys', 'overlay')}") from None
     mac.check("the timer's buttons work with another app in use", under_another)
     mac.end_session()
     close("Neutral")
@@ -1080,6 +1086,51 @@ def card_leaves_all(mac):
                 ("Allow once", "allow-session", lambda: mac.session()["exceptions"])):
             for turn in range(1, CLICK_TURNS + 1):
                 mac.check(f"a click on {button} with {state} brings nothing else up, {turn} of {CLICK_TURNS}", click(ready, action, done), put_back)
+
+
+def card_grows(mac):
+    """A card that changes size while it is up must not go and come back."""
+    def watched(window, change):
+        with ThreadPoolExecutor(1) as pool:
+            looking = pool.submit(mac.look, "watched", window["id"], 5)
+            time.sleep(1.5)
+            change()
+            seen = looking.result()
+        if seen["changes"][0]["size"] != [window["w"], window["h"]]:
+            raise Failed(f"the window was not seen before anything changed: {seen}")
+        return seen
+
+    def grows():
+        mac.start_session(STAGE)
+        open_stage(mac)
+        mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+        time.sleep(2)
+        card = mac.timer_window()
+
+        def change():
+            for taller in (60, 0, 60):
+                # What the page itself sends when its card gets taller.
+                mac.js(f"return await invoke('set_status_window_size', {{ width: {card['w']}, height: {card['h'] + taller}, center: true }})", "overlay")
+                time.sleep(0.5)
+        seen = watched(card, change)
+        if len({tuple(each["size"]) for each in seen["changes"]}) < 2:
+            raise Failed(f"the card never changed size, so nothing was tested: {seen}")
+        if seen["without"]:
+            raise Failed(f"the card went away while it changed size: {seen}")
+        return seen
+    mac.check("a card that grows stays on screen", grows)
+
+    def sees():
+        mac.end_session()
+        open_stage(mac)
+        stage = next(w for w in mac.windows() if w["app"] == "Neutral")
+        seen = watched(stage, lambda: close("Neutral"))
+        if not seen["without"]:
+            raise Failed(f"a window that was closed was never missed: {seen}")
+        return seen
+    mac.check("a window that goes is seen to go", sees)
+    mac.end_session()
+    close("Neutral")
 
 
 def card_reached(mac):
@@ -1569,7 +1620,7 @@ def quits_clean(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached,
+    "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
     "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,

@@ -347,6 +347,28 @@ static NSArray *frames(NSString *app, NSString *folder, double seconds) {
     return out;
 }
 
+/** The window with this number, if it is on screen, as often as the system answers: every change of its size, with
+ *  0 by 0 for when it wasn't there. */
+static NSDictionary *watched(int number, double seconds) {
+    NSMutableArray *changes = [NSMutableArray array];
+    NSArray *last = nil;
+    int looks = 0, without = 0;
+    double began = NSDate.date.timeIntervalSince1970;
+    while (NSDate.date.timeIntervalSince1970 < began + seconds) {
+        @autoreleasepool {
+            NSArray *size = @[@0, @0];
+            for (NSDictionary *each in windows(NO))
+                if ([each[@"id"] intValue] == number) { size = @[each[@"w"], each[@"h"]]; break; }
+            looks++;
+            if ([size[0] doubleValue] == 0) without++;
+            if (![size isEqual:last]) [changes addObject:@{@"at": @(NSDate.date.timeIntervalSince1970 - began), @"size": size}];
+            last = size;
+        }
+        usleep(2000);
+    }
+    return @{@"looks": @(looks), @"without": @(without), @"changes": changes};
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
@@ -359,6 +381,7 @@ int main(int argc, const char **argv) {
         else if ([job isEqual:@"idle"]) say(@{@"seconds": @(CGEventSourceSecondsSinceLastEventType(
             kCGEventSourceStateHIDSystemState, kCGAnyInputEventType))});
         else if ([job isEqual:@"trusted"]) say(trusted(NO));
+        else if ([job isEqual:@"watched"] && argc > 3) say(watched(args[2].intValue, args[3].doubleValue));
         else if ([job isEqual:@"announce"] && argc > 2) [NSDistributedNotificationCenter.defaultCenter
             postNotificationName:args[2] object:nil userInfo:nil deliverImmediately:YES];
         else if ([job isEqual:@"float"] && argc > 4) floating(args[2], args[3].doubleValue, args[4]);
