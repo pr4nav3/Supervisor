@@ -24,8 +24,8 @@ import {
   webcamAction,
 } from "./screens/webcam";
 import {
-  distractionDismissedFor, distractionIsActive, distractionLatchKey, forgetSession, overlayAction, overlayMayDraw,
-  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement,
+  distractionDismissedFor, distractionIsActive, distractionLatchKey, overlayAction, overlayMayDraw,
+  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement, windowWanted,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -245,9 +245,9 @@ async function init(): Promise<void> {
     for (const name of ["session-nudge", "session-moment"]) {
       await listen(name, () => refreshSnapshotNow());
     }
-    // It can start before this page has seen that the last one ended.
-    await listen("session-start", () => {
-      forgetSession();
+    // It can come before this page has seen that the last session ended, or the timer turned off.
+    await listen<boolean>("session-start", ({ payload: began }) => {
+      windowWanted(began);
       paintedViewKey = "";
       return refreshSnapshotNow();
     });
