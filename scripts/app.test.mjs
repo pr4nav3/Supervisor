@@ -4,6 +4,15 @@ import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { backend, element, toast } from "./load-screens.mjs";
 
+/** The window's own mouse listeners, so a test can press and release. */
+const mouse = Object.assign(new EventTarget(), { closest: () => null });
+globalThis.addEventListener = (type, ...rest) => type.startsWith("pointer") && mouse.addEventListener(type, ...rest);
+globalThis.removeEventListener = (type, ...rest) => mouse.removeEventListener(type, ...rest);
+
+/** The report timeline's hover. */
+let hoverAt;
+document.addEventListener = (type, listener) => type === "mousemove" && (hoverAt = listener);
+
 const rules = await import("../src/screens/rules.ts");
 const shell = await import("../src/core/shell.ts");
 const dom = await import("../src/core/dom.ts");
@@ -20,11 +29,70 @@ const preflight = await import("../src/screens/preflight.ts");
 const session = await import("../src/screens/session.ts");
 const firstRun = await import("../src/screens/firstRun.ts");
 const settingsPage = await import("../src/screens/settings.ts");
-const { addDaysKey, dayKey } = await import("../src/core/format.ts");
+const { addDaysKey, dayKey, thisMondayKey } = await import("../src/core/format.ts");
 
 const nothing = () => {};
 shell.wire({ applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, render: nothing, runAction: nothing });
 state.setActiveTab("settings");
+
+test("a failed read of the week says so, though Trends beside it is read", async () => {
+  const day = { weeks: [], has_earlier: false, daily_focus: [] };
+  const later = (answer) => () => new Promise((done) => setImmediate(() => done(answer)));
+  backend.get_week_recap = ({ start }) => ({ ...week, start });
+  backend.get_app_names = () => ({});
+  backend.get_trends = later(day);
+  backend.get_history_week = () => {
+    throw "The week could not be read.";
+  };
+  await history.arriveAtWeek();
+  assert.equal(state.lastError, "The week could not be read.");
+  // Nothing was read, so nothing says there are no sessions.
+  assert.doesNotMatch(history.renderHistory(), /Finish a session|Sessions · 0|Nothing to share yet/);
+  // Read at last, its error goes, and the page fills.
+  backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: null, sessions: [] });
+  await history.arriveAtWeek();
+  assert.equal(state.lastError, "");
+  assert.match(history.renderHistory(), /Finish a session/);
+  // Trends takes back only what it said itself.
+  backend.get_trends = () => {
+    throw "Trends could not be read.";
+  };
+  await trends.refreshTrends(false);
+  assert.equal(state.lastError, "Trends could not be read.");
+  backend.get_trends = () => day;
+  await trends.refreshTrends(false);
+  assert.equal(state.lastError, "");
+  state.setLastError("The timer could not be paused.");
+  await trends.refreshTrends(false);
+  assert.equal(state.lastError, "The timer could not be paused.");
+  state.clearLastError();
+});
+
+test("after a long break, the Trends card compares with the empty week before", async () => {
+  const thisWeek = thisMondayKey();
+  const card = async (weekStart, sessions, weeks, has_earlier) => {
+    backend.get_trends = () => ({ weeks, has_earlier, daily_focus: [] });
+    backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: "2024-01-01", sessions: [] });
+    backend.get_week_recap = ({ start }) => ({ ...week, start, session_count: sessions, focus_seconds: sessions * 7200 });
+    await history.historyAction("pick-week", { dataset: { day: weekStart } });
+    await trends.refreshTrends(false);
+    const html = history.renderHistory();
+    return ["value", "caption"].map((part) => html.match(new RegExp(`trend-door-${part}">([^<]*)<`))[1].replace(/, so far$/, ""));
+  };
+  const back = (weeks) => addDaysKey(thisWeek, -7 * weeks);
+  const only = [{ start: thisWeek, session_count: 1, focus_seconds: 7200, median_stretch_seconds: null, recovery_median_seconds: null }];
+  try {
+    assert.deepEqual(await card(thisWeek, 1, only, true), ["↑ 2h 00m", "vs last week"]);
+    assert.deepEqual(await card(thisWeek, 0, [], true), ["Quiet", "no sessions this week or last"]);
+    assert.deepEqual(await card(back(11), 1, [], true), ["Off the chart", "older weeks are in Trends"]);
+    // The oldest week read: what came before it isn't known.
+    assert.deepEqual(await card(back(7), 1, only, true), ["Off the chart", "older weeks are in Trends"]);
+    assert.deepEqual(await card(thisWeek, 1, only, false), ["First week", "nothing before it"]);
+    assert.equal((await card(thisWeek, 0, [], false))[0], "No weeks yet");
+  } finally {
+    await history.historyAction("pick-week", { dataset: { day: thisWeek } });
+  }
+});
 
 /** A new rule's editor, with `values` typed into the Name box one after another. */
 async function typeName(...values) {
@@ -238,6 +306,7 @@ function slowAudio(ms) {
     paused = true;
     constructor(url) {
       super();
+      this.url = url;
       opened.push(url);
     }
     removeAttribute() {}
@@ -258,7 +327,7 @@ function slowAudio(ms) {
       this.paused = true;
       playing.delete(this);
       this.stop?.();
-      this.dispatchEvent(new Event("pause"));
+      setTimeout(() => this.dispatchEvent(new Event("pause"))); // queued, as a browser does
     }
   };
   return playing;
@@ -279,6 +348,122 @@ test("a second press while a line is starting plays one voice and shows no error
   assert.equal(playing.size, 1);
 });
 
+test("a voice sample and a reminder cut each other off without mixing up", async () => {
+  const playing = slowAudio(1);
+  const heard = () => [...playing].map((audio) => audio.url);
+  const cards = [];
+  backend["plugin:event|emit"] = ({ payload }) => void cards.push(payload);
+  const line = { clip_id: "1", phrase_id: "x", path: "line.wav" };
+  const button = { dataset: { clipPath: "sample.wav" }, classList: { toggle: (_, on) => (button.on = on) }, setAttribute: nothing, closest: () => null };
+  const speaking = () => (voice.paintPlayingClip({ querySelectorAll: () => [button] }), button.on);
+  try {
+    // A reminder cuts in on a sample: the sample's button lets go, and leaving the page leaves the reminder.
+    await press("sample.wav");
+    assert.equal(speaking(), true);
+    await voice.playLine(line, "nudge");
+    await wait(5);
+    assert.deepEqual([speaking(), heard()], [false, ["line.wav"]]);
+    voice.stopClip();
+    assert.deepEqual(heard(), ["line.wav"]);
+    // A sample cuts in on a reminder: its card stops saying it speaks, and still has its own line to replay.
+    await press("sample.wav");
+    await wait(5);
+    assert.deepEqual([heard(), cards.at(-1).speaking, voice.nudgeAudio.url], [["sample.wav"], false, "line.wav"]);
+    // Both starting together: only one is heard.
+    voice.stopClip();
+    await Promise.race([Promise.all([voice.playLine(line, "nudge"), press("sample.wav")]), wait(50)]);
+    await wait(5);
+    assert.deepEqual([heard().length, speaking()], [1, heard()[0] === "sample.wav"]);
+    voice.nudgeAudio.pause();
+    voice.stopClip();
+    await wait(5);
+    assert.deepEqual([heard(), speaking()], [[], false]);
+  } finally {
+    delete backend["plugin:event|emit"];
+  }
+});
+
+test("a reminder's card stops saying it speaks when a voice sample is played over it", async () => {
+  const playing = slowAudio(1);
+  const cards = [];
+  backend["plugin:event|emit"] = ({ payload }) => void cards.push(payload.speaking);
+  await voice.playLine({ clip_id: "1", phrase_id: "x", path: "line.wav" }, "nudge");
+  assert.equal(cards.at(-1), true);
+  await press("sample.wav");
+  await wait(5);
+  assert.equal(cards.at(-1), false);
+  // The card's replay plays what this holds: the reminder's own line, not the sample.
+  assert.equal(voice.nudgeAudio.url, "line.wav");
+  voice.stopClip();
+  await wait(5);
+  assert.equal(playing.size, 0);
+  delete backend["plugin:event|emit"];
+});
+
+test("nothing plays into a new recording", async () => {
+  const playing = slowAudio(0);
+  backend["plugin:event|emit"] = nothing;
+  const atStart = [];
+  backend.start_voice_recording = () => (atStart.push(playing.size), { phase: "recording", elapsed_seconds: 0 });
+  backend.stop_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  for (const play of [() => press("sample.wav"), () => voice.playLine({ clip_id: "1", phrase_id: "x", path: "line.wav" }, "nudge")]) {
+    await voice.voiceAction("record-voice");
+    await play();
+    assert.equal(playing.size, 1);
+    await voice.voiceAction("start-recording");
+    await voice.voiceAction("discard-recording");
+  }
+  assert.deepEqual(atStart, [0, 0]);
+  await wait(5); // for the last pause to be reported
+  delete backend["plugin:event|emit"];
+});
+
+test("a voice's card follows its lines as they are added and deleted", async () => {
+  const parts = { applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, runAction: nothing };
+  await voicePage();
+  const all = lines.effectivePhrases().filter((phrase) => phrase.tone === "stern");
+  const clips = all.map(({ id }) => ({ clip_id: id, phrase_id: id, path: `${id}.wav` }));
+  const status = backend.get_voice_backend_status();
+  backend.get_voice_backend_status = () => ({ ...status, profiles: [...status.profiles, { ...status.profiles[0], profile_id: "nan", display_name: "Nan", clips }] });
+  await voice.refreshVoiceStatus(false);
+  let card = "";
+  const draw = () => (card = voice.renderVoiceCard(voice.availableVoices().find((item) => item.profile?.profile_id === "nan")));
+  shell.wire({ ...parts, render: draw });
+  try {
+    draw();
+    assert.match(card, /data-action="select-voice"/);
+    assert.doesNotMatch(card, /lines ready/);
+    const { id } = await addLine("Eyes on the page.");
+    assert.match(card, new RegExp(`${all.length} of ${all.length + 1} lines ready`));
+    lines.setPhraseEditor({ phraseId: id, tone: "stern", moment: "nudge", text: "Eyes on the page.", confirmDelete: true });
+    await lines.linesAction("delete-phrase", { dataset: { phraseId: id } });
+    assert.doesNotMatch(card, /lines ready/);
+  } finally {
+    shell.wire({ ...parts, render: nothing });
+  }
+});
+
+test("the lines panel stays on a voice just recorded", async () => {
+  const saved = { profile_id: "nan", display_name: "Nan", profile_dir: "", reference_path: "nan/reference.wav", tone: null, clips: [] };
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "recordings/1.wav", bytes: 9, duration_seconds: 20, elapsed_seconds: 20, message: "" });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  backend.save_voice_reference_from_path = () => saved;
+  await voicePage();
+  const before = backend.get_voice_backend_status();
+  const picked = state.draft.voiceId;
+  state.draft.voiceId = "starter-female";
+  backend.get_voice_backend_status = () => ({ ...before, profiles: [...before.profiles, saved] });
+  await voice.voiceAction("record-voice");
+  await voice.voiceAction("start-recording");
+  await voice.voiceAction("save-recorded-voice");
+  assert.equal(voice.clipsVoice().name, "Nan");
+  await voice.refreshVoiceStatus(false); // as after Generate, or a second into a session
+  assert.equal(voice.clipsVoice().name, "Nan");
+  state.draft.voiceId = picked;
+});
+
 test("a voice recorded again under a deleted one's name plays the new recording", async () => {
   slowAudio(0);
   const saved = { profile_id: "voice_3", display_name: "Voice 3", profile_dir: "", reference_path: "voice_3/reference.wav", tone: null, clips: [] };
@@ -288,6 +473,7 @@ test("a voice recorded again under a deleted one's name plays the new recording"
   opened.length = 0;
   for (let take = 0; take < 2; take += 1) {
     await voicePage(); // the first take's voice was deleted
+    await voice.voiceAction("record-voice"); // the microphone button is in this dialog
     await voice.voiceAction("start-recording");
     await voice.voiceAction("save-recorded-voice");
     await press(saved.reference_path);
@@ -319,6 +505,36 @@ test("Counts as Work takes an app off the list when its rule was typed by name",
   assert.deepEqual(await work(["WhatsApp"], "whatsapp.root", "WhatsApp"), []);
   // "code" is another app's own key, which only shares the name.
   assert.deepEqual(await work(["code", "code_fork"], "code_fork", "Code"), ["code"]);
+});
+
+test("a new address is saved for a distraction, and refused for a site that isn't one", async () => {
+  const listed = [{ target: "website", value: "youtube.com" }, { target: "website", value: "reddit.com" }];
+  const change = async (key, address, counts) => {
+    let saved = null;
+    let renamed = false;
+    dom.showFeedback("");
+    state.setSiteNames({});
+    backend.resolve_rule_input = ({ text }) => ({ target: "website", value: text });
+    backend.get_rules = () => listed;
+    backend.update_rules = ({ rules: list }) => ({ rules: (saved = list) });
+    backend.set_site_name = () => ((renamed = true), {});
+    backend.reclassify_session_app = () => ({ id: 7 });
+    history.setAppEdit({ kind: "website", key, label: key, name: "My site", address, distraction: false, wasDistraction: false, sessionIds: [7], listable: true, allowed: false, error: "", ...counts });
+    await history.saveAppEdit();
+    const refused = history.appEdit?.error;
+    history.setAppEdit(null);
+    return refused ? [refused, saved, renamed, toast().text] : saved?.map((rule) => rule.value);
+  };
+  const refusal = (key) => [`Only a distraction's address can be changed. Choose Distraction, or put ${key} back.`, null, false, ""];
+  assert.deepEqual(await change("github.com", "gist.github.com"), refusal("github.com"));
+  // An address that is on the list stays on it.
+  assert.deepEqual(await change("github.com", "youtube.com"), refusal("github.com"));
+  assert.deepEqual(await change("reddit.com", "youtube.com", { wasDistraction: true }), refusal("reddit.com"));
+  assert.deepEqual(await change("github.com", "gist.github.com", { distraction: true }), ["gist.github.com", "youtube.com", "reddit.com"]);
+  // In Work, but on the list: allowed once that session.
+  assert.deepEqual(await change("reddit.com", "old.reddit.com", { allowed: true }), ["old.reddit.com", "youtube.com"]);
+  // A distraction in that week whose rule is gone since.
+  assert.deepEqual(await change("x.com", "x.com/home", { distraction: true, wasDistraction: true }), ["x.com/home", "youtube.com", "reddit.com"]);
 });
 
 test("a distraction whose app shares its name can still be renamed", async () => {
@@ -368,6 +584,487 @@ test("switching the webcam off while it starts stops it", async () => {
   started(); // the camera came on after the switch went off
   await new Promise((done) => setImmediate(done));
   assert.deepEqual(calls, ["stop"]);
+});
+
+test("the Webcam page opened again doesn't show the last visit's picture as live", async () => {
+  const seen = { error: null, jpeg: "AAAA", face_in_frame: true, phone_in_frame: true, detected: true };
+  backend.start_webcam_preview = nothing;
+  // A picture already on its way still lands while the camera is being stopped.
+  backend.stop_webcam_preview = () => webcam.applyWebcamFrame(seen);
+  state.settings.webcam_enabled = true;
+  await webcam.webcamAction("open-webcam-settings");
+  webcam.applyWebcamFrame(seen);
+  assert.match(webcam.renderWebcamSettings(), /is-live/);
+  await webcam.stopWebcamPreview();
+  assert.doesNotMatch(webcam.renderWebcamSettings(), /is-live|Your phone or watch is out/);
+});
+
+test("another camera picked after a failed start is tried, and a failure still says so", async () => {
+  let starts = 0;
+  let works = false;
+  backend.start_webcam_preview = () => {
+    starts += 1;
+    if (!works) throw "Camera access is off.";
+  };
+  backend.stop_webcam_preview = nothing;
+  backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+  state.settings.webcam_enabled = true;
+  await webcam.webcamAction("open-webcam-settings");
+  assert.deepEqual([starts, webcam.webcamError], [1, "Camera access is off."]);
+  await webcam.setWebcamCamera(1);
+  assert.deepEqual([starts, webcam.webcamError], [2, "Camera access is off."]);
+  works = true;
+  await webcam.setWebcamCamera(0);
+  assert.deepEqual([starts, webcam.webcamError], [3, ""]);
+  works = false; // a running preview whose restart fails
+  await webcam.setWebcamGpu(false);
+  assert.deepEqual([starts, webcam.webcamError], [4, "Camera access is off."]);
+  // Off, or left for another page, the camera stays off.
+  state.settings.webcam_enabled = false;
+  await webcam.setWebcamCamera(1);
+  assert.equal(starts, 4);
+});
+
+test("a click that closes the personality menu still lands on what was clicked", async () => {
+  const parts = { applySnapshot: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, render: nothing, runAction: nothing };
+  const redrawn = mock.fn();
+  await voicePage();
+  await lines.linesAction("toggle-tone-menu");
+  assert.equal(lines.toneMenuOpen, true);
+  shell.wire({ ...parts, bindEvents: redrawn });
+  mouse.dispatchEvent(new Event("pointerdown"));
+  assert.equal(redrawn.mock.callCount(), 0, "the pressed button was replaced before its click");
+  mouse.dispatchEvent(new Event("pointerup"));
+  assert.equal(redrawn.mock.callCount(), 0);
+  await new Promise((done) => setTimeout(done, 5).ref());
+  assert.deepEqual([lines.toneMenuOpen, redrawn.mock.callCount()], [false, 1]);
+  shell.wire({ ...parts, bindEvents: nothing });
+});
+
+test("keyboard focus stays in a dialog whose pressed button was redrawn", () => {
+  const { getElementById, querySelectorAll, activeElement } = document;
+  const nobody = { id: "", closest: () => null };
+  /** A dialog with these buttons, by action; `*` marks the primary one, `!` a disabled one. */
+  const dialog = (title, ...actions) => {
+    const panel = { className: "modal-panel", getAttribute: () => title, contains: (button) => button.panel === panel };
+    panel.buttons = actions.map((name) => {
+      const action = name.replace(/[*!]/, "");
+      const button = { id: "", tagName: "BUTTON", dataset: { action }, classList: { contains: () => name.endsWith("*") }, disabled: name.endsWith("!"), panel, closest: () => panel };
+      return Object.assign(button, { focus: () => button.disabled || (document.activeElement = button) });
+    });
+    panel.querySelectorAll = () => panel.buttons;
+    panel.querySelector = (selector) => (selector === "[autofocus]" ? null : panel.buttons[0]);
+    return panel;
+  };
+  let open = [];
+  const paint = (...next) =>
+    ((document.getElementById = (id) => (id === "layer" ? { set innerHTML(_) { open = next; if (document.activeElement.panel) document.activeElement = nobody; } } : null)), shell.paintSlot("layer", ""));
+  const focused = () => document.activeElement.dataset?.action;
+  document.querySelectorAll = (selector) => (selector === ".modal-panel" ? open : []);
+  document.body = nobody;
+  document.activeElement = nobody;
+  try {
+    paint(dialog("steps", "skip", "back", "next*"));
+    assert.equal(focused(), "skip"); // a dialog that opens takes focus, as before
+    document.activeElement = open[0].buttons[2];
+    paint(dialog("steps", "skip", "back", "next*"));
+    assert.equal(focused(), "next");
+    paint(dialog("steps", "skip", "back", "start*"));
+    assert.equal(focused(), "start", "with its button gone, the dialog's main one has focus, not Skip");
+    paint(dialog("steps", "start!", "end"));
+    assert.equal(focused(), "end");
+    Object.assign(document.activeElement, { tagName: "INPUT" });
+    paint(dialog("steps", "start*", "end"));
+    assert.equal(focused(), undefined, "typing never moves on to a button");
+    paint(dialog("steps", "end"), dialog("sure", "cancel", "go*"));
+    assert.equal(focused(), "cancel", "a second dialog on top still takes focus");
+    paint();
+    assert.equal(focused(), undefined);
+  } finally {
+    Object.assign(document, { getElementById, querySelectorAll, activeElement });
+  }
+});
+
+test("a reminder due while the microphone is still opening stays quiet", async () => {
+  const playing = slowAudio(0);
+  backend["plugin:event|emit"] = nothing;
+  let allow;
+  backend.start_voice_recording = () => new Promise((done) => (allow = () => done({ phase: "recording", elapsed_seconds: 0 })));
+  backend.stop_voice_recording = () => ({ phase: "recorded" });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  const line = { clip_id: "1", phrase_id: "x", path: "line.wav" };
+  await voicePage();
+  await voice.voiceAction("record-voice");
+  const starting = voice.voiceAction("start-recording"); // macOS asks the user first
+  assert.equal(await voice.playLine(line, "nudge"), false);
+  assert.equal(playing.size, 0);
+  allow();
+  await starting;
+  await voice.voiceAction("discard-recording");
+  // With the dialog closed, or the microphone refused, reminders speak again.
+  backend.start_voice_recording = () => {
+    throw "Microphone access is off.";
+  };
+  await voice.voiceAction("record-voice");
+  await voice.voiceAction("start-recording");
+  assert.equal(await voice.playLine(line, "nudge"), true);
+  voice.nudgeAudio.pause();
+  await voice.voiceAction("discard-recording");
+  await wait(5);
+  delete backend["plugin:event|emit"];
+});
+
+test("recording again keeps the name typed for the voice", async () => {
+  backend.start_voice_recording = () => ({ phase: "recording", elapsed_seconds: 0 });
+  backend.stop_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  const record = async (first) => {
+    await voice.voiceAction(first);
+    await voice.voiceAction("stop-recording");
+    return voice.recordedVoice.name;
+  };
+  await voice.voiceAction("record-voice");
+  const offered = await record("start-recording");
+  voice.recordedVoice.name = "Nan";
+  assert.equal(await record("rerecord-voice"), "Nan");
+  assert.equal(await record("rerecord-voice"), "Nan");
+  await voice.voiceAction("discard-recording");
+  // Another voice starts from the offered name again.
+  await voice.voiceAction("record-voice");
+  assert.equal(await record("start-recording"), offered);
+  await voice.voiceAction("discard-recording");
+});
+
+test("the name offered for a new voice counts only recorded ones, and is never taken", async () => {
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9, elapsed_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  const status = backend.get_voice_backend_status();
+  const offered = async (...names) => {
+    const profiles = ["Derek", "Elise", ...names].map((name) => ({ ...status.profiles[0], profile_id: name.toLowerCase(), display_name: name }));
+    backend.get_voice_backend_status = () => ({ ...status, profiles });
+    await voice.refreshVoiceStatus(false);
+    await voice.voiceAction("record-voice");
+    await voice.voiceAction("start-recording");
+    const { name } = voice.recordedVoice;
+    await voice.voiceAction("discard-recording");
+    return name;
+  };
+  assert.equal(await offered(), "Voice 1");
+  assert.equal(await offered("Voice 1", "voice 2", "Voice 4"), "Voice 3");
+});
+
+test("Play pressed twice quickly on a recording is no failure", async (t) => {
+  const playing = slowAudio(20);
+  const errors = t.mock.method(console, "error", nothing);
+  backend.start_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9, elapsed_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  await voice.voiceAction("record-voice");
+  await voice.voiceAction("start-recording");
+  const first = voice.voiceAction("toggle-voice-preview");
+  await voice.voiceAction("toggle-voice-preview");
+  await Promise.race([first, wait(100)]);
+  assert.deepEqual([voice.voiceError, errors.mock.callCount(), playing.size], ["", 0, 0]);
+  await voice.voiceAction("discard-recording");
+});
+
+/** One of the Voice page's name forms, typed into and submitted as a user would. */
+async function submitForm(form, input, value) {
+  const heard = {};
+  lines.bindClipsControls({ querySelector: (selector) => ({ addEventListener: (type, listener) => (heard[`${selector} ${type}`] = listener) }) });
+  heard[`${input} input`]({ target: { value } });
+  heard[`${form} submit`]({ preventDefault: nothing });
+  await new Promise((done) => setImmediate(done));
+}
+
+test("a personality can be renamed to change only its capitals", async () => {
+  await voicePage();
+  backend.set_voice_tone = ({ tone }) => ({ ...backend.get_voice_backend_status().profiles[0], tone });
+  const own = () => lines.phraseToneOrder().filter((tone) => /^coach$/i.test(tone));
+  await lines.linesAction("new-tone");
+  await submitForm("#new-tone", "#new-tone-input", "coach");
+  assert.deepEqual(own(), ["coach"]);
+  await lines.linesAction("rename-tone", { dataset: { tone: "coach" } });
+  await submitForm("#tone-rename", "#tone-rename-input", "Coach");
+  assert.deepEqual([own(), lines.toneRename], [["Coach"], null]);
+  // Another personality's name is still refused.
+  await lines.linesAction("rename-tone", { dataset: { tone: "Coach" } });
+  await submitForm("#tone-rename", "#tone-rename-input", "STERN");
+  assert.deepEqual([own(), toast().problem], [["Coach"], true]);
+  await lines.linesAction("delete-tone", { dataset: { tone: "Coach" } });
+  lines.closeToneForms();
+});
+
+test("a line made again for the selected voice says so, not that the voice can be selected", async () => {
+  await voicePage();
+  const ids = lines.effectivePhrases().filter((phrase) => phrase.tone === "stern").map(({ id }) => id);
+  const status = backend.get_voice_backend_status();
+  const nan = { ...status.profiles[0], profile_id: "nan", display_name: "Nan", clips: ids.map((id) => ({ clip_id: id, phrase_id: id, path: `${id}.wav` })) };
+  backend.get_voice_backend_status = () => ({ ...status, profiles: [...status.profiles, nan] });
+  backend.generate_voice_clips = () => nan;
+  await voice.refreshVoiceStatus(false);
+  await voice.voiceAction("set-up-clips", { dataset: { voiceId: "profile:nan" } });
+  voice.setPickWhenReady(null);
+  const picked = state.draft.voiceId;
+  const made = async (voiceId) => {
+    state.draft.voiceId = voiceId;
+    await lines.linesAction("generate-clip", { dataset: { phraseId: ids[0] } });
+    return toast().text;
+  };
+  assert.equal(await made(picked), "Nan is ready to select");
+  assert.equal(await made("profile:nan"), "Line ready");
+  state.draft.voiceId = picked;
+});
+
+test("the New personality popup closes after Create, even with no voice read yet", async () => {
+  await voicePage();
+  const status = backend.get_voice_backend_status();
+  backend.get_voice_backend_status = () => ({ ...status, profiles: [] });
+  await voice.refreshVoiceStatus(false);
+  const drawn = mock.fn();
+  const parts = { applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, runAction: nothing };
+  shell.wire({ ...parts, render: drawn });
+  await lines.linesAction("new-tone");
+  await submitForm("#new-tone", "#new-tone-input", "Coach");
+  assert.ok(lines.phraseToneOrder().includes("Coach"));
+  assert.deepEqual([lines.newToneDraft, drawn.mock.callCount()], [null, 1]);
+  shell.wire({ ...parts, render: nothing });
+  await lines.linesAction("delete-tone", { dataset: { tone: "Coach" } });
+});
+
+test("a report whose time was all away offers no row to click", () => {
+  const app = (group, key, label) => ({ group, kind: "app", key, label, seconds: 300 });
+  const hint = (...apps) => /Click a row/.test(history.renderAppColumns(apps, 1, "session"));
+  assert.equal(hint(app("Away", "code", "Code")), false);
+  assert.equal(hint(app("Away", "code", "Code"), app("Work", "code", "Code")), true);
+});
+
+test("Share names a past week and month as past", async () => {
+  const thisWeek = thisMondayKey();
+  const notes = async (day) => {
+    backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: "2024-01-01", sessions: [] });
+    backend.get_week_recap = ({ start }) => ({ ...week, start, session_count: 0 });
+    backend.get_month_recap = ({ start }) => ({ start, session_count: 0 });
+    await history.historyAction("pick-week", { dataset: { day } });
+    await history.historyAction("open-share");
+    const html = history.renderModalLayer();
+    await history.historyAction("close-share");
+    return [...html.matchAll(/share-note">([^<]*)</g)].map((note) => note[1]);
+  };
+  try {
+    assert.equal((await notes(thisWeek))[0], "No sessions this week");
+    assert.deepEqual(await notes(addDaysKey(thisWeek, -77)), ["No sessions that week", "No sessions that month"]);
+  } finally {
+    await history.historyAction("pick-week", { dataset: { day: thisWeek } });
+  }
+});
+
+test("a report says every minute was on the distractions list only when it was", () => {
+  const app = (group, key) => ({ group, kind: "app", key, label: key, seconds: 300 });
+  const says = (...apps) => /Every minute was on something/.test(history.renderAppColumns(apps, 1, "session"));
+  assert.equal(says(app("Distractions", "steam")), true);
+  assert.equal(says(app("Distractions", "steam"), app("Away", "code")), false);
+  assert.equal(says(app("Distractions", "phone")), false);
+});
+
+test("a deleted session's number given to the next one doesn't hide its report at launch", async (t) => {
+  const kept = { "review.lastOffered": "12" };
+  t.mock.method(localStorage, "getItem", (key) => kept[key] ?? null);
+  t.mock.method(localStorage, "setItem", (key, value) => (kept[key] = value));
+  backend.delete_session = nothing;
+  backend.get_history = () => [];
+  const remove = async (id) => {
+    history.setHistoryConfirm({ kind: "delete-session", id });
+    await history.historyAction("confirm-history");
+    return kept["review.lastOffered"];
+  };
+  // An older one's number isn't given out again, and the newest stays offered.
+  assert.equal(await remove(5), "12");
+  assert.equal(await remove(12), "11");
+});
+
+test("a save that finishes leaves another app's popup open", async () => {
+  const popup = (key) => ({ kind: "app", key, label: key, name: key, address: key, distraction: false, wasDistraction: true, sessionIds: [7], listable: true, allowed: false, error: "" });
+  let finish;
+  backend.get_rules = () => [];
+  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.reclassify_session_app = () => new Promise((done) => (finish = () => done({ id: 7 })));
+  history.setAppEdit(popup("code"));
+  const saving = history.saveAppEdit();
+  await new Promise((done) => setImmediate(done));
+  const second = popup("slack");
+  history.setAppEdit(second);
+  finish();
+  await saving;
+  assert.equal(history.appEdit, second);
+  history.setAppEdit(null);
+});
+
+test("the GPU note goes when Run on GPU is tried again", async () => {
+  backend.start_webcam_preview = nothing;
+  backend.stop_webcam_preview = nothing;
+  backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+  Object.assign(state.settings, { webcam_enabled: true, webcam_gpu: true });
+  const noted = () => !/id="webcam-gpu-note"[^>]* hidden/.test(webcam.renderWebcamSettings());
+  const failed = { error: "GPU mode: DmlExecutionProvider could not start", jpeg: "", face_in_frame: false, phone_in_frame: false, detected: true };
+  await webcam.webcamAction("open-webcam-settings");
+  webcam.applyWebcamFrame(failed);
+  await wait(1);
+  assert.equal(noted(), true);
+  await webcam.setWebcamGpu(false);
+  await webcam.setWebcamGpu(true);
+  assert.equal(noted(), false);
+  dom.showFeedback("");
+  webcam.applyWebcamFrame(failed);
+  await wait(1);
+  assert.deepEqual([noted(), toast().problem], [true, true]);
+  await webcam.stopWebcamPreview();
+});
+
+test("Share your week is offered to someone with many sessions a day too", async () => {
+  const { getItem } = localStorage;
+  localStorage.getItem = (key) => (["tip.voice", "tip.webcam"].includes(key) ? "1" : null);
+  const today = new Date();
+  // The newest sessions are all this list has: twenty, so five days of four.
+  const recent = Array.from({ length: 20 }, (_, index) => ({ ...row(20 - index), started_at: new Date(today.getTime() - Math.floor(index / 4) * 86_400_000).toISOString() }));
+  const tip = async (firstDay) => {
+    backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [firstDay, 0].map((ago) => ({ date: addDaysKey(dayKey(today), -ago), focus_seconds: 60 })) });
+    await trends.refreshTrends(false);
+    return home.homeTip()?.id;
+  };
+  state.setHistory(recent);
+  try {
+    assert.equal(await tip(30), "share");
+    assert.equal(await tip(5), undefined);
+  } finally {
+    localStorage.getItem = getItem;
+    state.setHistory([]);
+  }
+});
+
+test("See how it went never opens another session's report", async () => {
+  const asked = [];
+  backend.get_session_report = ({ id }) => (asked.push(id), { ...row(id), spans: [], events: [], apps: [] });
+  backend.review_candidates = () => [];
+  state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+  state.setHistory([row(7)]);
+  const press = async () => {
+    session.setSessionOver({ voice: { speaking: false, voice: "Elise", line: "Done.", moment: "sessionover", turn: 1 }, session: null });
+    await session.sessionAction("close-session-over");
+    assert.equal(session.sessionOver, null);
+    return asked.length;
+  };
+  state.setLastSessionId(8); // it could not be saved, so 7 is still the newest
+  assert.equal(await press(), 0);
+  state.setHistory([row(8), row(7)]); // saved on a later try
+  await press();
+  assert.deepEqual(asked, [8]);
+  history.setHistoryView("list");
+  history.setSessionReport(null);
+  state.setHistory([]);
+});
+
+test("the distraction form's error goes as soon as the box it is about is typed in", async () => {
+  backend.resolve_rule_input = ({ text }) => ({ target: "website", value: text });
+  rules.setPermanentRules([]);
+  await typeName("");
+  const shown = { gone: false, remove: () => (shown.gone = true), closest: () => null, scrollIntoView: nothing };
+  const { querySelector } = document;
+  document.querySelector = (selector) => (selector === ".rule-editor-error" ? shown : null);
+  try {
+    for (const id of ["rule-site", "rule-app"]) {
+      rules.ruleEditor.error = "Type the website's address, like netflix.com.";
+      shown.gone = false;
+      rules.ruleEditorInput({ id, value: "netflix.com" });
+      assert.deepEqual([rules.ruleEditor.error, shown.gone], ["", true], id);
+    }
+  } finally {
+    document.querySelector = querySelector;
+    rules.setRuleEditor(null);
+  }
+});
+
+test("an app moved to another distraction is named, not shown by its key", async () => {
+  rules.setPermanentRules([{ target: "app", value: "ms-teams" }]);
+  rules.setRuleNames({});
+  state.setAppNames({ "ms-teams": "Microsoft Teams" });
+  backend.get_rules = () => rules.permanentRules;
+  backend.resolve_app_input = () => ({ target: "app", value: "ms-teams" });
+  backend.update_rules = ({ rules: list }) => ({ rules: list });
+  backend.set_rule_names = ({ names }) => names;
+  await typeName("Work chat");
+  rules.ruleEditorInput({ id: "rule-app", value: "Microsoft Teams" });
+  await rules.saveRuleForm();
+  assert.equal(toast().text, "Microsoft Teams moved from Microsoft Teams to Work chat");
+  state.setAppNames({});
+  rules.setPermanentRules([]);
+  rules.setRuleNames({});
+});
+
+test("the start screen's voice notice follows the voice picked there", async () => {
+  await voicePage();
+  const heard = {};
+  const select = { addEventListener: (type, listener) => (heard[type] = listener) };
+  const { getElementById } = document;
+  const drawn = [];
+  const picked = state.draft.voiceId;
+  await preflight.preflightAction("open-preflight");
+  preflight.bindPreflight({ querySelector: (selector) => (selector === "#preflight-voice" ? select : null), querySelectorAll: () => [] });
+  backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+  document.getElementById = (id) => (id === "preflight-layer" ? { set innerHTML(html) { drawn.push(html); } } : null);
+  try {
+    heard.change({ target: { value: "none" } });
+    assert.equal(drawn.length, 1);
+    assert.match(drawn[0], /value="none" selected/);
+  } finally {
+    document.getElementById = getElementById;
+    preflight.setPreflightOpen(false);
+    state.draft.voiceId = picked;
+  }
+});
+
+test("each first-run step opens at its top", async () => {
+  const panel = { scrollLeft: 0, scrollTop: 64 };
+  const { querySelector } = document;
+  document.querySelector = (selector) => (selector === ".modal-panel" || selector === ".first-run-panel" ? panel : null);
+  firstRun.setFirstRunOpen(true);
+  const step = firstRun.currentFirstRunStep();
+  try {
+    await firstRun.firstRunAction("first-run-next");
+    assert.notEqual(firstRun.currentFirstRunStep(), step);
+    assert.equal(panel.scrollTop, 0);
+    await firstRun.firstRunAction("first-run-back");
+  } finally {
+    firstRun.setFirstRunOpen(false);
+    document.querySelector = querySelector;
+  }
+});
+
+test("pointing at an unrecorded stretch of the timeline picks no part", () => {
+  const runs = [{ from: 0, to: 33 }, { from: 66, to: 90 }].map((run) => ({ ...run, line: "Code", when: "0:00 to 1:00" }));
+  const bar = Object.assign(element(), { getBoundingClientRect: () => ({ left: 0, width: 600 }) });
+  const wrap = { dataset: { runs: JSON.stringify(runs) }, querySelector: (selector) => (selector === ".timeline-bar" ? bar : element()) };
+  globalThis.getComputedStyle = () => ({});
+  const at = (x) => (hoverAt({ target: { closest: () => wrap }, clientX: x }), wrap.dataset.pick);
+  // Before the left edge is still the first part; the blank middle and end are nobody's.
+  assert.deepEqual([100, 300, 450, 580, -4].map(at), ["0", undefined, "1", undefined, "0"]);
+  runs[1].to = 100;
+  wrap.dataset.runs = JSON.stringify(runs);
+  assert.deepEqual([600, 604].map(at), ["1", "1"]);
+  delete globalThis.getComputedStyle;
+});
+
+test("the timer window calls a renamed site by its new name", async () => {
+  const overlay = await import("../src/screens/overlay.ts");
+  state.setSiteNames({ "youtube.com": "YouTube" }); // as read before the rename
+  const focus = { activity: { kind: "website", key: "youtube.com", label: "Videos" }, distracting: false, markable: true };
+  const current = { id: 1, goal: "Read", status: "active", elapsed_seconds: 5, remaining_seconds: 5, duration_seconds: 10, exceptions: [], focus, camera: {}, pomodoro: null, metrics: { nudges: 0 } };
+  overlay.setOverlayMoreOpen(true);
+  assert.match(overlay.renderOverlay(current), />Add Videos to distractions</);
+  overlay.setOverlayMoreOpen(false);
+  state.setSiteNames({});
 });
 
 test("a week picked in a History left open since Sunday is the week shown", async () => {
@@ -425,6 +1122,21 @@ test("the card comes back with the next reminder when Back to my task didn't tak
   await overlay.overlayAction("dismiss-distraction");
   assert.equal(on(3, phone), false);
   assert.equal(on(4, phone), true, "the phone is still out at the next reminder");
+  state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+});
+
+test("the distraction added, and the toast, are what the button named", async () => {
+  const front = (kind, key, label, markable) => ({ current: { id: 1, focus: { activity: { kind, key, label }, markable, distracting: false } }, settings: state.settings, storage_notice: null });
+  state.setSnapshot(front("website", "youtube.com", "YouTube", true));
+  let sent;
+  // The answer comes with a New Tab in front.
+  backend.flag_current_distracting = (args) => {
+    sent = args;
+    state.setSnapshot(front("app", "chrome", "Google Chrome", false));
+    return state.snapshot;
+  };
+  await session.sessionAction("mark-distracting");
+  assert.deepEqual([sent, toast()], [{ rule: { target: "website", value: "youtube.com" } }, { text: "YouTube added to distractions", problem: false }]);
   state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
 });
 
@@ -562,6 +1274,67 @@ test("going on saves the distraction still being typed, and a refused one stays 
   }
 });
 
+test("Generate comes back once memory is freed, while the Voice page is open", async () => {
+  const drawn = mock.fn();
+  const parts = { applySnapshot: nothing, bindEvents: nothing, editorIsOpen: () => false, refreshSnapshotNow: nothing, runAction: nothing };
+  let reads = 0;
+  let enough = false;
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  await voicePage();
+  const status = backend.get_voice_backend_status();
+  backend.get_voice_backend_status = () => ((reads += 1), { ...status, system: { has_enough_ram: enough, available_ram_bytes: enough ? 6e9 : 1e9, min_free_ram_bytes: 3e9 } });
+  const canGenerate = () => !/data-action="generate-missing" disabled/.test(lines.renderVoiceLinesArea());
+  const wait = async () => {
+    mock.timers.tick(5000);
+    await new Promise((done) => setImmediate(done));
+  };
+  mock.timers.enable({ apis: ["setTimeout"] });
+  shell.wire({ ...parts, render: drawn });
+  try {
+    await voice.refreshVoiceStatus();
+    assert.equal(canGenerate(), false);
+    await wait();
+    drawn.mock.resetCalls();
+    enough = true; // another app was closed
+    await wait();
+    assert.deepEqual([canGenerate(), drawn.mock.callCount()], [true, 1]);
+    // With enough there is nothing to wait for, and nothing is read for a page that isn't open.
+    reads = 0;
+    await wait();
+    assert.equal(reads, 0);
+    enough = false;
+    await voice.refreshVoiceStatus();
+    state.setSettingsView("home");
+    reads = 0;
+    await wait();
+    await wait();
+    assert.equal(reads, 0);
+  } finally {
+    mock.timers.reset();
+    shell.wire({ ...parts, render: nothing });
+  }
+});
+
+test("a line that failed doesn't hide the popup of what comes after it", async () => {
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  await voicePage();
+  const line = lines.phraseBank.find((phrase) => phrase.tone === "stern");
+  backend.generate_voice_clips = () => {
+    throw "The voice engine stopped.";
+  };
+  await lines.linesAction("generate-clip", { dataset: { phraseId: line.id } });
+  assert.equal(lines.clipQueue?.phase, "error");
+  backend.start_voice_model_download = () => ({ phase: "checking", downloaded_bytes: 0, total_bytes: 9, model: { installed: true }, runtime: { installed: true } });
+  await voice.voiceAction("download-model-pack");
+  assert.equal(voice.voiceBusy, "download-model");
+  assert.match(voice.renderVoiceDialogs(), /Checking installed files/);
+  voice.dismissDownloadModal();
+  lines.clearFailedQueue();
+  state.setSettingsView("home");
+});
+
 test("a voice engine download that fails part-way says why", async () => {
   await voicePage();
   const download = { phase: "downloading", downloaded_bytes: 1, total_bytes: 9, eta_seconds: null, message: "", up_to_date: false, check_failed: false, model: { installed: false }, runtime: { installed: false } };
@@ -592,6 +1365,67 @@ test("a report that can't be opened says so", async () => {
   dom.showFeedback("");
   await history.openHistoryReport(1);
   assert.deepEqual(toast(), { text: "This session could not be read.", problem: true });
+});
+
+test("the after-session question that can't be read is not taken for nothing to ask", async () => {
+  backend.get_session_report = ({ id }) => ({ ...row(id), strictness: "normal", focus_percent: 100, nudge_count: 0, phone_seconds: 0, longest_stretch_seconds: 342, spans: [], events: [], apps: [] });
+  const open = async (candidates) => {
+    dom.showFeedback("");
+    backend.review_candidates = candidates;
+    await history.openHistoryReport(1, true);
+    return [history.sessionReport?.id, session.sessionReview, toast()];
+  };
+  const quiet = { text: "", problem: false };
+  assert.deepEqual(await open(() => []), [1, null, quiet]);
+  const failed = await open(() => {
+    throw "database is locked";
+  });
+  assert.deepEqual(failed, [1, null, { text: "Couldn't check this session for missed distractions.", problem: true }]);
+  history.setSessionReport(null);
+});
+
+test("a name being typed after a session is kept by the main button and by another Rename", async () => {
+  const item = (key) => ({ key, kind: "website", label: key, name: key, seconds: 600, group: "Work", distraction: false, renaming: false });
+  const saved = {};
+  Object.assign(backend, {
+    review_session: () => ({ rules: [] }),
+    set_site_name: ({ key, name }) => ((saved[key] = name), {}),
+    get_history: () => [],
+    review_candidates: () => [],
+  });
+  const review = { id: 1, saving: false, items: [item("github.com"), item("figma.com"), item("notion.so")] };
+  session.setSessionReview(review);
+  // The popup as drawn: a Rename button per item, and a box for the one being renamed.
+  const click = {};
+  let typedName = "";
+  const page = {
+    querySelector: () => null,
+    querySelectorAll: (selector) => {
+      if (selector === "[data-review-name]") {
+        const index = review.items.findIndex(({ renaming }) => renaming);
+        return index < 0 ? [] : [{ dataset: { reviewName: String(index) }, value: typedName, addEventListener() {} }];
+      }
+      return selector === "[data-review-rename]"
+        ? review.items.map((_, index) => ({ dataset: { reviewRename: String(index) }, addEventListener: (type, listener) => (click[index] = listener) }))
+        : [];
+    },
+  };
+  const { querySelectorAll } = document;
+  document.querySelectorAll = page.querySelectorAll;
+  try {
+    session.bindSessionReview(page);
+    click[0]();
+    typedName = "Code";
+    click[1]();
+    assert.deepEqual(review.items.map(({ name, renaming }) => [name, renaming]), [["Code", false], ["figma.com", true], ["notion.so", false]]);
+    typedName = " Design ";
+    await session.sessionAction("review-save");
+    assert.deepEqual(saved, { "github.com": "Code", "figma.com": "Design" });
+  } finally {
+    document.querySelectorAll = querySelectorAll;
+  }
+  assert.equal(session.sessionReview, null);
+  history.setSessionReport(null);
 });
 
 test("a second click where Delete was lands on Keep it", async () => {
