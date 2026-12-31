@@ -27,6 +27,9 @@ const MIN_REQUIRED_RAM_BYTES: u64 = 7 * GIBIBYTE;
 // model spikes to 4.1 GB working set (5.4 GB commit) for a few seconds, which may page. So
 // 4 GiB free covers the resident model with a 1 GiB margin and lets that spike through.
 const MIN_AVAILABLE_RAM_BYTES: u64 = 4 * GIBIBYTE;
+// Measured 2026-12 on a 7 GB Mac: the engine peaks at 2.9 GB. With 3.6 GB to drop nothing was
+// swapped; with 1.9 GB the lines were made too, but slower and with 0.8 GB swapped.
+const MIN_DROPPABLE_RAM_BYTES: u64 = 3 * GIBIBYTE;
 // Model already resident: only refuse when the machine is nearly out of memory.
 const LOADED_WORKER_HEADROOM_BYTES: u64 = GIBIBYTE;
 const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -1898,31 +1901,35 @@ fn clean_id(value: &str) -> Result<String, String> {
 
 fn system_info(root: &Path, worker_loaded: bool) -> VoiceSystemInfo {
     let total_ram_bytes = total_ram_bytes();
-    let available_ram_bytes = available_ram_bytes();
+    let (available_ram_bytes, need) = memory_gate(worker_loaded, available_ram_bytes(), droppable_ram_bytes());
     VoiceSystemInfo {
         total_ram_bytes,
         available_ram_bytes,
-        min_free_ram_bytes: required_ram_for_gate(worker_loaded),
+        min_free_ram_bytes: need,
         last_peak_ram_bytes: load_generation_budget(root).last_peak_ram_bytes,
-        has_enough_ram: ram_allows_job(available_ram_bytes, total_ram_bytes, worker_loaded)
+        has_enough_ram: ram_allows_job(available_ram_bytes, total_ram_bytes, need)
             .map(|ok| ok && macos_pressure_allows()),
     }
 }
 
-fn required_ram_for_gate(worker_loaded: bool) -> u64 {
+/// The free memory that decides whether a line may be made, and how much of it is needed.
+/// `droppable` is the Mac's better count, for the engine's start. `available` still decides where
+/// it is enough by itself, so no Mac that could make lines before that count is refused now.
+fn memory_gate(worker_loaded: bool, available: Option<u64>, droppable: Option<u64>) -> (Option<u64>, u64) {
     if worker_loaded {
-        LOADED_WORKER_HEADROOM_BYTES
+        (available, LOADED_WORKER_HEADROOM_BYTES)
+    } else if droppable.is_some() && available < Some(MIN_AVAILABLE_RAM_BYTES) {
+        (droppable, MIN_DROPPABLE_RAM_BYTES)
     } else {
-        MIN_AVAILABLE_RAM_BYTES
+        (available, MIN_AVAILABLE_RAM_BYTES)
     }
 }
 
 fn ram_allows_job(
     available_ram_bytes: Option<u64>,
     total_ram_bytes: Option<u64>,
-    worker_loaded: bool,
+    need: u64,
 ) -> Option<bool> {
-    let need = required_ram_for_gate(worker_loaded);
     let available_ok = available_ram_bytes.map(|bytes| bytes >= need)?;
     let machine_ok = total_ram_bytes
         .map(|bytes| bytes >= MIN_REQUIRED_RAM_BYTES)
@@ -1953,10 +1960,8 @@ fn ensure_generation_ram(worker_loaded: bool) -> Result<(), String> {
             "macOS is under memory pressure. Close other apps, then try again.".into(),
         );
     }
-    let available = available_ram_bytes();
-    let total = total_ram_bytes();
-    let need = required_ram_for_gate(worker_loaded);
-    match ram_allows_job(available, total, worker_loaded) {
+    let (available, need) = memory_gate(worker_loaded, available_ram_bytes(), droppable_ram_bytes());
+    match ram_allows_job(available, total_ram_bytes(), need) {
         Some(true) => Ok(()),
         Some(false) => Err(format!(
             "Not enough free memory to generate lines. Supervisor needs about {} and this computer has {} available. Close other apps and try again.",
@@ -2273,7 +2278,13 @@ fn available_disk_bytes(path: &Path) -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-use crate::macos::{available_disk_bytes, available_ram_bytes, total_ram_bytes};
+use crate::macos::{available_disk_bytes, available_ram_bytes, droppable_ram_bytes, total_ram_bytes};
+
+/// Only the Mac has a second count; see macos.rs.
+#[cfg(not(target_os = "macos"))]
+fn droppable_ram_bytes() -> Option<u64> {
+    None
+}
 
 #[cfg(target_os = "windows")]
 fn total_ram_bytes() -> Option<u64> {
@@ -2871,15 +2882,39 @@ mod tests {
     #[test]
     fn generation_ram_gate_admits_an_8gb_laptop_with_4gb_free() {
         let laptop = Some(7_800 * 1024 * 1024);
-        assert_eq!(ram_allows_job(Some(4 * GIBIBYTE), laptop, false), Some(true));
-        assert_eq!(ram_allows_job(Some(4 * GIBIBYTE - 1), laptop, false), Some(false));
-        assert_eq!(ram_allows_job(Some(7 * GIBIBYTE), Some(4 * GIBIBYTE), false), Some(false));
-        assert_eq!(ram_allows_job(None, laptop, false), None);
+        let allows = |available, total, loaded| {
+            let (free, need) = memory_gate(loaded, available, None);
+            ram_allows_job(free, total, need)
+        };
+        assert_eq!(allows(Some(4 * GIBIBYTE), laptop, false), Some(true));
+        assert_eq!(allows(Some(4 * GIBIBYTE - 1), laptop, false), Some(false));
+        assert_eq!(allows(Some(7 * GIBIBYTE), Some(4 * GIBIBYTE), false), Some(false));
+        assert_eq!(allows(None, laptop, false), None);
 
-        assert_eq!(required_ram_for_gate(true), LOADED_WORKER_HEADROOM_BYTES);
-        assert_eq!(ram_allows_job(Some(GIBIBYTE), laptop, true), Some(true));
-        assert_eq!(ram_allows_job(Some(GIBIBYTE - 1), laptop, true), Some(false));
-        assert_eq!(ram_allows_job(Some(2 * GIBIBYTE), laptop, false), Some(false));
+        assert_eq!(memory_gate(true, None, None).1, LOADED_WORKER_HEADROOM_BYTES);
+        assert_eq!(allows(Some(GIBIBYTE), laptop, true), Some(true));
+        assert_eq!(allows(Some(GIBIBYTE - 1), laptop, true), Some(false));
+        assert_eq!(allows(Some(2 * GIBIBYTE), laptop, false), Some(false));
+    }
+
+    #[test]
+    fn a_mac_is_judged_by_what_it_can_drop_but_never_more_strictly_than_before() {
+        let gb = |count: f64| Some((count * GIBIBYTE as f64) as u64);
+        let mac = Some(7 * GIBIBYTE);
+        let allows = |(free, need)| ram_allows_job(free, mac, need).unwrap();
+        // Both measured on the same 7 GB Mac: made its lines with no swap, and swapped 0.8 GB.
+        let easy = memory_gate(false, gb(2.76), gb(3.64));
+        assert_eq!(easy, (gb(3.64), 3 * GIBIBYTE));
+        assert!(allows(easy));
+        let swapped = memory_gate(false, gb(2.81), gb(1.93));
+        assert_eq!(swapped, (gb(1.93), 3 * GIBIBYTE), "the refusal names the count that decided");
+        assert!(!allows(swapped));
+        // Much inactive, little to drop: this Mac could make lines before.
+        let before = memory_gate(false, gb(4.0), gb(1.0));
+        assert_eq!(before, (gb(4.0), 4 * GIBIBYTE));
+        assert!(allows(before));
+        // Once the engine is loaded the second count has no say.
+        assert_eq!(memory_gate(true, gb(1.52), gb(0.85)), (gb(1.52), GIBIBYTE));
     }
 
     #[test]
