@@ -293,9 +293,6 @@ export async function savePendingRule(): Promise<boolean> {
 
 export async function handleRuleAction(button: HTMLButtonElement): Promise<void> {
   const action = button.dataset.ruleAction;
-  if (!action) {
-    return;
-  }
 
   if (action === "add") {
     ruleEditor = editorFor(null);
@@ -514,8 +511,4 @@ async function saveRuleNames(named: Record<string, string>): Promise<string> {
   } catch (error) {
     return errorText(error);
   }
-}
-
-export function cloneRules(rules: AppRule[]): AppRule[] {
-  return rules.map((rule) => ({ ...rule }));
 }

@@ -57,13 +57,13 @@ test("a failed read of the week says so, though Trends beside it is read", async
   backend.get_trends = () => {
     throw "Trends could not be read.";
   };
-  await trends.refreshTrends(false);
+  await trends.refreshTrends();
   assert.equal(state.lastError, "Trends could not be read.");
   backend.get_trends = () => day;
-  await trends.refreshTrends(false);
+  await trends.refreshTrends();
   assert.equal(state.lastError, "");
   state.setLastError("The timer could not be paused.");
-  await trends.refreshTrends(false);
+  await trends.refreshTrends();
   assert.equal(state.lastError, "The timer could not be paused.");
   state.clearLastError();
 });
@@ -75,7 +75,7 @@ test("after a long break, the Trends card compares with the empty week before", 
     backend.get_history_week = ({ weekStart }) => ({ week_start: weekStart, oldest_day: "2024-01-01", sessions: [] });
     backend.get_week_recap = ({ start }) => ({ ...week, start, session_count: sessions, focus_seconds: sessions * 7200 });
     await history.historyAction("pick-week", { dataset: { day: weekStart } });
-    await trends.refreshTrends(false);
+    await trends.refreshTrends();
     const html = history.renderHistory();
     return ["value", "caption"].map((part) => html.match(new RegExp(`trend-door-${part}">([^<]*)<`))[1].replace(/, so far$/, ""));
   };
@@ -225,7 +225,7 @@ test("the copied day card has the streak the card shows", async () => {
   backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [5, 4, 3].map((days) => ({ date: ago(days), focus_seconds: 3000 })) });
   backend.get_history = () => [{ ...row(1), started_at }];
   backend.get_session_report = () => ({ ...row(1), started_at, focused_seconds: 3000, spans: [], events: [], apps: [] });
-  await trends.refreshTrends(false);
+  await trends.refreshTrends();
   await shell.refreshHistory();
   await home.ensureDayCard();
   const shown = home.renderDayCard(home.streakDays()).match(/Streak<\/small><strong>([^<]*)</)[1];
@@ -418,6 +418,28 @@ test("nothing plays into a new recording", async () => {
   assert.deepEqual(atStart, [0, 0]);
   await wait(5); // for the last pause to be reported
   delete backend["plugin:event|emit"];
+});
+
+test("a line still loading when the microphone is turned on stays out of the recording", async () => {
+  const playing = slowAudio(0);
+  const cards = [];
+  backend["plugin:event|emit"] = ({ payload }) => void cards.push(payload);
+  backend.start_voice_recording = () => ({ phase: "recording", elapsed_seconds: 0 });
+  backend.stop_voice_recording = () => ({ phase: "recorded", path: "r.wav", bytes: 9, duration_seconds: 9 });
+  backend.clear_voice_recording = () => ({ phase: "idle" });
+  await voicePage();
+  await voice.voiceAction("record-voice");
+  const line = voice.playLine({ clip_id: "1", phrase_id: "x", path: "line.wav" }, "nudge");
+  await voice.voiceAction("start-recording");
+  const played = await line;
+  await wait(5);
+  const heard = playing.size;
+  voice.nudgeAudio.pause();
+  await voice.voiceAction("discard-recording");
+  await wait(5);
+  delete backend["plugin:event|emit"];
+  assert.deepEqual([played, heard], [false, 0]);
+  assert.equal(cards.at(-1).pending, undefined); // its card isn't left waiting for it
 });
 
 test("a voice's card follows its lines as they are added and deleted", async () => {
@@ -931,7 +953,7 @@ test("Share your week is offered to someone with many sessions a day too", async
   const recent = Array.from({ length: 20 }, (_, index) => ({ ...row(20 - index), started_at: new Date(today.getTime() - Math.floor(index / 4) * 86_400_000).toISOString() }));
   const tip = async (firstDay) => {
     backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [firstDay, 0].map((ago) => ({ date: addDaysKey(dayKey(today), -ago), focus_seconds: 60 })) });
-    await trends.refreshTrends(false);
+    await trends.refreshTrends();
     return home.homeTip()?.id;
   };
   state.setHistory(recent);
@@ -1125,6 +1147,62 @@ test("the card comes back with the next reminder when Back to my task didn't tak
   state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
 });
 
+test("the card comes back when Allow once is refused, and allows what it was for", async () => {
+  const overlay = await import("../src/screens/overlay.ts");
+  const show = (key, label, interrupt) => {
+    const current = {
+      id: 1, goal: "Read", status: "active", strictness: "normal", elapsed_seconds: 5, duration_seconds: 900, remaining_seconds: 895, snoozed_until_seconds: null,
+      exceptions: [], pomodoro: null, metrics: { focused_seconds: 5, phone_seconds: 0, nudges: 9 }, camera: { live: true, phone: false, phone_distracted: false },
+      focus: { activity: { kind: "website", key, label }, interrupt, distracting: interrupt, markable: true, state: interrupt ? "distracted" : "suspicious", should_nudge: false, matched_rule: { target: "website", value: key } },
+    };
+    state.setSnapshot({ current, settings: state.settings, storage_notice: null });
+    return overlay.renderOverlay(current);
+  };
+  const asked = [];
+  let refused = true;
+  backend.allow_current_for_session = ({ rule }) => {
+    asked.push(rule.value);
+    if (refused) throw "No session is running.";
+    return state.snapshot;
+  };
+  show("reddit.com", "Reddit", true);
+  // Another window is in front by now: the card is still about Reddit.
+  show("example.com", "Example", false);
+  await overlay.overlayAction("allow-session");
+  assert.equal(state.lastError, "Couldn't allow Reddit. Reminders will continue.");
+  assert.equal(overlay.distractionIsActive(), true);
+  assert.match(show("example.com", "Example", false), /You opened Reddit\./);
+  refused = false;
+  await overlay.overlayAction("allow-session");
+  assert.deepEqual([asked, overlay.distractionIsActive(), toast().text], [["reddit.com", "reddit.com"], false, "Reddit is allowed for this session"]);
+  delete backend.allow_current_for_session;
+  state.setLastError("");
+  state.setSnapshot({ current: null, settings: state.settings, storage_notice: null });
+});
+
+test("a session's headline and its colour say the same thing", () => {
+  const base = {
+    id: 1, goal: "Read", status: "active", strictness: "normal", elapsed_seconds: 5, duration_seconds: 900, remaining_seconds: 895, snoozed_until_seconds: null,
+    exceptions: [], focus: null, pomodoro: null, supervisor_in_front: false, unreadable_browser: null, metrics: { focused_seconds: 5, phone_seconds: 0, nudges: 0 }, camera: { live: false, phone: false, phone_distracted: false },
+  };
+  const at = (state) => ({ focus: { state, activity: { kind: "app", key: "code", label: "Code" } } });
+  const plan = (phase) => ({ pomodoro: { round: 1, rounds: 4, phase, work_seconds: 1500, break_seconds: 300, phase_remaining_seconds: 9, rounds_focused_seconds: [], moments: 1 } });
+  const looks = (more) => {
+    const [, colour, title] = session.renderSession({ ...base, ...more }).match(/active-state-card (state-\w+)[^]*?<h2 aria-live="polite">([^<]*)</);
+    return [title, colour];
+  };
+  const seen = [
+    {}, at("focused"), at("suspicious"), at("distracted"), at("idle"), { ...at("distracted"), supervisor_in_front: true }, { ...at("idle"), supervisor_in_front: true },
+    { ...at("focused"), camera: { live: true, phone: true, phone_distracted: false } }, { ...at("focused"), camera: { live: true, phone: true, phone_distracted: true } },
+    { ...at("focused"), status: "paused" }, { ...plan("break"), status: "paused" }, { ...plan("break_over"), status: "paused" }, { ...plan("work"), ...at("focused") }, { ...at("focused"), status: "snoozed" },
+  ].map(looks);
+  assert.deepEqual(seen, [
+    ["Watching", "state-waiting"], ["On task", "state-focused"], ["Distraction open", "state-suspicious"], ["Distracted", "state-distracted"], ["Away", "state-idle"], ["On task", "state-focused"], ["Away", "state-idle"],
+    ["Phone or watch in view", "state-suspicious"], ["Phone or watch out", "state-distracted"],
+    ["Paused", "state-paused"], ["Break", "state-break"], ["Break over", "state-break"], ["On task", "state-focused"], ["On task", "state-focused"],
+  ]);
+});
+
 test("the distraction added, and the toast, are what the button named", async () => {
   const front = (kind, key, label, markable) => ({ current: { id: 1, focus: { activity: { kind, key, label }, markable, distracting: false } }, settings: state.settings, storage_notice: null });
   state.setSnapshot(front("website", "youtube.com", "YouTube", true));
@@ -1287,9 +1365,9 @@ test("the engine popup names the size on disk once all of it is counted", async 
     const before = state.settingsView;
     state.setActiveTab("settings");
     state.setSettingsView("voice");
-    voice.setVoiceDialog("model-info");
+    await voice.voiceAction("open-model-info");
     const html = voice.renderVoiceDialogs();
-    voice.setVoiceDialog(null);
+    await voice.voiceAction("close-model-info");
     state.setSettingsView(before);
     return html;
   };

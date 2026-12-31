@@ -7,7 +7,7 @@ import type {
 } from "../core/types";
 import { formatBytes, formatDuration } from "../core/format";
 import {
-  afterPointer, appView, attr, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem,
+  afterPointer, attr, confirmModal, errorText, escapeHtml, modal, modalHead, showFeedback, showProblem,
 } from "../core/dom";
 import { decodeClip, playVolume } from "../core/audio";
 import { activeTab, draft, setSettings, settingsView, theme } from "../core/state";
@@ -70,20 +70,11 @@ export function setPickWhenReady(value: string | null): void {
 const clipAssetRevision = new Map<string, number>();
 /** The voice page's info popup, named as its open- and close- actions name it. */
 export let voiceDialog: "voice-help" | "model-info" | "memory-info" | null = null;
-export function setVoiceDialog(value: "voice-help" | "model-info" | "memory-info" | null): void {
-  voiceDialog = value;
-}
 export let modelDeleteOpen = false;
-export function setModelDeleteOpen(value: boolean): void {
-  modelDeleteOpen = value;
-}
 export let voiceBackend: VoiceBackendStatus | null = null;
 export let voiceDownload: VoiceDownloadSnapshot | null = null;
 export let voiceBusy: VoiceBusy = null;
 export let voiceDeleteTargetId: string | null = null;
-export function setVoiceDeleteTargetId(value: string | null): void {
-  voiceDeleteTargetId = value;
-}
 export let voiceInfoId: string | null = null;
 let voicePreviewAudio: HTMLAudioElement | null = null;
 const waveformPeaks = new Map<string, number[]>();
@@ -192,7 +183,7 @@ export function renderVoiceSettings(): string {
   const creating = voiceBusy !== null || ["checking", "downloading", "cancelling"].includes(voiceDownload?.phase ?? "");
   return `
     <section class="voice-page">
-      <div class="subpage-head voice-head">
+      <div class="subpage-head">
         <button type="button" data-action="back-settings">Back</button>
         <div>
           <p class="eyebrow">VOICE SETTINGS</p>
@@ -308,13 +299,7 @@ function memoryTileValue(): string {
 }
 function renderVoiceHelpModal(): string {
   return modal("voice-popup", "voice-help-title", `
-        <div class="voice-info-head">
-          <div>
-            <p class="eyebrow">Voices</p>
-            <h2 id="voice-help-title">How voice cloning works</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-voice-help">Close</button>
-        </div>
+        ${modalHead("voice-info-head", "voice-help-title", "Voices", "How voice cloning works", "close-voice-help")}
         <p>Supervisor reminds you with short spoken lines. Record anyone for about twenty seconds and generate their lines once. After that the lines are files on this computer, ready to play.</p>
         <ol class="voice-help-steps">
           <li><strong>Record a voice.</strong> Press + New voice and read the prompt aloud. The starter voices come ready.</li>
@@ -332,13 +317,7 @@ function renderModelInfoModal(): string {
   const installed = modelInstalled();
   const busy = voiceBusy !== null || ["checking", "downloading", "cancelling"].includes(voiceDownload?.phase ?? "");
   return modal("voice-popup", "model-info-title", `
-        <div class="voice-info-head">
-          <div>
-            <p class="eyebrow">Voice engine</p>
-            <h2 id="model-info-title">${installed ? "Installed" : "Not installed"}</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-model-info">Close</button>
-        </div>
+        ${modalHead("voice-info-head", "model-info-title", "Voice engine", installed ? "Installed" : "Not installed", "close-model-info")}
         ${installed && model && program ? `<p>Takes up ${escapeHtml(formatBytes(model.installed_bytes + program))} on disk.</p>` : ""}
         <p>${
           installed && voiceDownload?.phase === "complete" && voiceDownload.up_to_date
@@ -363,18 +342,12 @@ function renderMemoryInfoModal(): string {
   const peak = system?.last_peak_ram_bytes ?? null;
   const locked = ramGenerationLocked();
   return modal("voice-popup", "memory-info-title", `
-        <div class="voice-info-head">
-          <div>
-            <p class="eyebrow">Memory</p>
-            <h2 id="memory-info-title">${locked ? "Not enough free memory" : "Enough memory"}</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-memory-info">Close</button>
-        </div>
+        ${modalHead("voice-info-head", "memory-info-title", "Memory", locked ? "Not enough free memory" : "Enough memory", "close-memory-info")}
         <p>Generating lines starts the voice engine (about ${FIRST_CLIP_SECONDS} seconds the first time) and needs:</p>
         <div class="voice-kv">
           <div><span>Needs free</span><strong>${escapeHtml(need ? formatBytes(need) : "—")}</strong></div>
           <div><span>Free now</span><strong class="${locked ? "is-bad" : ""}" data-ram-free>${escapeHtml(free === null ? "—" : formatBytes(free))}</strong></div>
-          <div><span>In this machine</span><strong data-ram-machine>${escapeHtml(system?.total_ram_bytes ? formatBytes(system.total_ram_bytes) : "—")}</strong></div>
+          <div><span>In this machine</span><strong>${escapeHtml(system?.total_ram_bytes ? formatBytes(system.total_ram_bytes) : "—")}</strong></div>
         </div>
         <p data-ram-copy>${escapeHtml(ramLockCopy(locked, peak))}</p>
         <div class="modal-actions">
@@ -417,10 +390,6 @@ function paintVoiceRam(): void {
 }
 
 export function renderVoiceDialogs(): string {
-  if (appView !== "main") {
-    return "";
-  }
-
   const showVoiceDialog = activeTab === "settings" && settingsView === "voice";
   return `
     ${showVoiceDialog && recordingOpen ? (recordingDiscardAsked ? renderDiscardRecordingModal() : renderRecordingModal()) : ""}
@@ -447,13 +416,7 @@ function renderRecordingModal(): string {
   const canSave = Boolean(recordedVoice?.bytes && recordedVoice.name.trim() && voiceBusy === null);
 
   return modal("recording-panel", "record-title", `
-        <div class="modal-head">
-          <div>
-            <p class="eyebrow">New voice</p>
-            <h2 id="record-title">Record voice</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-recording">Close</button>
-        </div>
+        ${modalHead("modal-head", "record-title", "New voice", "Record voice", "close-recording")}
 
         <div class="recording-grid ${recordedVoice ? "has-review" : ""}">
           <section class="recording-stage">
@@ -560,13 +523,7 @@ function renderDeleteVoiceModal(): string {
   }
 
   return modal("confirm-panel", "delete-voice-title", `
-        <div class="modal-head">
-          <div>
-            <p class="eyebrow">Delete voice</p>
-            <h2 id="delete-voice-title">${escapeHtml(profile.display_name)}</h2>
-          </div>
-          <button class="small-button" type="button" data-action="cancel-delete-voice">Close</button>
-        </div>
+        ${modalHead("modal-head", "delete-voice-title", "Delete voice", escapeHtml(profile.display_name), "cancel-delete-voice")}
         <p class="quiet">Its lines can be regenerated from the recording. Deleting the voice removes the recording too.</p>
         <div class="delete-choice-grid">
           <button type="button" data-action="delete-voice-files" ${profile.clips.length === 0 ? "disabled" : ""}>Delete its lines, keep the recording</button>
@@ -681,12 +638,7 @@ async function startModelDownload(): Promise<void> {
     const download = await invoke<VoiceDownloadSnapshot>("start_voice_model_download");
     applyDownloadSnapshot(download);
     voiceError = "";
-    if (download.phase === "complete") {
-      await refreshVoiceStatus(false);
-      showFeedback(download.up_to_date ? "Up to date" : "Voice engine ready");
-    } else {
-      startDownloadPolling();
-    }
+    startDownloadPolling();
   } catch (error) {
     voiceBusy = null;
     showProblem(errorText(error));
@@ -786,9 +738,6 @@ export function dismissDownloadModal(): void {
 }
 
 function paintDownloadProgress(): void {
-  if (voiceDownload?.phase === "complete" || voiceDownload?.phase === "idle" || voiceDownload?.phase === "error") {
-    return;
-  }
   const download = voiceDownload;
   if (!download || !document.querySelector(".busy-panel")) {
     return;
@@ -849,9 +798,9 @@ function applyDownloadSnapshot(download: VoiceDownloadSnapshot): void {
 }
 
 /** `redrawAfter` false: the caller redraws once it has settled what comes after. */
-export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => Promise<void>, redrawAfter = true): Promise<boolean> {
+export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => Promise<void>, redrawAfter = true): Promise<void> {
   if (voiceBusy !== null) {
-    return false;
+    return;
   }
 
   voiceBusy = kind;
@@ -860,10 +809,8 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
   try {
     await task();
     voiceError = "";
-    return true;
   } catch (error) {
     voiceError = errorText(error);
-    return false;
   } finally {
     voiceBusy = null;
     if (redrawAfter) {
@@ -886,7 +833,6 @@ async function closeRecordingDialog(): Promise<void> {
   // Closed first: a microphone still opening finds it so, and is stopped (startVoiceRecording).
   recordingOpen = false;
   paintVoiceLayer();
-  await stopVoiceRecording(false);
   await clearVoiceRecording();
   recordingState = "idle";
   recordingError = "";
@@ -896,7 +842,7 @@ async function closeRecordingDialog(): Promise<void> {
 
 /** Escape or Close in the recording dialog: a finished recording is asked about, and on the question Escape
  *  keeps it. With nothing recorded the dialog closes. */
-export function leaveRecording(): void {
+function leaveRecording(): void {
   if (!recordedVoice) {
     void closeRecordingDialog();
     return;
@@ -938,17 +884,12 @@ async function startVoiceRecording(): Promise<void> {
   paintVoiceLayer();
 }
 
-async function stopVoiceRecording(keepClip = true): Promise<void> {
+async function stopVoiceRecording(): Promise<void> {
   if (recordingState !== "recording") {
     return;
   }
 
   clearRecordingTick();
-
-  if (!keepClip) {
-    await invoke<VoiceRecordingSnapshot>("stop_voice_recording").catch(() => null);
-    return;
-  }
 
   try {
     const recording = await invoke<VoiceRecordingSnapshot>("stop_voice_recording");
@@ -966,11 +907,7 @@ async function saveRecordedVoice(): Promise<void> {
   if (!recording?.path) {
     return;
   }
-  const name = recording.name.trim();
-  if (!name) {
-    showProblem("Name the voice");
-    return;
-  }
+  const name = recording.name.trim(); // Save is off while this is empty
   try {
     const saved = await invoke<VoiceProfileSummary>("save_voice_reference_from_path", {
       input: { profile_id: uniqueVoiceProfileId(name), display_name: name, reference_audio_path: recording.path },
@@ -1079,7 +1016,6 @@ async function deleteVoiceFilesOnly(): Promise<void> {
   await runVoiceBusy("delete-voice", async () => {
     const profile = await invoke<VoiceProfileSummary>("delete_voice_profile_clips", { profileId });
     upsertProfile(profile);
-    await refreshVoiceStatus(false);
     stopVoicePreview();
     voiceDeleteTargetId = null;
     if (draft.voiceId === voiceOptionId(profileId)) {
@@ -1151,8 +1087,9 @@ export const MINI_ORB = `<span class="mini-orb" aria-hidden="true"><i></i><i></i
  *  before its audio loads, so a card is drawn once with its voice row sized for that line. */
 export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMoment): Promise<boolean> {
   // Never into a recording: the microphone would take the line into the new voice.
-  const playing = recordingState === "recording" || (microphoneOpening && recordingOpen) ? null : clip;
-  const phrase = playing && effectivePhrases().find((item) => clipBelongsToPhrase(playing, item.id));
+  const intoRecording = () => recordingState === "recording" || (microphoneOpening && recordingOpen);
+  const playing = intoRecording() ? null : clip;
+  const phrase = playing && effectivePhrases().find((item) => playing.phrase_id === item.id);
   const chosen = { voice: selectedVoice().name, line: phrase?.text ?? "", moment, turn: ++lineTurn };
   if (playing) {
     // Stopped before this line is named: its pause still reports the line it was.
@@ -1174,6 +1111,10 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     audio.volume = await playVolume(url);
     if (nudgeAudio !== audio) {
       return false; // another line was started meanwhile
+    }
+    if (intoRecording()) {
+      announceNudge(false);
+      return false;
     }
     // Only the current line reports; one replaced mid-word stays quiet.
     const ended = () => {
@@ -1250,15 +1191,8 @@ export function clipForPhrase(voice: VoiceOption, phrase: PhraseDefinition): Voi
 }
 
 export function clipForPhraseId(clips: VoiceClipSummary[], phraseId: string): VoiceClipSummary | null {
-  if (!phraseId) {
-    return null;
-  }
-  return clips.find((clip) => clipBelongsToPhrase(clip, phraseId)) ?? null;
-}
-
-// Exact id: `custom_gentle_come_on_back` is a different line from `gentle_come_on_back`.
-export function clipBelongsToPhrase(clip: VoiceClipSummary, phraseId: string): boolean {
-  return clip.phrase_id === phraseId;
+  // Exact id: `custom_gentle_come_on_back` is a different line from `gentle_come_on_back`.
+  return clips.find((clip) => clip.phrase_id === phraseId) ?? null;
 }
 
 /** The clip a play button started, so that button shows the speaking orb; a second click stops it.
@@ -1455,7 +1389,7 @@ const waveformFailed = new Set<string>();
 export function bindVoiceWaveforms(root: ParentNode = document): void {
   root.querySelectorAll<HTMLCanvasElement>("canvas[data-wave-path]").forEach((canvas) => {
     const path = canvas.dataset.wavePath ?? "";
-    const bars = Number(canvas.dataset.waveBars) || 11;
+    const bars = Number(canvas.dataset.waveBars);
     if (!path || waveformFailed.has(path)) {
       return;
     }
@@ -1531,18 +1465,11 @@ async function fillWaveform(
   const duration = audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
   const progress = timed && duration && audio ? audio.currentTime / duration : 1;
   drawWaveform(canvas, peaks, timed ? progress : 1, timed);
-  if (canvas.clientWidth < 2) {
-    requestAnimationFrame(() => {
-      if (canvas.isConnected) {
-        drawWaveform(canvas, peaks, timed ? progress : 1, timed);
-      }
-    });
-  }
 }
 
 function peaksForCanvas(canvas: HTMLCanvasElement): number[] | null {
   const path = canvas.dataset.wavePath ?? "";
-  const bars = Number(canvas.dataset.waveBars) || 11;
+  const bars = Number(canvas.dataset.waveBars);
   return waveformPeaks.get(`${path}:${bars}`) ?? null;
 }
 
@@ -1604,8 +1531,8 @@ function drawWaveform(canvas: HTMLCanvasElement, peaks: number[], progress: numb
   const barWidth = Math.max(1, (width - gap * (peaks.length - 1)) / peaks.length);
   const playedUntil = timed ? progress * peaks.length : peaks.length;
   const ink = getComputedStyle(canvas).color;
-  const played = getComputedStyle(document.documentElement).getPropertyValue("--sv-green").trim() || "#a8eb37";
-  const rest = getComputedStyle(document.documentElement).getPropertyValue("--sv-muted").trim() || "#8d8a80";
+  const played = getComputedStyle(document.documentElement).getPropertyValue("--sv-green").trim();
+  const rest = getComputedStyle(document.documentElement).getPropertyValue("--sv-muted").trim();
   peaks.forEach((peak, index) => {
     const barHeight = Math.max(3, peak * (height - 4));
     const x = index * (barWidth + gap);
@@ -1681,7 +1608,7 @@ export function isCustomTone(tone: VoiceTone): boolean {
 function profileTone(profile: VoiceProfileSummary | null): VoiceTone {
   const tones = phraseToneOrder();
   const saved = profile?.tone;
-  return (saved && tones.find((tone) => sameTone(tone, saved))) || tones[0] || toneOrder[0];
+  return (saved && tones.find((tone) => sameTone(tone, saved))) || tones[0];
 }
 
 export function voiceTone(voice: VoiceOption): VoiceTone {
@@ -1690,7 +1617,7 @@ export function voiceTone(voice: VoiceOption): VoiceTone {
 
 /** Every back to work line of the voice's personality has a clip, and it has some at all. The
  *  other moments can come later; a voice without them stays quiet there. */
-export function profileToneReady(profile: VoiceProfileSummary | null): boolean {
+function profileToneReady(profile: VoiceProfileSummary | null): boolean {
   const phrases = momentPhrases(profileTone(profile), "nudge");
   return phrases.length > 0 && phrases.every((phrase) => clipForPhraseId(profile?.clips ?? [], phrase.id));
 }
@@ -1863,10 +1790,9 @@ export function normalizeStoredVoiceId(value: string): string {
 }
 
 export function ensureSelectedVoice(): void {
-  if (draft.voiceId !== "none" && draft.voiceId !== "starter-male" && draft.voiceId !== "starter-female") {
-    if (voiceBackend && !availableVoices().some((item) => item.id === draft.voiceId)) {
-      draft.voiceId = "starter-female";
-    }
+  // Only once the saved voices are read: until then a recorded one is missing from the list.
+  if (voiceBackend && !availableVoices().some((item) => item.id === draft.voiceId)) {
+    draft.voiceId = "starter-female";
   }
   if (!availableVoices().some((item) => item.id === clipsVoiceId)) {
     clipsVoiceId = "starter-female";
@@ -1878,19 +1804,20 @@ export function ensureSelectedVoice(): void {
 
 function uniqueVoiceProfileId(name: string): string {
   const base = cleanSlug(name).slice(0, 42) || "voice";
-  const existing = new Set(voiceBackend?.profiles.map((profile) => profile.profile_id) ?? []);
-  let candidate = base;
-  let suffix = 2;
-  while (existing.has(candidate)) {
-    candidate = `${base}_${suffix}`;
-    suffix += 1;
+  return freeId(base, new Set(voiceBackend?.profiles.map((profile) => profile.profile_id) ?? []));
+}
+
+/** `base`, or with the first number that makes it one not taken: base_2, base_3. */
+export function freeId(base: string, taken: Set<string>): string {
+  let id = base;
+  for (let suffix = 2; taken.has(id); suffix += 1) {
+    id = `${base}_${suffix}`;
   }
-  return candidate;
+  return id;
 }
 
 export function cleanSlug(value: string): string {
   return value
-    .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
@@ -1906,10 +1833,8 @@ function defaultVoiceName(): string {
 }
 
 function recordingDurationSeconds(): number {
-  if (recordingState === "recording" && recordingStartedAtMs !== null) {
-    return (Date.now() - recordingStartedAtMs) / 1000;
-  }
-  return recordedVoice?.seconds ?? 0;
+  // Null while a dialog closed mid-recording is being cleared.
+  return recordingStartedAtMs === null ? 0 : (Date.now() - recordingStartedAtMs) / 1000;
 }
 
 export function bumpClipAsset(path: string): void {
@@ -1926,12 +1851,7 @@ export function bumpClipAsset(path: string): void {
 }
 
 function clipAssetUrl(path: string): string {
-  let src = path;
-  try {
-    src = convertFileSrc(path);
-  } catch {
-    src = path;
-  }
+  const src = convertFileSrc(path);
   const rev = clipAssetRevision.get(path);
   return rev ? `${src}?v=${rev}` : src;
 }

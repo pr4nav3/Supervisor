@@ -21,6 +21,19 @@ export function modal(cls: string, titleId: string, inner: string): string {
   `;
 }
 
+/** A popup's heading with its one button. `eyebrow` and `title` are markup. */
+export function modalHead(cls: "modal-head" | "voice-info-head", titleId: string, eyebrow: string, title: string, action: string, button = "Close"): string {
+  return `
+        <div class="${cls}">
+          <div>
+            <p class="eyebrow">${eyebrow}</p>
+            <h2 id="${titleId}">${title}</h2>
+          </div>
+          <button class="small-button" type="button" data-action="${action}">${button}</button>
+        </div>
+  `;
+}
+
 /** A yes-or-no popup whose red button goes ahead. `body` is markup. */
 export function confirmModal(titleId: string, eyebrow: string, title: string, body: string, cancel: [string, string], confirm: [string, string]): string {
   return modal("confirm-panel", titleId, `
@@ -97,7 +110,7 @@ export function composing(event: KeyboardEvent): boolean {
 }
 
 export function label(value: string): string {
-  return value.replaceAll("_", " ").replace(/^\w/, (letter) => letter.toUpperCase());
+  return value.replace(/^\w/, (letter) => letter.toUpperCase());
 }
 
 export function errorText(error: unknown): string {

@@ -2,13 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
 import { cardLineComing, formatHours } from "../core/format";
-import { app, appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
+import { app, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
 import {
-  breakOverLine, isOnBreak, liveTimer, renderRoundDots, resumeLabel, stateClass, stateCopy,
-  stateTitle,
+  breakOverLine, isOnBreak, liveTimer, renderRoundDots, resumeLabel, stateLook,
 } from "./session";
 
 export let overlayMoreOpen = false;
@@ -105,13 +104,7 @@ export function overlayVoiceArrived(news: NudgeVoice): void {
     return;
   }
   cardVoice.voice = news;
-  const holder = document.createElement("div");
-  holder.innerHTML = renderVoiceRow(news, cardVoice.lines);
-  const next = holder.firstElementChild;
-  if (next) {
-    row.replaceWith(next);
-    bindEvents(next);
-  }
+  row.outerHTML = renderVoiceRow(news, cardVoice.lines).trim();
 }
 
 function renderCornerOverlay(current: CurrentSession | null): string {
@@ -119,12 +112,13 @@ function renderCornerOverlay(current: CurrentSession | null): string {
   const held = current?.status === "paused";
   const nudgesMuted = current?.status === "snoozed";
   const pinned = settings.status_window_on_top;
+  const { title, colour } = stateLook(current);
   return `
     <main class="overlay-shell">
-      <section class="state-slab overlay-slab ${stateClass(current)}">
+      <section class="state-slab overlay-slab ${colour}">
         ${nudgesMuted ? `<span class="overlay-muted-tag" title="Reminders muted. Still tracking.">Muted</span>` : current && cameraDown(current) ? `<span class="overlay-muted-tag" title="${attr(CAMERA_DOWN_COPY)}">No camera</span>` : ""}
-        <h2 aria-live="polite">${escapeHtml(stateTitle(current))}</h2>
-        <p>${escapeHtml(current?.goal || stateCopy(current))}</p>
+        <h2 aria-live="polite">${escapeHtml(title)}</h2>
+        <p>${escapeHtml(current?.goal ?? "No session running.")}</p>
         ${current ? renderOverlayProgress(current) : ""}
       </section>
       ${current ? renderOverlayActions(current, held, nudgesMuted, pinned) : ""}
@@ -193,7 +187,7 @@ function paintOverlayMore(): void {
 }
 
 /** A round just ended or its break ran out, and the user hasn't closed that card. */
-export function momentCardActive(current: CurrentSession | null): boolean {
+function momentCardActive(current: CurrentSession | null): boolean {
   const pomodoro = current?.pomodoro;
   if (!current || !pomodoro || pomodoro.phase === "work" || pomodoro.moments === 0) {
     return false;
@@ -218,7 +212,7 @@ function renderMomentOverlay(current: CurrentSession): string {
           <p class="moment-goal">${breakOverLine(pomodoro)}</p>
           <div class="moment-gap"></div>
         </section>
-        <div class="interrupt-actions moment-actions">
+        <div class="interrupt-actions">
           <button class="primary" type="button" data-action="resume">Start round ${pomodoro.round + 1}</button>
         </div>
       </main>
@@ -237,7 +231,7 @@ function renderMomentOverlay(current: CurrentSession): string {
         ${renderCardVoice()}
         <div class="moment-gap"></div>
       </section>
-      <div class="interrupt-actions moment-actions">
+      <div class="interrupt-actions">
         <button class="primary" type="button" data-action="dismiss-moment">Got it</button>
       </div>
     </main>
@@ -340,6 +334,21 @@ export function distractionIsActive(): boolean {
   return distractionLatchKey !== "" && distractionDismissedFor !== distractionLatchKey;
 }
 
+function clearLatch(): void {
+  distractionLatchKey = "";
+  distractionLatchLabel = "";
+  distractionLatchRule = null;
+}
+
+/** Closes the card for its own distraction, which may no longer be the one in front. */
+function closeCard(): void {
+  const live = snapshot?.current;
+  distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
+  dismissedAtNudges = live?.metrics.nudges ?? 0;
+  clearLatch();
+  overlayMoreOpen = false;
+}
+
 function updateDistractionLatch(current: CurrentSession | null): void {
   if (!current) {
     // Nothing carries into the next session: not the open More menu, not a Back to my task.
@@ -347,9 +356,7 @@ function updateDistractionLatch(current: CurrentSession | null): void {
     distractionDismissedFor = "";
   }
   if (!current || current.status !== "active") {
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
+    clearLatch();
     return;
   }
   // Dismissed but still there at the next reminder: that reminder has its card too.
@@ -369,9 +376,7 @@ function updateDistractionLatch(current: CurrentSession | null): void {
     return;
   }
   if (distractionLatchKey === PHONE_LATCH || distractionDismissedFor === PHONE_LATCH) {
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
+    clearLatch();
     distractionDismissedFor = "";
   }
   const focus = current.focus;
@@ -394,9 +399,7 @@ function updateDistractionLatch(current: CurrentSession | null): void {
     return;
   }
   if (focus.state === "focused" || focus.state === "idle") {
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
+    clearLatch();
     distractionDismissedFor = "";
   }
 }
@@ -428,11 +431,9 @@ export function overlayMayDraw(): boolean {
 }
 
 /** After every redraw of the timer window's page (main.ts's render). */
-export function syncOverlayPlacement(_current: CurrentSession | null): void {
-  if (appView === "overlay") {
-    holdCardVoiceLines();
-    fitOverlayWindow();
-  }
+export function syncOverlayPlacement(): void {
+  holdCardVoiceLines();
+  fitOverlayWindow();
 }
 
 /** The card's row just drew sized for its first line: how many lines of text that took. */
@@ -521,14 +522,7 @@ export async function overlayAction(action: string): Promise<void> {
   }
 
   if (action === "dismiss-distraction") {
-    // The card's own distraction, which may no longer be the one in front.
-    const live = snapshot?.current;
-    distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
-    dismissedAtNudges = live?.metrics.nudges ?? 0;
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
-    overlayMoreOpen = false;
+    closeCard();
     render();
     return;
   }
@@ -539,12 +533,7 @@ export async function overlayAction(action: string): Promise<void> {
     const label = distractionLatchLabel || live?.focus?.activity.label || "";
     const rule = distractionLatchRule;
     const latch = [distractionDismissedFor, distractionLatchKey, distractionLatchLabel, distractionLatchRule] as const;
-    distractionDismissedFor = distractionLatchKey || (live ? distractionIdentity(live) : "");
-    dismissedAtNudges = live?.metrics.nudges ?? 0;
-    distractionLatchKey = "";
-    distractionLatchLabel = "";
-    distractionLatchRule = null;
-    overlayMoreOpen = false;
+    closeCard();
     if (await invokeSnapshot("allow_current_for_session", { rule })) {
       showFeedback(`${label || "This window"} is allowed for this session`);
     } else {

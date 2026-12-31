@@ -73,13 +73,12 @@ async function runAppUpdate(action: "check-app-update" | "install-app-update"): 
 }
 
 async function openProblemForm(): Promise<void> {
-  const version = await invoke<string>("app_version").catch(() => "?");
   const system = await invoke<string>("system_line").catch(() => "?");
   const voice = selectedVoice();
   // Nothing personal goes in the form: the voice's kind, not a recorded person's name, and an
   // error without its file paths (a path can carry the user's name).
   const details = [
-    `Supervisor ${version}`,
+    `Supervisor ${appVersion || "?"}`,
     `System: ${system}`,
     `Voice: ${voice.source === "none" ? "none" : `${voice.source === "starter" ? "starter voice" : "recorded voice"}, ${toneLabel(voiceTone(voice))}`}`,
     `Voice engine: ${voiceBackend ? (voiceBackend.runtime.installed && voiceBackend.model.installed ? "installed" : "not installed") : "not checked"}`,
@@ -126,7 +125,7 @@ export function renderSettings(): string {
       </section>
 
       <div class="settings-feature-grid">
-        <section class="panel settings-feature-card voice-summary-panel">
+        <section class="panel settings-feature-card">
           <p class="eyebrow">Voice</p>
           <div class="voice-summary">
             <strong>${escapeHtml(selectedVoice().name)}</strong>
@@ -223,18 +222,22 @@ export async function settingsAction(action: string): Promise<void> {
   }
 
   if (action === "back-settings") {
-    const leavingWebcam = settingsView === "webcam";
-    const leavingVoice = settingsView === "voice";
-    setSettingsView("home");
-    setPhraseEditor(null);
-    dismissVoiceInfo();
-    if (leavingVoice) {
-      leaveVoiceScreen();
-    }
+    leaveSettingsPage();
     render();
-    if (leavingWebcam) {
-      await stopWebcamPreview();
-    }
     return;
+  }
+}
+
+/** Every way off the Voice or Webcam page (Back, another tab, a report opening) comes through here. */
+export function leaveSettingsPage(): void {
+  const page = settingsView;
+  setSettingsView("home");
+  setPhraseEditor(null);
+  dismissVoiceInfo();
+  if (page === "voice") {
+    leaveVoiceScreen();
+  }
+  if (page === "webcam") {
+    void stopWebcamPreview();
   }
 }
