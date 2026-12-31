@@ -3856,6 +3856,36 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_that_could_not_be_saved_does_not_look_saved() {
+        let mut manager = test_manager();
+        let strict = || SettingsUpdate {
+            default_strictness: Some(Strictness::Strict),
+            status_window_on_top: None,
+            voice_profile: None,
+            webcam_gpu: None,
+            webcam_enabled: None,
+            webcam_camera: None,
+        };
+        manager.storage().unwrap().refuse_writes(true);
+        let _ = manager.update_settings(strict());
+        assert_eq!(manager.settings().default_strictness, Strictness::Normal, "it would be back to this after a restart");
+        manager.storage().unwrap().refuse_writes(false);
+        let _ = manager.update_settings(strict());
+        assert_eq!(manager.settings().default_strictness, Strictness::Strict);
+    }
+
+    #[test]
+    fn the_page_is_not_sent_the_raw_window() {
+        let mut manager = test_manager();
+        manager.start(input("Write tests", Strictness::Normal), seconds(0));
+        let snapshot = record(&mut manager, sample("Code", "plan.md", 0.0), seconds(1));
+        let json = serde_json::to_value(snapshot).unwrap();
+        let focus = &json["current"]["focus"];
+        assert_eq!(focus["activity"]["key"], "code");
+        assert!(focus.get("sample").is_none(), "its path and process id cross over every second: {focus}");
+    }
+
+    #[test]
     fn the_snapshot_leaves_the_history_to_get_history() {
         let mut manager = test_manager();
         manager.start(input("Write tests", Strictness::Normal), seconds(0));

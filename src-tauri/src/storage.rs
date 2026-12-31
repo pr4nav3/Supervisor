@@ -3653,6 +3653,56 @@ mod tests {
         assert_eq!(crate::website::site_from_title("Watch something - Max"), None);
     }
 
+    /// What was set aside for `key`.
+    fn aside(storage: &SessionStorage, key: &str) -> Option<String> {
+        storage.setting(&format!("{key}.unreadable")).unwrap()
+    }
+
+    #[test]
+    fn lines_that_cannot_be_read_do_not_lock_editing_for_good() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        storage.set_setting(PHRASE_LIBRARY_KEY, "{\"custom_phrases\":[{").unwrap();
+        // Said once, so the page can tell the user; the restart it asks for then helps.
+        assert!(storage.load_phrase_library().is_err());
+        let library = storage.load_phrase_library().expect("a fresh start");
+        assert!(library.custom_phrases.is_empty());
+        storage.save_phrase_library(library).expect("save");
+        assert_eq!(aside(&storage, PHRASE_LIBRARY_KEY).as_deref(), Some("{\"custom_phrases\":[{"), "nothing is thrown away");
+    }
+
+    #[test]
+    fn names_that_cannot_be_read_are_not_taken_for_none() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        storage.set_setting(RULE_NAMES_KEY, "{\"website:x.com\":").unwrap();
+        // Taken for none, the next name saved would be written over them.
+        assert!(storage.rule_names().is_err());
+        assert!(storage.rule_names().expect("a fresh start").is_empty());
+        storage.set_rule_names(HashMap::from([("app:steam".to_string(), "Steam".to_string())])).unwrap();
+        assert_eq!(aside(&storage, RULE_NAMES_KEY).as_deref(), Some("{\"website:x.com\":"), "nothing is thrown away");
+    }
+
+    #[test]
+    fn work_answers_that_cannot_be_read_do_not_lock_a_report_for_good() {
+        let storage = SessionStorage::open_in_memory().expect("open db");
+        let id = storage.insert_session("Move", Strictness::Normal, "2026-09-22T12:00:00Z", 300).unwrap();
+        storage.insert_span(id, &app("Spotify"), "focused", 0, 300).unwrap();
+        storage.close_session(id, "2026-09-22T12:05:00Z", "stopped", 300).unwrap();
+        for from_history in [true, false] {
+            let answer = || {
+                if from_history {
+                    storage.set_session_app_distraction(id, "app", "spotify", false)
+                } else {
+                    storage.review_session(id, &[], &["spotify".to_string()])
+                }
+            };
+            storage.set_setting(KNOWN_WORK_KEY, "[\"code").unwrap();
+            assert!(answer().is_err());
+            answer().expect("the next try works");
+            assert_eq!(storage.known_work().unwrap(), vec!["spotify".to_string()]);
+            assert_eq!(aside(&storage, KNOWN_WORK_KEY).as_deref(), Some("[\"code"), "nothing is thrown away");
+        }
+    }
+
     #[test]
     fn deleted_bundled_phrases_round_trip_and_old_libraries_still_load() {
         let storage = SessionStorage::open_in_memory().expect("open db");
