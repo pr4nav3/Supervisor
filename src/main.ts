@@ -524,6 +524,7 @@ function sessionViewKey(current: CurrentSession | null): string {
     focus?.state ?? "",
     current.supervisor_in_front ? 1 : 0,
     current.unreadable_browser ?? "",
+    current.site_unseen ? 1 : 0,
     focus?.distracting ? 1 : 0,
     focus?.interrupt ? 1 : 0,
     focus?.matched_rule?.value ?? "",

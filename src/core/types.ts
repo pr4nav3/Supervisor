@@ -124,6 +124,9 @@ export interface CurrentSession {
   supervisor_in_front: boolean;
   /** The browser in front can't have its address read, so its sites count as work. */
   unreadable_browser: string | null;
+  /** A Mac without Accessibility has a browser in front: which site is open isn't known, and it
+   *  counts as work. */
+  site_unseen: boolean;
   /** Distractions allowed for this session. */
   exceptions: AppRule[];
   camera: CameraStatus;

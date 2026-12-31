@@ -1204,6 +1204,23 @@ test("a session's headline and its colour say the same thing", () => {
   ]);
 });
 
+test("a Mac without Accessibility says it can't see the site, and what to do", async () => {
+  const overlay = await import("../src/screens/overlay.ts");
+  const current = (more) => ({
+    id: 1, goal: "Read", status: "active", strictness: "normal", elapsed_seconds: 5, duration_seconds: 900, remaining_seconds: 895, snoozed_until_seconds: null,
+    exceptions: [], pomodoro: null, supervisor_in_front: false, unreadable_browser: null, site_unseen: true, metrics: { focused_seconds: 5, phone_seconds: 0, nudges: 0 }, camera: { live: false, phone: false, phone_distracted: false },
+    focus: { state: "focused", activity: { kind: "other_websites", key: "other-websites", label: "Other websites" }, distracting: false }, ...more,
+  });
+  const timer = (more) => overlay.renderOverlay(current(more)).match(/overlay-slab (state-\w+)[^]*?<h2 aria-live="polite">([^<]*)<\/h2>\s*<p>([^<]*)</).slice(1);
+  assert.deepEqual(timer({}), ["state-suspicious", "Can&#39;t see site", "Allow Accessibility."]);
+  assert.match(session.renderSession(current({})), /active-state-card state-suspicious[^]*?Can&#39;t see site/);
+  // Everything else says what it said before, with the goal under it.
+  assert.deepEqual(timer({ site_unseen: false }), ["state-focused", "On task", "Read"]);
+  assert.deepEqual(timer({ supervisor_in_front: true }), ["state-focused", "On task", "Read"]);
+  assert.deepEqual(timer({ status: "paused" }), ["state-paused", "Paused", "Read"]);
+  assert.deepEqual(timer({ focus: { ...current({}).focus, state: "idle" } }), ["state-idle", "Away", "Read"]);
+});
+
 test("the distraction added, and the toast, are what the button named", async () => {
   const front = (kind, key, label, markable) => ({ current: { id: 1, focus: { activity: { kind, key, label }, markable, distracting: false } }, settings: state.settings, storage_notice: null });
   state.setSnapshot(front("website", "youtube.com", "YouTube", true));

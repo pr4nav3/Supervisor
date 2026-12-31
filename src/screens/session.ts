@@ -516,8 +516,9 @@ export function statusChip(current: CurrentSession): string {
   return current.focus?.interrupt ? "PAY ATTENTION" : "LIVE";
 }
 
-/** What the session is doing, as its slab says it: the headline and the class that colours it. */
-export function stateLook(current: CurrentSession | null): { title: string; colour: string } {
+/** What the session is doing, as its slab says it: the headline and the class that colours it,
+ *  and what to do about it where the timer has room for one line only. */
+export function stateLook(current: CurrentSession | null): { title: string; colour: string; todo?: string } {
   if (!current) {
     return { title: "Ready", colour: "state-ready" };
   }
@@ -537,6 +538,9 @@ export function stateLook(current: CurrentSession | null): { title: string; colo
   const state = current.focus?.state;
   if (current.supervisor_in_front && state !== "idle") {
     return { title: "On task", colour: "state-focused" };
+  }
+  if (current.site_unseen && state === "focused") {
+    return { title: "Can't see site", colour: "state-suspicious", todo: "Allow Accessibility." };
   }
   const titles: Record<string, string> = { focused: "On task", suspicious: "Distraction open", distracted: "Distracted", idle: "Away" };
   return { title: titles[state ?? ""] ?? "Watching", colour: `state-${state ?? "waiting"}` };

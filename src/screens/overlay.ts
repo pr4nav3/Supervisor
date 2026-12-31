@@ -118,13 +118,13 @@ function renderCornerOverlay(current: CurrentSession | null): string {
   const held = current?.status === "paused";
   const nudgesMuted = current?.status === "snoozed";
   const pinned = settings.status_window_on_top;
-  const { title, colour } = stateLook(current);
+  const { title, colour, todo } = stateLook(current);
   return `
     <main class="overlay-shell">
       <section class="state-slab overlay-slab ${colour}">
         ${nudgesMuted ? `<span class="overlay-muted-tag" title="Reminders muted. Still tracking.">Muted</span>` : current && cameraDown(current) ? `<span class="overlay-muted-tag" title="${attr(CAMERA_DOWN_COPY)}">No camera</span>` : ""}
         <h2 aria-live="polite">${escapeHtml(title)}</h2>
-        <p>${escapeHtml(current?.goal ?? "No session running.")}</p>
+        <p>${escapeHtml(todo ?? current?.goal ?? "No session running.")}</p>
         ${current ? renderOverlayProgress(current) : ""}
       </section>
       ${current ? renderOverlayActions(current, held, nudgesMuted, pinned) : ""}

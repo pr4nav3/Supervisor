@@ -1,4 +1,4 @@
-use crate::activity::ActivitySample;
+use crate::activity::{ActivitySample, PermissionState};
 use crate::attribution::{Activity, ActivityKind, Resolver, Source};
 use crate::focus::{
     starter_rules, AppRule, FocusConfig, FocusEngine, FocusSnapshot, FocusState,
@@ -1418,6 +1418,11 @@ impl Session {
             focus: self.latest_focus.clone(),
             supervisor_in_front: self.supervisor_state.is_some(),
             unreadable_browser: self.unreadable.shown.clone(),
+            site_unseen: self.latest_focus.as_ref().is_some_and(|focus| {
+                focus.activity.kind == ActivityKind::OtherWebsites
+                    && focus.sample.browser.is_some()
+                    && focus.sample.permissions.accessibility == PermissionState::Missing
+            }),
             exceptions: self.exceptions.clone(),
             camera: self.camera_status(now),
             pomodoro: self.pomodoro_status(now),
@@ -1885,6 +1890,9 @@ pub struct CurrentSession {
     /// The browser in front can't have its address read, so its sites count as work: its
     /// name, for the notice that says so.
     pub unreadable_browser: Option<String>,
+    /// macOS: a browser is in front and Accessibility is missing, so which site is open is not
+    /// known. It counts as work all the same, and the headline says why it says no more.
+    pub site_unseen: bool,
     /// Distractions allowed for this session.
     pub exceptions: Vec<AppRule>,
     pub camera: CameraStatus,
@@ -3626,6 +3634,32 @@ mod tests {
             ..unread
         };
         assert_eq!(named(record(&mut manager, read, seconds(25))), None);
+    }
+
+    #[test]
+    fn a_site_is_unseen_only_in_a_browser_without_accessibility() {
+        let mut manager = test_manager();
+        manager.start(input("Focus", Strictness::Normal), seconds(0));
+        let mut at = 0;
+        let mut unseen = |app: &str, address: Option<&str>, accessibility: PermissionState| {
+            let mut sample = sample(app, "", 0.0);
+            sample.window_title = None;
+            sample.permissions.accessibility = accessibility;
+            if app == "safari" {
+                sample.browser = Some(crate::activity::BrowserRead { address: address.map(str::to_string), editing: false });
+            }
+            at += 1;
+            let current = record(&mut manager, sample, seconds(at)).current.unwrap();
+            // Said or not, it counts as it did.
+            assert_eq!(current.focus.unwrap().state, FocusState::Focused);
+            current.site_unseen
+        };
+        assert!(unseen("safari", None, PermissionState::Missing));
+        assert!(!unseen("code", None, PermissionState::Missing), "another app");
+        assert!(unseen("safari", None, PermissionState::Missing));
+        assert!(!unseen("safari", Some("example.org"), PermissionState::Granted), "allowed");
+        assert!(!unseen("safari", None, PermissionState::Granted), "allowed, on a page of the browser's own");
+        assert!(!unseen("safari", None, PermissionState::NotRequired), "Windows");
     }
 
     #[test]

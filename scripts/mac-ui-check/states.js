@@ -21,6 +21,7 @@ const STATES = [
   ["first-run-list", M + "?empty=1", async (d) => { click(d, '[data-action="onboard-show"]'); await sleep(300); click(d, '[data-action="first-run-next"]'); await sleep(300); }],
   ["first-run-list-mac", M + "?empty=1&mac=1", async (d) => { click(d, '[data-action="onboard-show"]'); await sleep(300); click(d, '[data-action="first-run-next"]'); await sleep(300); click(d, '[data-action="first-run-next"]'); await sleep(300); }],
   ["preflight", M, (d) => click(d, '[data-action="open-preflight"]')],
+  ["preflight-mac", M + "?mac=1", (d) => click(d, '[data-action="open-preflight"]')],
   ["preflight-open-blocks", M, async (d) => { click(d, '[data-action="open-preflight"]'); await sleep(300); d.querySelectorAll(".preflight-panel details, .preflight-panel summary").forEach((e) => { if (e.tagName === "DETAILS") e.open = true; }); }],
   ["live", M + "?live=1", null],
   ["live-drift", M + "?live=1&drift=1", null],
@@ -61,6 +62,7 @@ const STATES = [
   ["trends", M + "?big=1", async (d) => { tab(d, "history"); await sleep(600); click(d, '[data-action="open-trends"]'); }],
   ["share", M + "?big=1", async (d) => { tab(d, "history"); await sleep(600); click(d, '[data-action="open-share"]'); await sleep(900); }],
   ["overlay-corner", M + "?view=overlay&live=1", null, 228, 400],
+  ["overlay-corner-unseen", M + "?view=overlay&live=1&mac=1&unseen=1", null, 228, 400],
   ["overlay-interrupt", M + "?view=overlay&live=1&drift=1", null, 420, 600],
   ["preflight-pomodoro", M, async (d) => { click(d, '[data-action="open-preflight"]'); await sleep(300); click(d, '[data-mode="pomodoro"]'); }],
   ["live-pomodoro-round", M + "?live=1&pomo=work", null],
@@ -72,7 +74,7 @@ const STATES = [
   ["overlay-phone-voice", M + "?view=overlay&live=1&phone=1&voice=1&speak_ms=60000", () => sleep(1500), 420, 600],
   // Screens since the 2026-10-31 Mac pass. "dark=1" turns the app's dark theme on first.
   ["preflight-slider", M, async (d) => { click(d, '[data-action="open-preflight"]'); await sleep(300); const r = d.querySelector('.preflight-panel input[type="range"]'); r.value = r.max; r.dispatchEvent(new Event("input", { bubbles: true })); }],
-  ["live-mac", M + "?live=1&mac=1", null],
+  ["live-mac", M + "?live=1&mac=1&unseen=1", null],
   ["live-unreadable", M + "?live=1&unreadable=1", null],
   // The window made shorter with the page up: at 650px it just fits, and at 600 the scrollbar comes and narrows it. Looked at at once, since the next tick redraws the page.
   ["live-mac-shorter", M + "?live=1&mac=1", async (d) => { const w = d.defaultView, { style } = w.frameElement; for (const h of [1000, 650]) { style.height = `${h}px`; await sleep(300); } style.height = `${H}px`; await new Promise((r) => w.requestAnimationFrame(() => w.requestAnimationFrame(r))); if (d.querySelector(".session-side").getBoundingClientRect().bottom > d.querySelector(".active-session-controls").getBoundingClientRect().top) throw new Error("the cards run over the buttons as the window gets shorter"); }],
