@@ -11,6 +11,45 @@ const toPractice = async (d) => {
   click(d, '[data-action="onboard-show"]'); await sleep(300);
   for (let i = 0; !d.querySelector('[data-action="first-run-practice"]'); i++) { if (i === 6) throw new Error("no practice step"); click(d, '[data-action="first-run-next"]'); await sleep(300); }
 };
+const tag = (el) => `${el.tagName.toLowerCase()}${el.classList.length ? "." + [...el.classList].join(".") : ""}`;
+// Blocks that stand one under the other: what is above, with all it holds, ends before the
+// next begins. Popups and whatever else lies over the page on purpose are out of its flow.
+const overlapsIn = (d) => {
+  const w = d.defaultView;
+  const flow = (el) => [...el.children].flatMap((c) => {
+    const k = w.getComputedStyle(c);
+    if (k.display === "contents") return flow(c);
+    return /static|relative/.test(k.position) && !/^(none|inline)$/.test(k.display) && k.visibility === "visible" && c.getBoundingClientRect().height > 0 ? [c] : [];
+  });
+  const held = new Map();
+  const boxes = (el) => {
+    if (!held.has(el)) held.set(el, [el.getBoundingClientRect(), ...(w.getComputedStyle(el).overflowY === "visible" && el.tagName !== "svg" ? flow(el).flatMap(boxes) : [])]);
+    return held.get(el);
+  };
+  const beside = (a, b) => a.right <= b.left + 1 || b.right <= a.left + 1;
+  // Two faces put in one grid cell (a flip tile) share their place on purpose.
+  const cell = (el) => { const k = w.getComputedStyle(el); return `${k.gridRowStart} ${k.gridColumnStart}`; };
+  const overlaps = [];
+  for (const parent of d.querySelectorAll("body, body *:not(svg, svg *)")) {
+    const blocks = flow(parent);
+    for (const above of blocks) for (const below of blocks) {
+      const a = above.getBoundingClientRect(), b = below.getBoundingClientRect();
+      if (b.top <= a.top + 1 || beside(a, b) || (cell(above) === cell(below) && !cell(above).includes("auto"))) continue;
+      const over = Math.max(...boxes(above).filter((r) => !beside(r, b)).map((r) => r.bottom)) - b.top;
+      if (over > 1) overlaps.push(`${tag(above)} runs ${Math.round(over)}px into ${tag(below)}`);
+    }
+  }
+  return [...new Set(overlaps)];
+};
+const narrowVoice = async (d, step) => {
+  const w = d.defaultView, { style } = w.frameElement, frame = () => new Promise((r) => w.requestAnimationFrame(r));
+  style.width = `${W + 80}px`; await sleep(300);
+  tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(300);
+  for (let to = W + 80 - step; to >= W; to -= step) { style.width = `${to}px`; await frame(); }
+  await frame();
+  const over = overlapsIn(d);
+  if (over.length) throw new Error(`as the window gets narrower ${over.join(", ")}`);
+};
 const STATES = [
   ["home", M, null],
   ["home-mac", M + "?mac=1", null],
@@ -47,6 +86,9 @@ const STATES = [
   ["voice-lowram", M + "?done=1&lowram=1", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); }],
   ["voice-nomodel", M + "?done=1&nomodel=1", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); }],
   ["voice-offline", M, async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); }],
+  // Opened in a wider window, which is then made narrower: in one go, and in small steps as a dragged edge does it. Looked at at once, and again with every other state's checks.
+  ["voice-offline-narrowed", M, (d) => narrowVoice(d, 80)],
+  ["voice-offline-dragged", M, (d) => narrowVoice(d, 10)],
   ["webcam", M + "?done=1", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-webcam-settings"]'); }],
   ["history", M + "?big=1", (d) => tab(d, "history")],
   ["history-picker", M + "?big=1", async (d) => { tab(d, "history"); await sleep(600); click(d, '[data-action="toggle-week-picker"]'); }],
@@ -132,7 +174,6 @@ for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.incl
     }
     // Items of a centred row whose vertical centres differ: one sits higher than its neighbour.
     const misaligned = [];
-    const tag = (el) => `${el.tagName.toLowerCase()}${el.classList.length ? "." + [...el.classList].join(".") : ""}`;
     for (const row of d.querySelectorAll("body *")) {
       const cs = w2.getComputedStyle(row);
       if (!row.offsetParent || !/flex|grid/.test(cs.display) || cs.alignItems !== "center" || (/flex/.test(cs.display) && !cs.flexDirection.startsWith("row"))) continue;
@@ -143,31 +184,6 @@ for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.incl
         if (a.bottom <= b.top || b.bottom <= a.top) continue; // different lines of a wrapped row
         const mid = (r) => (r.top + r.bottom) / 2;
         if (Math.abs(mid(a) - mid(b)) > 1) misaligned.push(`${tag(row)}: ${tag(items[i].c)} and ${tag(items[j].c)} centres ${Math.abs(mid(a) - mid(b)).toFixed(1)}px apart`);
-      }
-    }
-    // Blocks that stand one under the other: what is above, with all it holds, ends before the
-    // next begins. Popups and whatever else lies over the page on purpose are out of its flow.
-    const flow = (el) => [...el.children].flatMap((c) => {
-      const k = w2.getComputedStyle(c);
-      if (k.display === "contents") return flow(c);
-      return /static|relative/.test(k.position) && !/^(none|inline)$/.test(k.display) && k.visibility === "visible" && c.getBoundingClientRect().height > 0 ? [c] : [];
-    });
-    const held = new Map();
-    const boxes = (el) => {
-      if (!held.has(el)) held.set(el, [el.getBoundingClientRect(), ...(w2.getComputedStyle(el).overflowY === "visible" && el.tagName !== "svg" ? flow(el).flatMap(boxes) : [])]);
-      return held.get(el);
-    };
-    const beside = (a, b) => a.right <= b.left + 1 || b.right <= a.left + 1;
-    // Two faces put in one grid cell (a flip tile) share their place on purpose.
-    const cell = (el) => { const k = w2.getComputedStyle(el); return `${k.gridRowStart} ${k.gridColumnStart}`; };
-    const overlaps = [];
-    for (const parent of d.querySelectorAll("body, body *:not(svg, svg *)")) {
-      const blocks = flow(parent);
-      for (const above of blocks) for (const below of blocks) {
-        const a = above.getBoundingClientRect(), b = below.getBoundingClientRect();
-        if (b.top <= a.top + 1 || beside(a, b) || (cell(above) === cell(below) && !cell(above).includes("auto"))) continue;
-        const over = Math.max(...boxes(above).filter((r) => !beside(r, b)).map((r) => r.bottom)) - b.top;
-        if (over > 1) overlaps.push(`${tag(above)} runs ${Math.round(over)}px into ${tag(below)}`);
       }
     }
     // The session's buttons take their own clicks. Under a popup they aren't meant to.
@@ -191,7 +207,7 @@ for (const [name, url, setup, w, h] of STATES.filter(([n]) => !ONLY || ONLY.incl
       }
       w2.scrollTo(0, 0);
     }
-    results.push({ name, viewport: [w2.innerWidth, w2.innerHeight], docH: d.documentElement.scrollHeight, hOverflow: d.documentElement.scrollWidth > w2.innerWidth, modals: d.querySelectorAll(".modal-panel").length, sizes, clipped, misaligned: [...new Set(misaligned)], overlaps: [...new Set(overlaps)], covered, startBottom });
+    results.push({ name, viewport: [w2.innerWidth, w2.innerHeight], docH: d.documentElement.scrollHeight, hOverflow: d.documentElement.scrollWidth > w2.innerWidth, modals: d.querySelectorAll(".modal-panel").length, sizes, clipped, misaligned: [...new Set(misaligned)], overlaps: overlapsIn(d), covered, startBottom });
   } catch (e) { results.push({ name, error: String(e) }); }
   frame.remove();
 }
