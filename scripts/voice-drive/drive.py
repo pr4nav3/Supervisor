@@ -24,6 +24,7 @@ import traceback
 import wave
 from pathlib import Path
 
+from measure import machine
 from memory import memory
 
 WINDOWS = sys.platform == "win32"
@@ -127,7 +128,7 @@ class Driver:
             ids = {p["ProcessId"] for p in mine if ENGINE in p["Name"]}
             mine += [p for p in every if p["ParentProcessId"] in ids and p not in mine]
             return {p["ProcessId"]: p["Name"] for p in mine}
-        text = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,command="], capture_output=True, text=True, check=True).stdout
+        text = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,pgid=,command="], capture_output=True, text=True, check=True).stdout
         rows = [line.split(None, 3) for line in text.splitlines()]
         groups = getattr(self, "groups", set())
         groups |= {row[2] for row in rows if ENGINE in row[3] and "drive.py" not in row[3]}
@@ -212,11 +213,17 @@ class Driver:
         self.log("lines:", self.foot())
 
     def room(self):
-        system = self.call("get_voice_backend_status")["system"]
-        free, need, total = system["available_ram_bytes"], system["min_free_ram_bytes"], system["total_ram_bytes"]
-        words = f"the app counts {free / GB:.2f} GB free of {total / GB:.2f} GB and asks for {need / GB:.0f}; memory.py counts {memory()[0] / GB:.2f} free"
-        self.log(words)
-        return system["has_enough_ram"], words
+        """Whether the app would make a line now. A refusal is read again for two minutes, as memory settles."""
+        until = time.time() + 120
+        while True:
+            system = self.call("get_voice_backend_status")["system"]
+            free, need, total = system["available_ram_bytes"], system["min_free_ram_bytes"], system["total_ram_bytes"]
+            words = f"the app counts {free / GB:.2f} GB free of {total / GB:.2f} GB and asks for {need / GB:.0f}: {'enough' if system['has_enough_ram'] else 'REFUSED'}"
+            self.log(words, "| read here:", {key: round(value / GB, 2) if value > 1 << 20 else value for key, value in machine().items()}
+                     if not WINDOWS else f"{memory()[0] / GB:.2f} GB free")
+            if system["has_enough_ram"] or time.time() > until:
+                return system["has_enough_ram"], words
+            time.sleep(10)
 
     def clips(self):
         return {path.name: path for path in CLIPS.glob("*.wav")} if CLIPS.exists() else {}
@@ -247,18 +254,21 @@ class Driver:
     def close_popups(self):
         self.js("for (const a of ['close-model-download', 'close-model-info']) { q(`[data-action=\"${a}\"]`)?.click(); await new Promise((r) => setTimeout(r, 300)); }")
 
-    def first_line(self, seconds=600):
-        """Starts the missing lines and comes back when the first of them is there and the next is under way."""
-        before, began = set(self.clips()), time.time()
+    def first_line(self, count=1, seconds=600):
+        """Starts the missing lines and comes back when `count` of them are there and the next is under way."""
+        before, began, times = set(self.clips()), time.time(), []
         self.press("generate-missing")
 
         def landed():
             foot = self.foot() or ""
             if "Last line failed" in foot:
                 raise Failed(foot)
-            return set(self.clips()) - before
-        new = self.wait("a line", landed, seconds, 0.5)
-        self.log(f"a line after {time.time() - began:.1f} s:", new)
+            new = set(self.clips()) - before
+            if len(new) > len(times):
+                times.append(round(time.time() - began, 1))
+            return len(new) >= count and new
+        new = self.wait(f"{count} lines", landed, seconds, 0.5)
+        self.log("lines there after", times, "s:", new)
         time.sleep(1)
         return new
 
@@ -281,6 +291,8 @@ class Driver:
         found = self.processes()
         foot = self.foot()
         self.check(f"{what}: the engine is at work on a line", any(ENGINE in words for words in found.values()) and "done" in (foot or ""), f"{foot} | {found}")
+        if not WINDOWS:
+            self.check(f"{what}: the helper that ends the engine with the app is there", any("kill -9 0" in words for words in found.values()))
 
     # What is checked
     def setup(self):
@@ -340,7 +352,7 @@ class Driver:
         self.close_popups()
 
     def cancel(self):
-        self.sound(self.first_line())
+        self.sound(self.first_line(3))
         self.busy_now("before Cancel")
         before = set(self.clips())
         self.press("cancel-clip-queue")
@@ -379,6 +391,12 @@ class Driver:
                 return
             for name in scenarios:
                 self.log("==", name)
+                enough, words = self.room()
+                if not enough:
+                    self.log("LEFT OUT, the app refuses:", self.foot())
+                    self.results.append({"check": f"enough memory for {name}", "passed": None, "detail": words})
+                    self.picture(f"no-memory-{name}")
+                    continue
                 try:
                     getattr(self, name)()
                 except Exception:
@@ -388,7 +406,6 @@ class Driver:
                         self.force_quit()
                     self.start()
                     self.choose_voice()
-                self.room()
         except Exception:
             self.check("the run got to its end", False, traceback.format_exc())
             self.picture("failed")
@@ -408,5 +425,6 @@ if __name__ == "__main__":
     driver = Driver(sys.argv[1], sys.argv[2])
     driver.run(sys.argv[3:])
     failed = [result["check"] for result in driver.results if result["passed"] is False]
-    print(f"\n{len(driver.results)} checks, failed: {failed or 'none'}")
+    refused = [result["check"] for result in driver.results if result["passed"] is None]
+    print(f"\n{len(driver.results)} checks, failed: {failed or 'none'}, refused for memory: {refused or 'none'}")
     sys.exit(1 if failed or not driver.results else 0)

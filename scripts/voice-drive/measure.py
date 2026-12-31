@@ -1,9 +1,12 @@
 """Runs the voice engine by itself, without the app or its memory limit, and measures it.
 
     python measure.py get FOLDER                      the engine and its model, from the public release
-    python measure.py run FOLDER OUT_DIR NAME [GB]    three lines, one request each, as the app asks for them
+    python measure.py run FOLDER OUT_DIR NAME [GB [idle|used [APP]]]
+                                                      three lines, one request each, as the app asks for them
 
-With a number of GB, that much memory is held by another program meanwhile, as open apps would.
+With a number of GB, that much memory is held by another program meanwhile, as open apps would: left
+alone (idle) or written to every second (used). With APP, Supervisor is open beside the engine.
+A round is stopped at macOS's critical pressure.
 On the Mac the machine and the engine are read once a second into OUT_DIR/NAME.csv. An engine that
 dies is a result, not a fault of the run: it is written down and the exit code stays 0.
 """
@@ -25,7 +28,7 @@ import wave
 import zipfile
 from pathlib import Path
 
-from memory import memory
+from memory import droppable, mac_pages, memory
 
 MAC = sys.platform == "darwin"
 GB = 2**30
@@ -69,37 +72,33 @@ def get(folder):
 
 def machine():
     """What the Mac says about its memory now, in bytes, and the three ways of counting what is available."""
-    stats = out("vm_stat")
-    page = int(re.search(r"page size of (\d+)", stats)[1])
-    pages = {name: int(count) * page for name, count in re.findall(r'^"?([\w -]+?)"?:\s+(\d+)\.', stats, re.M)}
+    page, pages = mac_pages()
     level = out("sysctl", "-n", "kern.memorystatus_level").strip()
     pressure = out("sysctl", "-n", "kern.memorystatus_vm_pressure_level").strip()
     swap = re.search(r"used = ([\d.]+)M", out("sysctl", "-n", "vm.swapusage"))
     asked = re.search(r"free percentage: (\d+)", out("memory_pressure", "-Q"))
-    free, inactive = pages["Pages free"], pages["Pages inactive"]
-    cached, purgeable = pages["File-backed pages"], pages["Pages purgeable"]
     return {
-        "today_free_inactive": free + inactive,
-        # The proposal as it was asked for. It counts a cached page that is inactive twice.
-        "today_plus_purgeable_cached": free + inactive + purgeable + cached,
-        # The same idea with nothing counted twice; near what Activity Monitor does not call used.
-        "free_purgeable_cached": free + purgeable + cached,
+        "today_free_inactive": pages["free"] + pages["inactive"],
+        "free_purgeable_cached": droppable(pages),
+        # 0 as long as the file-backed pages hold the speculative ones, which is why vm_stat's "free" goes with them.
+        "pages_unaccounted": (pages["File-backed pages"] + pages["Anonymous pages"]
+                              - pages["active"] - pages["inactive"] - pages["speculative"] - pages["throttled"]) // page,
         "kernel_level_percent": int(level or -1),
         "memory_pressure_percent": int(asked[1]) if asked else -1,
         "pressure": int(pressure or -1),
         "swap_used": int(float(swap[1]) * 2**20) if swap else -1,
-        "compressor": pages["Pages occupied by compressor"],
+        "compressor": pages["occupied by compressor"],
         "swapouts": pages["Swapouts"] // page,
         "anonymous": pages["Anonymous pages"],
-        "wired": pages["Pages wired down"],
+        "wired": pages["wired down"],
     }
 
 
-def engine_memory(group):
-    """(now, resident, highest ever) of everything in the engine's group; the first is Activity Monitor's number."""
+def programs_memory(*find):
+    """(now, resident, highest ever) of the programs pgrep finds; the first is Activity Monitor's number."""
     library = ctypes.CDLL("/usr/lib/libproc.dylib")
     totals = [0, 0, 0]
-    for pid in out("pgrep", "-g", str(group)).split():
+    for pid in out("pgrep", *find).split():
         usage = (ctypes.c_uint64 * 64)()
         if library.proc_pid_rusage(int(pid), 4, ctypes.byref(usage)) == 0:
             # rusage_info_v4: a 16-byte id, then 64-bit numbers.
@@ -121,7 +120,27 @@ def sound(path):
     return good, f"{seconds:.2f} s, peak {peak:.1f} dBFS, sound in {voiced:.0%}"
 
 
-def run(folder, results, name, held):
+# Random bytes, so they can't be compressed away. "used": one byte of every 4 KB is written once a second.
+BALLAST = """
+import os, sys, threading, time
+size = int(float(sys.argv[1]) * 1024) << 20
+keep = bytearray(size)
+for at in range(0, size, 1 << 20):
+    keep[at:at + (1 << 20)] = os.urandom(1 << 20)
+def use():
+    count = 0
+    while True:
+        count = (count + 1) % 256
+        keep[::4096] = bytes([count]) * (size // 4096)
+        time.sleep(1)
+if sys.argv[2] == "used":
+    threading.Thread(target=use, daemon=True).start()
+print("held", flush=True)
+sys.stdin.read()
+"""
+
+
+def run(folder, results, name, held=0.0, use="idle", app=None):
     results.mkdir(parents=True, exist_ok=True)
     began, rows, stage, stop, words = time.time(), [], ["before"], threading.Event(), []
 
@@ -138,15 +157,18 @@ def run(folder, results, name, held):
         say(what, " ".join(f"{key}={value / GB:.2f}GB" if value > 1 << 20 else f"{key}={value}" for key, value in now.items()))
 
     show("START")
-    ballast = None
+    ballast = beside = None
+    if app:
+        beside = subprocess.Popen(["open", "-n", "-W", app] if MAC else [app])
+        time.sleep(20)
+        show("SUPERVISOR IS OPEN:")
+        if MAC:
+            say(f"Supervisor {programs_memory('-f', app + '/Contents/MacOS')[0] / GB:.2f} GB, its page {programs_memory('-f', 'com.apple.WebKit')[0] / GB:.2f} GB")
     if held:
-        # Random bytes, so they can't be compressed away; written once and then left alone.
-        ballast = subprocess.Popen([sys.executable, "-c",
-                                    f"import os,sys\nkeep=[os.urandom(1<<20) for _ in range(int({held}*1024))]\nprint('held',flush=True)\nsys.stdin.read()"],
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        ballast = subprocess.Popen([sys.executable, "-c", BALLAST, str(held), use], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         ballast.stdout.readline()
         time.sleep(5)
-        show(f"HOLDING {held} GB:")
+        show(f"{held} GB {use}:")
 
     command = [str(folder / "engine" / ("supervisor-voice-worker" if MAC else "supervisor-voice-worker.exe")), "--serve",
                "--model-dir", str(folder / "model"), "--device", "cpu", "--cache-dir", str(folder / "cache")]
@@ -157,9 +179,14 @@ def run(folder, results, name, held):
     def watch():
         while not stop.is_set():
             try:
-                now, resident, highest = engine_memory(engine.pid)
+                now, resident, highest = programs_memory("-g", str(engine.pid))
                 rows.append({"seconds": round(time.time() - began, 1), "stage": stage[0], "engine_now": now,
                              "engine_resident": resident, "engine_highest": highest, **machine()})
+                if rows[-1]["pressure"] >= 4 and engine.poll() is None:
+                    say("CRITICAL PRESSURE: the round is stopped here")
+                    engine.kill()
+                    if ballast:
+                        ballast.kill()
             except Exception as error:
                 print("no reading:", error, flush=True)
             stop.wait(1)
@@ -219,6 +246,15 @@ def run(folder, results, name, held):
     if ballast:
         say("the held memory's program is", "alive" if ballast.poll() is None else f"gone, exit code {ballast.returncode}")
         ballast.kill()
+    if beside:
+        # By its own path: this test copy and nothing else. It ends its session and exits.
+        subprocess.run(["pkill", "-TERM", "-f", app + "/Contents/MacOS"] if MAC else [app, "--quit"])
+        try:
+            beside.wait(20)
+            say("Supervisor stayed open to the end and quit when asked")
+        except subprocess.TimeoutExpired:
+            beside.kill()
+            say("Supervisor did not quit when asked")
 
     if rows:
         watcher.join(10)
@@ -247,4 +283,5 @@ if __name__ == "__main__":
     if sys.argv[1] == "get":
         get(Path(sys.argv[2]).resolve())
     else:
-        run(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), sys.argv[4], float(sys.argv[5]) if len(sys.argv) > 5 else 0)
+        amount, use, app = (sys.argv[5:] + ["0", "idle", ""][len(sys.argv) - 5:])
+        run(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), sys.argv[4], float(amount), use, str(Path(app).resolve()) if app else None)
