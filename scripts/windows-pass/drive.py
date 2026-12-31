@@ -1250,6 +1250,12 @@ def in_the_browser(go, browser):
         time.sleep(1.2)
         picture("allowed-while-card-up")
         log("allowed in the main window while its card is up; the timer window shows:", text(timer=True).replace("\n", " / ")[:200])
+        time.sleep(18)
+        still_up = there(".overlay-interrupt", timer=True)
+        check("20 s after allowing it in the main window its card is gone", not still_up)
+        bring(browser)
+        log("back in the browser, the card is gone after:", wait("the card to go", lambda: not there(".overlay-interrupt", timer=True) and round(time.time()), 15) and "a moment")
+        check("back in the browser the card goes", not there(".overlay-interrupt", timer=True))
         click(f'.session-rule-chips [data-rule-index="{index}"]')
     if there('[data-action="dismiss-distraction"]', timer=True):
         click('[data-action="dismiss-distraction"]', timer=True)
