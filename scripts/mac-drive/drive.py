@@ -275,7 +275,8 @@ class Mac(App):
         """The timer window, which is also the reminder card, with whatever covers it."""
         pid, everything = self.pid(), self.windows()
         for index, window in enumerate(everything):
-            if window["pid"] == pid and window["w"] < MAIN_WIDTH:
+            # The main window on its way into the Dock is narrower than any card, and has another name.
+            if window["pid"] == pid and 200 < window["w"] < MAIN_WIDTH:
                 return {**window, "covered_by": [w["app"] for w in everything[:index] if overlaps(w, window)]}
         return None
 
@@ -583,6 +584,10 @@ def corner_timer(mac):
             moved[name] = {"pointer": [round(pointer["to"][i] - pointer["from"][i]) for i in (0, 1)], "window": [after["x"] - before["x"], after["y"] - before["y"]]}
         short = {name: [abs(m["pointer"][i]) - abs(m["window"][i]) for i in (0, 1)] for name, m in moved.items()}
         # macOS lets go of the first few points of a drag; how many, the ordinary window says.
+        # And it stops a window at the edge of another, as the timer did beside the main window.
+        beside = mac.main_window()
+        if beside and abs(mac.timer_window()["x"] - (beside["x"] + beside["w"])) <= 2:
+            short["the timer"][0] = short["Neutral"][0]
         if any(abs(short["the timer"][i] - short["Neutral"][i]) > 5 for i in (0, 1)):
             raise Failed(f"the timer follows the pointer otherwise than an ordinary window: {moved}")
         return moved
@@ -1052,6 +1057,55 @@ def safari_full_screen(mac):
             time.sleep(2)
         mac.check(f"the card over full-screen Safari, {turn} of {FULL_TURNS}", over, leave)
     mac.note("the timer and the card over full-screen Safari, turn by turn", seen)
+
+
+def safari_at_once(mac):
+    """Safari open in a window, then a session, then full screen: at once, or with the timer up for
+    a while first. The one difference between the turns is that wait."""
+    serve_stand_ins(mac)
+    for turn in range(1, FULL_TURNS + 1):
+        wait = 8 if turn % 2 == 0 else 0
+        facts = {"timer up before full screen s": wait}
+        said = len(mac.stderr.read_text(errors="replace").splitlines())
+
+        def ours():
+            return [{key: w[key] for key in ("id", "on_screen", "layer", "x", "y", "w", "h")}
+                    for w in mac.look("windows", "all") if w["pid"] == mac.pid() and 200 < w["w"] < MAIN_WIDTH]
+
+        def over():
+            subprocess.run(["open", "-a", "Safari", f"http://{DISTRACTION}/"], check=True, timeout=60)
+            mac.wait("Safari's window", lambda: any(w["app"] == "Safari" and w["w"] > 300 for w in mac.windows()), 40)
+            time.sleep(8)
+            if fills(mac, "Safari"):
+                mac.look("key", 3, "cmd", "ctrl")
+                time.sleep(4)
+            if fills(mac, "Safari"):
+                raise RuntimeError("not tested: Safari did not leave full screen")
+            mac.start_session(SITE)
+            time.sleep(wait)
+            mac.look("key", 3, "cmd", "ctrl")
+            full_screen(mac, "Safari")
+            time.sleep(2)
+            facts["timer in Safari's Space"] = bool(mac.timer_window())
+            facts["our windows before the card"] = ours()
+            mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), CARD_WAIT)
+            time.sleep(3)
+            facts["card in Safari's Space"] = bool(mac.timer_window())
+            facts["our windows with the card"] = ours()
+            if not (facts["timer in Safari's Space"] and facts["card in Safari's Space"]):
+                raise Failed("the timer or the card is not in Safari's Space")
+            return "both are there"
+
+        def leave():
+            facts["the app's own lines"] = [line[6:] for line in mac.stderr.read_text(errors="replace").splitlines()[said:] if line.startswith("probe ")]
+            mac.note(f"where the timer and the card were, {turn} of {FULL_TURNS}", facts)
+            if fills(mac, "Safari"):
+                mac.look("key", 3, "cmd", "ctrl")
+                time.sleep(3)
+            mac.end_session()
+            close("Safari")
+            time.sleep(2)
+        mac.check(f"timer and card in full-screen Safari, the timer up {wait} s before, {turn} of {FULL_TURNS}", over, leave)
 
 
 def card_leaves_all(mac):
@@ -1632,7 +1686,7 @@ def quits_clean(mac):
 
 SCENARIOS = {
     "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
-    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "card_leaves_all": card_leaves_all,
+    "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "safari_at_once": safari_at_once, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,
