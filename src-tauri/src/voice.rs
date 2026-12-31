@@ -552,7 +552,7 @@ fn start_worker(mut command: std::process::Command) -> Result<(LiveWorker, Worke
     let killer = WorkerKiller {
         pid: child.id(),
         #[cfg(windows)]
-        job: lifetime.raw_job(),
+        job: lifetime.job,
     };
     let stdin = child
         .stdin
@@ -2023,13 +2023,6 @@ pub(crate) struct WorkerLifetime {
     /// The worker's process group, and the helper in it.
     #[cfg(target_os = "macos")]
     helper: Option<(u32, Child)>,
-}
-
-impl WorkerLifetime {
-    #[cfg(windows)]
-    fn raw_job(&self) -> Option<isize> {
-        self.job
-    }
 }
 
 impl Drop for WorkerLifetime {
