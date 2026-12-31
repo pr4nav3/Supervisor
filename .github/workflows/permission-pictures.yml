@@ -1,0 +1,43 @@
+# Test only, never for main: the page tests with the change and without it, and pictures of both.
+name: permission-pictures
+on:
+  push:
+    branches: [permission-pictures]
+permissions:
+  contents: read
+jobs:
+  shoot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm install --no-save playwright@1.56.1 && npx playwright install --with-deps webkit
+      - run: |
+          shoot() {
+            npx vite --host 127.0.0.1 --port 1420 --strictPort > vite.txt 2>&1 &
+            for i in $(seq 1 60); do curl -sf http://127.0.0.1:1420/scripts/mac-ui-check/mock.html > /dev/null && break; sleep 1; done
+            node scripts/wording/shoot.mjs $1; code=$?
+            kill $!; wait || true
+            return $code
+          }
+          set +e
+          shoot after || exit 1
+          git checkout be2ee03 -- src
+          if node --experimental-strip-types --test --test-reporter=tap scripts/app.test.mjs > old.txt; then echo "the new test passes without the change"; exit 1; fi
+          grep -E "^not ok|^# (pass|fail)" old.txt
+          shoot before
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 7
