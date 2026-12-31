@@ -584,8 +584,8 @@ impl SessionStorage {
         };
         storage.apply_pragmas(check)?;
         storage.migrate()?;
-        storage.load_site_names()?;
-        storage.load_app_names()?;
+        storage.load_names("site_name", &storage.site_names)?;
+        storage.load_names("app_name", &storage.app_names)?;
         storage.load_app_identities()?;
         Ok(storage)
     }
@@ -656,28 +656,18 @@ impl SessionStorage {
         ).optional().map_err(|error| error.to_string())
     }
 
-    fn load_site_names(&self) -> Result<(), String> {
+    /// Fills `names` from `site_name` or `app_name`.
+    fn load_names(&self, table: &str, names: &RefCell<HashMap<String, String>>) -> Result<(), String> {
         let mut stmt = self
             .conn
-            .prepare("SELECT key, name FROM site_name")
+            .prepare(&format!("SELECT key, name FROM {table}"))
             .map_err(|error| error.to_string())?;
-        let names = stmt
+        let loaded = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(|error| error.to_string())?
             .collect::<Result<HashMap<String, String>, _>>()
             .map_err(|error| error.to_string())?;
-        *self.site_names.borrow_mut() = names;
-        Ok(())
-    }
-
-    fn load_app_names(&self) -> Result<(), String> {
-        let mut stmt = self.conn.prepare("SELECT key, name FROM app_name")
-            .map_err(|error| error.to_string())?;
-        let names = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .map_err(|error| error.to_string())?
-            .collect::<Result<HashMap<String, String>, _>>()
-            .map_err(|error| error.to_string())?;
-        *self.app_names.borrow_mut() = names;
+        *names.borrow_mut() = loaded;
         Ok(())
     }
 
@@ -1800,8 +1790,8 @@ impl SessionStorage {
         .map_err(|error| error.to_string())?;
         tx.commit().map_err(|error| error.to_string())?;
         // The delete stands either way: a failed reload is a failed read, not a failed delete.
-        if let Err(error) = self.load_site_names()
-            .and_then(|()| self.load_app_names())
+        if let Err(error) = self.load_names("site_name", &self.site_names)
+            .and_then(|()| self.load_names("app_name", &self.app_names))
             .and_then(|()| self.load_app_identities())
             .and_then(|()| self.refresh_native_app_names())
         {
