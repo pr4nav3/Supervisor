@@ -2668,16 +2668,17 @@ fn unix_millis() -> u128 {
         .unwrap_or(0)
 }
 
-fn dir_size(path: &Path) -> io::Result<u64> {
+/// Links are not followed: what they point to is counted where it is.
+pub(crate) fn dir_size(path: &Path) -> io::Result<u64> {
     if !path.exists() {
         return Ok(0);
     }
     let mut total = 0;
     for entry in fs::read_dir(path)? {
-        let path = entry?.path();
-        let metadata = fs::metadata(&path)?;
+        let entry = entry?;
+        let metadata = entry.metadata()?;
         if metadata.is_dir() {
-            total += dir_size(&path)?;
+            total += dir_size(&entry.path())?;
         } else {
             total += metadata.len();
         }

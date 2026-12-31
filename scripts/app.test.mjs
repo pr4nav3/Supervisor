@@ -562,6 +562,30 @@ test("going on saves the distraction still being typed, and a refused one stays 
   }
 });
 
+test("the engine popup names the size on disk once all of it is counted", async () => {
+  await voicePage();
+  const popup = async (program) => {
+    backend.get_voice_backend_status = () => ({
+      model: { installed: true, installed_bytes: 1941911750 },
+      runtime: { installed: true, installed_bytes: program },
+      system: { has_enough_ram: true },
+      profiles: [],
+    });
+    await voice.refreshVoiceStatus(false);
+    const before = state.settingsView;
+    state.setSettingsView("voice");
+    voice.setVoiceDialog("model-info");
+    const html = voice.renderVoiceDialogs();
+    voice.setVoiceDialog(null);
+    state.setSettingsView(before);
+    return html;
+  };
+  const counting = await popup(null);
+  assert.match(counting, /Installed/);
+  assert.doesNotMatch(counting, /on disk/);
+  assert.match(await popup(930169481), /Takes up 2\.7 GB on disk/);
+});
+
 test("a voice engine download that fails part-way says why", async () => {
   await voicePage();
   const download = { phase: "downloading", downloaded_bytes: 1, total_bytes: 9, eta_seconds: null, message: "", up_to_date: false, check_failed: false, model: { installed: false }, runtime: { installed: false } };

@@ -6,9 +6,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, Mutex,
 };
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use zip::ZipArchive;
 
 const WORKER_API_VERSION: u32 = 1;
@@ -41,6 +41,8 @@ const MANIFEST_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Clone, Debug, Serialize)]
 pub struct VoiceRuntimeStatus {
     pub installed: bool,
+    /// What the engine's program takes up unpacked; `None` until it is counted.
+    pub installed_bytes: Option<u64>,
     pub required_bytes: Option<u64>,
 }
 
@@ -93,6 +95,7 @@ pub fn status(root: &Path) -> VoiceRuntimeStatus {
     if dev_worker_command().is_some() {
         return VoiceRuntimeStatus {
             installed: true,
+            installed_bytes: None,
             required_bytes: Some(0),
         };
     }
@@ -100,13 +103,45 @@ pub fn status(root: &Path) -> VoiceRuntimeStatus {
     match installed_runtime(root) {
         Ok(Some((install, _))) => VoiceRuntimeStatus {
             installed: true,
+            installed_bytes: unpacked_bytes(root),
             required_bytes: Some(install.archive_bytes),
         },
         _ => VoiceRuntimeStatus {
             installed: false,
+            installed_bytes: None,
             required_bytes: None,
         },
     }
+}
+
+/// Counted once per run and install, on a thread of its own: the program is 16,000 files, and a
+/// status must not wait for them. An install writes its record anew, so the record's time tells
+/// a new one, a repair with the same zip included.
+fn unpacked_bytes(root: &Path) -> Option<u64> {
+    type Install = (PathBuf, SystemTime);
+    static COUNTED: Mutex<Option<(Install, Option<u64>)>> = Mutex::new(None);
+
+    let record = runtime_root(root).join(INSTALL_FILE);
+    let written = fs::metadata(&record).and_then(|meta| meta.modified()).ok()?;
+    let install = (record, written);
+    let mut counted = COUNTED.lock().ok()?;
+    if let Some((of, bytes)) = counted.as_ref() {
+        if *of == install {
+            return *bytes;
+        }
+    }
+    *counted = Some((install.clone(), None));
+    let dir = current_runtime_dir(root);
+    std::thread::spawn(move || {
+        let bytes = crate::voice::dir_size(&dir).ok();
+        if let Ok(mut counted) = COUNTED.lock() {
+            // Not when another install came in between: that one has its own count.
+            if let Some((_, slot)) = counted.as_mut().filter(|(of, _)| *of == install) {
+                *slot = bytes;
+            }
+        }
+    });
+    None
 }
 
 /// The zips' `bytes` in the published engine list (DEFAULT_MANIFEST_URL), version 2026-11-05.2.
@@ -826,7 +861,7 @@ pub(crate) fn sha256_file(path: &Path, cancel: &AtomicBool) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::UNIX_EPOCH;
     use zip::write::SimpleFileOptions;
 
     #[test]
@@ -994,6 +1029,47 @@ new bytes!"
         asset.sha256 = "0".repeat(64);
         assert!(!same_engine(&install, &asset), "a new zip would never arrive");
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_unpacked_size_is_counted_again_after_an_install() {
+        let root = test_dir("unpacked-size");
+        fs::create_dir_all(&root).unwrap();
+        let archive = root.join("runtime.zip");
+        let install_and_count = |content: &[u8]| {
+            let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+            zip.start_file(default_executable(), SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"worker").unwrap();
+            zip.start_file("_internal/lib.bin", SimpleFileOptions::default()).unwrap();
+            zip.write_all(content).unwrap();
+            zip.finish().unwrap();
+            let asset = asset_for_archive(&archive);
+            install_archive(&root, &archive, "v", &runtime_target(), &asset, &AtomicBool::new(false)).unwrap();
+            assert_eq!(unpacked_bytes(&root), None, "nothing waits for the count");
+            for _ in 0..100 {
+                if let Some(bytes) = unpacked_bytes(&root) {
+                    return bytes;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            panic!("never counted");
+        };
+        assert_eq!(install_and_count(&[0; 1000]), 1006);
+        assert_eq!(install_and_count(&[0; 50]), 56, "the size of the engine before");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// The count on a real engine: `SUPERVISOR_TEST_VOICE_DIR=<a voice folder>
+    /// cargo test manual_count_real_engine -- --ignored --nocapture`
+    #[test]
+    #[ignore = "manual: needs an installed engine"]
+    fn manual_count_real_engine() {
+        let root = PathBuf::from(std::env::var("SUPERVISOR_TEST_VOICE_DIR").expect("set SUPERVISOR_TEST_VOICE_DIR"));
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let bytes = crate::voice::dir_size(&current_runtime_dir(&root)).unwrap();
+            println!("{bytes} bytes in {:?}", started.elapsed());
+        }
     }
 
     #[test]
