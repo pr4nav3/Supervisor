@@ -452,7 +452,9 @@ def launch(mac):
         """When the page began, counted from `open`, and what a build made for it printed of its calls."""
         began = mac.js("return performance.timeOrigin")
         mac.note(name, {"page began ms after open": round(began - mac.opened * 1000), "calls": [
-            line[6:] for line in mac.stderr.read_text(errors="replace").splitlines() if line.startswith("probe ")][:45]})
+            line[6:] for line in mac.stderr.read_text(errors="replace").splitlines() if line.startswith("probe ")][:45],
+            "the page's own, by the same clock": mac.js(
+                "return performance.getEntriesByType('mark').map((mark) => [mark.name, Math.round(performance.timeOrigin + mark.startTime)])")})
 
     def drawn(name):
         times = mac.js("const paint = performance.getEntriesByType('paint')[0]; const page = performance.getEntriesByType('navigation')[0];"

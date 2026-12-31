@@ -39,7 +39,7 @@ jobs:
           # mac-fixed without the 50 ms timer at launch, to compare
           - { app: nofix, commit: 1460c9bf0930ca2f56f1a974f91c235d13ea39cf }
           # mac-fixed saying when each startup call comes back
-          - { app: timed, commit: 9fddfde30db1b8fbf19781740d856497a697ae09 }
+          - { app: timed, commit: 85718be18561bedb2f067176173123e22d414d44 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
