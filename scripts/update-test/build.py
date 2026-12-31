@@ -26,7 +26,7 @@ def run(*command, **options):
 (out / "old").mkdir(parents=True)
 (out / "feed").mkdir()
 # The key pair: made now, never printed, gone with this machine.
-key = out.parent / "throwaway.key"
+key = pathlib.Path(os.environ["RUNNER_TEMP"]) / "throwaway.key"
 run(npx, "tauri", "signer", "generate", "-w", key, "-p", "throwaway", "--ci", stdout=subprocess.DEVNULL)
 signing = {**os.environ, "TAURI_SIGNING_PRIVATE_KEY": str(key), "TAURI_SIGNING_PRIVATE_KEY_PASSWORD": "throwaway"}
 

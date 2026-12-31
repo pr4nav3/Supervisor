@@ -142,10 +142,28 @@ def open_settings():
         return !!document.querySelector('[data-action="check-app-update"], [data-action="install-app-update"]')"""), 60)
 
 
+started = []
+
+
+def explain():
+    """Why a page can't be reached: what runs, what it was started with, and the screen."""
+    log("exit codes of what this script started (None: still running):", [process.poll() for process in started])
+    log("the app's folder:", [str(path.relative_to(DATA)) for path in list(DATA.rglob("*"))[:30]])
+    if WINDOWS:
+        log(shell("Get-CimInstance Win32_Process | Where-Object Name -match 'supervisor|msedgewebview2|setup|installer|WerFault' | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)\".Substring(0, [Math]::Min(700, \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)\".Length)) }"))
+        log(shell("Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 9377,8779 | Format-Table -HideTableHeaders LocalAddress,LocalPort,OwningProcess"))
+        log(shell("Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2; StartTime=(Get-Date).AddMinutes(-15)} -MaxEvents 5 -ErrorAction SilentlyContinue | ForEach-Object Message"))
+        log("WebView2:", shell("Get-ItemProperty 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue | ForEach-Object pv").strip() or "not installed for the machine")
+        shell("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('" + str(out / "desktop.png") + "')")
+    else:
+        log(subprocess.run(["ps", "-axo", "pid,ppid,command"], capture_output=True, text=True).stdout[-6000:])
+        picture("desktop")
+
+
 def launch():
     if WINDOWS:
-        subprocess.Popen([str(EXE)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": PORT})
+        started.append(subprocess.Popen([str(EXE)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": PORT}))
     else:
         subprocess.run(["open", str(APP), "--env", f"SUPERVISOR_AUTOMATION={hook}"], check=True, timeout=60)
 
@@ -282,8 +300,9 @@ try:
     main()
 except Exception as error:  # a fault of this script is a failed run, with its results kept
     check("the test ran to its end", False, repr(error))
-    picture("stopped")
 finally:
+    if any(not result["ok"] for result in results):
+        explain()
     shutil.rmtree(hook, ignore_errors=True)
     (out / "app-log.txt").write_text(app_log(), encoding="utf-8")
     (out / "results.json").write_text(json.dumps(results, indent=1), encoding="utf-8")

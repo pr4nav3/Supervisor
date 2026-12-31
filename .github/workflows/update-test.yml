@@ -35,15 +35,29 @@ jobs:
         with:
           workspaces: src-tauri
           cache-on-failure: true
+      # The two built versions and their signatures (never the key), so a change to drive.py alone
+      # needs no new build. The path is relative because the two systems name their folders apart.
+      - id: built
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: update-built
+          key: update-built-${{ runner.os }}-${{ hashFiles('src/**', 'src-tauri/**', 'package-lock.json', 'scripts/update-test/build.py') }}
       - name: Build the older and the newer version
+        if: steps.built.outputs.cache-hit != 'true'
         env:
           APPLE_SIGNING_IDENTITY: "-"
           BUNDLE: ${{ runner.os == 'Windows' && 'nsis' || 'app' }}
         run: |
           npm ci
-          python scripts/update-test/build.py $BUNDLE "$RUNNER_TEMP/update"
+          python scripts/update-test/build.py $BUNDLE update-built
+          git checkout -q -- src-tauri
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: update-built
+          key: ${{ steps.built.outputs.cache-primary-key }}
       - name: Press update
-        run: python scripts/update-test/drive.py "$RUNNER_TEMP/update" "$RUNNER_TEMP/out"
+        run: python scripts/update-test/drive.py update-built "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
