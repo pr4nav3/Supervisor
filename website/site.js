@@ -110,7 +110,7 @@
     });
     c.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); } });
   });
-  function layoutFan() { fanOrder.forEach(function (idx, pos) { var c = fcards[idx]; c.classList.remove("r0", "r1", "r2", "r3"); c.classList.add("r" + pos); }); }
+  function layoutFan(except) { fanOrder.forEach(function (idx, pos) { var c = fcards[idx]; if (c === except) return; c.classList.remove("r0", "r1", "r2", "r3"); c.classList.add("r" + pos); }); }
   function sayFront() { var c = fcards[fanOrder[0]]; setWords(c.querySelector(".quote"), "\u201c" + FANL[c.dataset.tone] + "\u201d"); }
   /* the front card drops below the hand while the others step forward, then slides from there
      into the back slot in one motion; it goes behind at the bottom, where it is furthest from the rest */
@@ -118,7 +118,7 @@
     var front = fcards[fanOrder[0]];
     fanOrder.push(fanOrder.shift());
     /* one continuous motion: the others step forward as the front card drops, which keeps its spot until it is out of sight */
-    fanOrder.forEach(function (idx, pos) { var c = fcards[idx]; if (c !== front) { c.classList.remove("r0", "r1", "r2", "r3"); c.classList.add("r" + pos); } });
+    layoutFan(front);
     front.classList.add("drop"); sayFront();
     setTimeout(function () {
       front.classList.remove("drop"); layoutFan();
