@@ -666,10 +666,9 @@ async fn stop_voice_recording(
 
 #[tauri::command]
 async fn clear_voice_recording(
-    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<voice::VoiceRecordingSnapshot, String> {
-    voice::clear_recording(&app, &state.voice_recording)
+    voice::clear_recording(&state.voice_recording)
 }
 
 #[tauri::command]
