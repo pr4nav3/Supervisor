@@ -70,7 +70,6 @@ pub struct StoredPhraseLibrary {
     pub custom_phrases: Vec<StoredPhrase>,
     pub phrase_overrides: Vec<StoredPhrase>,
     /// Bundled phrase ids the user deleted. Older libraries have none.
-    #[serde(default)]
     pub hidden_phrases: Vec<String>,
 }
 
@@ -378,7 +377,6 @@ pub struct ReportSpan {
     pub state: String,
     /// The session was paused (or on a Pomodoro break) just before this span. Pauses are cut out
     /// of the timeline, so without this the spans on either side would read as one run.
-    #[serde(default)]
     pub after_pause: bool,
 }
 

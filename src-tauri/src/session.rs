@@ -1785,11 +1785,9 @@ pub struct StartSessionInput {
     /// Distractions allowed for this session.
     pub exceptions: Option<Vec<AppRule>>,
     /// Rounds of work with breaks between them; the session is the rounds' work time.
-    #[serde(default)]
     pub pomodoro: Option<PomodoroInput>,
     /// What started it ("start screen", "Enter", "practice"): kept as the
     /// session's first event, so a session nobody remembers starting can be traced.
-    #[serde(default)]
     pub source: Option<String>,
 }
 
@@ -1842,11 +1840,8 @@ pub struct PomodoroStatus {
 pub struct SettingsUpdate {
     pub default_strictness: Option<Strictness>,
     pub voice_profile: Option<String>,
-    #[serde(default)]
     pub webcam_gpu: Option<bool>,
-    #[serde(default)]
     pub webcam_enabled: Option<bool>,
-    #[serde(default)]
     pub webcam_camera: Option<u32>,
 }
 
