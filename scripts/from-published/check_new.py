@@ -136,6 +136,7 @@ try:
 
     # The page
     check("Getting started does not come back", not js("return !!document.querySelector('.first-run-panel')"))
+    check("the session the update ended is shown at the start", "still running at the update" in js("return document.querySelector('#app').innerText").lower())
     picture("page-session")
     settings = js("document.querySelector('[data-tab=\"settings\"]').click(); await wait(800);"
                   "return { timer: document.querySelector('#status-window-enabled')?.checked, chips: [...document.querySelectorAll('.rule-chip')].map(flat), notices: [...document.querySelectorAll('.notice')].map(flat), text: flat(document.querySelector('#app')) }")
@@ -149,13 +150,21 @@ try:
     picture("page-voice")
     (OUT / "page-voice.txt").write_text(lines, encoding="utf-8")
     check("the added line shows", "the runner is watching you." in lines.lower())
-    history = js("document.querySelector('[data-tab=\"history\"]').click(); await wait(1500); return { items: [...document.querySelectorAll('.history-item')].map(flat), text: flat(document.querySelector('#app')) }")
+    history = js("document.querySelector('[data-tab=\"history\"]').click(); await wait(800); document.querySelector('[data-action=\"close-report\"]')?.click(); await wait(1500); return { items: [...document.querySelectorAll('.history-item')].map(flat), text: flat(document.querySelector('#app')) }")
     picture("page-history")
     check("History lists both sessions", len(history["items"]) == 2 and any("Finish the report".lower() in item.lower() for item in history["items"]), history["items"])
     report = js("[...document.querySelectorAll('.history-item')].find((e) => /finish the report/i.test(e.innerText)).click(); await wait(1500); return flat(document.querySelector('#app'))")
     picture("page-report")
     (OUT / "page-report.txt").write_text(report, encoding="utf-8")
     check("its report opens", "finish the report" in report.lower(), report[:300])
+    if WINDOWS:
+        run(INSTALLED / "supervisor.exe", "--quit")
+        wait("the app to close", lambda: not running(), 30)
+        run(INSTALLED / "uninstall.exe", "/S")
+        time.sleep(10)
+        check("an uninstall leaves no file of the program", not files(INSTALLED), files(INSTALLED)[:10])
+        check("nor an entry or a shortcut", not listed() and not shortcuts(), listed() + shortcuts())
+        check("the sessions are left for a later install", len(stored("uninstalled")["sessions"]) == 2)
 except Exception as error:
     check("the test ran to its end", False, repr(error))
     picture("stopped")

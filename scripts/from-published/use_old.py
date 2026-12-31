@@ -100,6 +100,9 @@ try:
     begin("Finish the report")
     time.sleep(12)
     distraction = subprocess.Popen(["notepad.exe"]) if WINDOWS else run("open", "-a", "TextEdit")
+    if WINDOWS:
+        time.sleep(3)
+        log(run("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HERE / "ui.ps1", distraction.pid, "front").stdout.strip())
     time.sleep(60)
     tree("distracted")
     if WINDOWS:
