@@ -1033,13 +1033,7 @@ impl Session {
             } else {
                 now
             };
-            if self.open_span_is_capture_gap() {
-                self.account_nothing(now);
-            } else if state == FocusState::Idle {
-                self.account(now, FocusState::Idle);
-            } else {
-                self.account_current(now);
-            }
+            self.account_elapsed(now, state);
             self.supervisor_state = Some(state);
             // A glance at Supervisor pauses the site's clock; it doesn't restart it.
             self.engine.hold(now);
@@ -1490,6 +1484,7 @@ impl Session {
         if let Some(focus) = self.latest_focus.clone() {
             self.account(now, focus.state);
         } else {
+            // No observation yet: do not claim the startup interval belonged to this app.
             self.last_accounted_at = now;
         }
     }
@@ -1504,26 +1499,11 @@ impl Session {
     }
 
     fn account_elapsed(&mut self, now: Duration, new_state: FocusState) {
-        if self.open_span_is_capture_gap() {
+        if self.open_span_is_capture_gap() || new_state == FocusState::Idle {
             self.account_nothing(now);
-            return;
+        } else {
+            self.account_current(now);
         }
-        let delta = now.as_secs().saturating_sub(self.last_accounted_at.as_secs());
-        if delta == 0 {
-            return;
-        }
-        if new_state == FocusState::Idle {
-            self.add_seconds(FocusState::Idle, delta);
-            self.last_accounted_at = now;
-            return;
-        }
-        if let Some(previous) = self.latest_focus.clone() {
-            self.add_seconds(previous.state, delta);
-            self.last_accounted_at = now;
-            return;
-        }
-        // No observation yet: do not claim the startup interval belonged to this app.
-        self.last_accounted_at = now;
     }
 
     /// Moves the clock on without crediting anything: only focused time is counted live.
