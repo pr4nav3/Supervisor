@@ -6,15 +6,22 @@ const browser = await webkit.launch();
 const page = await browser.newPage({ viewport: { width: 228, height: 260 }, deviceScaleFactor: 2 });
 page.on("dialog", (dialog) => dialog.dismiss());
 const wordings = {
-  "0-now": () => {},
+  "0-now": () => {
+    const slab = document.querySelector(".overlay-slab");
+    slab.className = "state-slab overlay-slab state-focused";
+    slab.querySelector("h2").textContent = "On task";
+  },
   "A-tag": () => {
-    document.querySelector(".overlay-slab").insertAdjacentHTML("afterbegin", `<span class="overlay-muted-tag">Can't see sites</span>`);
+    const slab = document.querySelector(".overlay-slab");
+    slab.className = "state-slab overlay-slab state-focused";
+    slab.querySelector("h2").textContent = "On task";
+    slab.insertAdjacentHTML("afterbegin", `<span class="overlay-muted-tag">Can't see sites</span>`);
   },
   "B-heading": () => {
     const slab = document.querySelector(".overlay-slab");
     slab.className = "state-slab overlay-slab state-suspicious";
-    slab.querySelector("h2").textContent = "Can't see this site";
-    slab.querySelector("p").textContent = "Allow Accessibility in Supervisor.";
+    slab.querySelector("h2").textContent = "Can't see site";
+    slab.querySelector("p").textContent = "Allow Accessibility.";
   },
 };
 for (const theme of ["light", "dark"]) {
