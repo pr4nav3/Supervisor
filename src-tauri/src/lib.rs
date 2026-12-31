@@ -540,7 +540,7 @@ async fn update_settings(
 ) -> Result<SessionSettings, String> {
     let mut sessions = sessions(&state);
     let before = sessions.settings();
-    let settings = sessions.update_settings(update);
+    let settings = sessions.update_settings(update)?;
     drop(sessions);
     // A new camera or device reaches a running session's worker by restarting it: the next
     // tick's sync starts one with the new settings. The Settings preview is the page's own.

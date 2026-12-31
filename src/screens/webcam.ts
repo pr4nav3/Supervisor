@@ -158,7 +158,7 @@ export async function setWebcamEnabled(enabled: boolean): Promise<void> {
     // A toast, not the error line: that line is hidden while the switch is off, which is
     // where a failed save to turn it on leaves it.
     settings.webcam_enabled = was;
-    showProblem(`Couldn't save that: ${errorText(error)}`, 4000);
+    showProblem(errorText(error), 4000);
     const box = document.getElementById("webcam-phone-use") as HTMLInputElement | null;
     if (box) {
       box.checked = was;

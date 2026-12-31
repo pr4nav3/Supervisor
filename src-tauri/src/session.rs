@@ -4,7 +4,7 @@ use crate::focus::{
     starter_rules, AppRule, FocusConfig, FocusEngine, FocusSnapshot, FocusState,
     RuleTarget,
 };
-use crate::storage::{focus_state_from_key, focus_state_key, open_or_reset, SessionReport, SessionStorage, StorageNotice};
+use crate::storage::{focus_state_from_key, focus_state_key, open_or_reset, plain_failure, SessionReport, SessionStorage, StorageNotice};
 use crate::website;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -561,7 +561,10 @@ impl SessionManager {
         self.settings.clone()
     }
 
-    pub fn update_settings(&mut self, update: SettingsUpdate) -> SessionSettings {
+    /// A setting that can't be saved stays as it was: in use, it would look saved and be gone
+    /// after a restart.
+    pub fn update_settings(&mut self, update: SettingsUpdate) -> Result<SessionSettings, String> {
+        let before = self.settings.clone();
         if let Some(strictness) = update.default_strictness {
             self.settings.default_strictness = strictness;
         }
@@ -583,8 +586,12 @@ impl SessionManager {
                 self.settings.voice_profile = voice_profile.chars().take(120).collect();
             }
         }
-        self.save_settings();
-        self.settings.clone()
+        if let Some(Err(error)) = self.storage.as_ref().map(|storage| storage.save_settings(&self.settings)) {
+            self.settings = before;
+            let reason = plain_failure("save settings", &error);
+            return Err(crate::plain(&format!("That couldn't be saved because {reason}."), error));
+        }
+        Ok(self.settings.clone())
     }
 
     pub fn set_status_window_on_top(&mut self, enabled: bool, now: Duration) -> SessionSnapshot {
@@ -2471,7 +2478,7 @@ mod tests {
             webcam_gpu: None,
             webcam_enabled: Some(true),
             webcam_camera: None,
-        });
+        }).unwrap();
         manager
     }
 
@@ -3867,10 +3874,10 @@ mod tests {
             webcam_camera: None,
         };
         manager.storage().unwrap().refuse_writes(true);
-        let _ = manager.update_settings(strict());
+        assert_eq!(manager.update_settings(strict()).unwrap_err(), "That couldn't be saved because a write failed.");
         assert_eq!(manager.settings().default_strictness, Strictness::Normal, "it would be back to this after a restart");
         manager.storage().unwrap().refuse_writes(false);
-        let _ = manager.update_settings(strict());
+        manager.update_settings(strict()).unwrap();
         assert_eq!(manager.settings().default_strictness, Strictness::Strict);
     }
 

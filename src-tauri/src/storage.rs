@@ -322,7 +322,7 @@ fn should_retry(reason: &str) -> bool {
     ["locked", "busy"].iter().any(|word| reason.contains(word))
 }
 
-fn plain_failure(what: &str, error: &str) -> &'static str {
+pub fn plain_failure(what: &str, error: &str) -> &'static str {
     let error = error.to_ascii_lowercase();
     if error.contains("full") {
         "the disk is full"
