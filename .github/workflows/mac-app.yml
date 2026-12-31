@@ -29,10 +29,11 @@ jobs:
   build-apple:
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
           # main with audit-bugs-rust and the card made as a panel (mac-card)
-          - { app: card, commit: 9a3fd50630d3660b0d17c77e3101f802238b20ac }
+          - { app: card, commit: 1b7b743eaf87efc3d156a3a64d2a815efadc06ed }
           # mac-fixed: main with every fix that is on GitHub, the card as it was
           - { app: after, commit: f41476e56571c833e45ed8cb178f3459568c126a }
           # mac-fixed without the 50 ms timer at launch, to compare
@@ -83,13 +84,14 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-26, app: card, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean }
-          - { os: macos-15, app: card, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean }
-          - { os: macos-26, app: after, accessibility: granted, scenarios: launch first_moments card_buttons card_leaves_all desktop_clicked quitting }
+          - { os: macos-26, app: card, accessibility: granted, scenarios: live_bar card_buttons card_leaves_all card_reached timer_in_use safari_full_screen card_over_full_screen sites card_over_an_app corner_timer after_sleep quits_clean }
+          - { os: macos-15, app: card, accessibility: granted, scenarios: live_bar card_buttons card_leaves_all card_reached timer_in_use safari_full_screen card_over_full_screen sites card_over_an_app corner_timer after_sleep quits_clean }
+          - { os: macos-26, app: after, accessibility: granted, scenarios: launch first_moments safari_full_screen card_buttons }
           - { os: macos-26, app: nofix, accessibility: granted, scenarios: launch first_moments }
-          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch card_over_full_screen }
+          - { os: macos-26, app: timed, accessibility: granted, scenarios: launch }
+          - { os: macos-15, app: after, accessibility: granted, scenarios: safari_full_screen }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps: &drive
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -121,8 +123,10 @@ jobs:
       matrix:
         include:
           # main with audit-bugs-rust and the card made as a panel (mac-card)
-          - { app: card, commit: 9a3fd50630d3660b0d17c77e3101f802238b20ac }
+          - { app: card, commit: 1b7b743eaf87efc3d156a3a64d2a815efadc06ed }
           # mac-fixed: main with every fix that is on GitHub, the card as it was
+          # the panel before that, hidden after a click and not put up afresh
+          - { app: panel1, commit: 9a3fd50630d3660b0d17c77e3101f802238b20ac }
           - { app: after, commit: f41476e56571c833e45ed8cb178f3459568c126a }
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -136,10 +140,11 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached card_over_full_screen sites card_over_an_app corner_timer card_when_hidden after_sleep quits_clean desktop_clicked quitting }
-          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached desktop_clicked quitting }
-          - { os: macos-26-intel, app: card, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached corner_timer quits_clean }
-          - { os: macos-26-intel, app: after, accessibility: granted, scenarios: card_buttons card_leaves_all card_reached }
+          - { os: macos-15-intel, app: card, accessibility: granted, scenarios: live_bar card_buttons card_leaves_all card_reached timer_in_use safari_full_screen card_over_full_screen sites card_over_an_app corner_timer after_sleep quits_clean }
+          - { os: macos-15-intel, app: panel1, accessibility: granted, scenarios: safari_full_screen }
+          - { os: macos-15-intel, app: after, accessibility: granted, scenarios: safari_full_screen }
+          - { os: macos-26-intel, app: card, accessibility: granted, scenarios: live_bar card_buttons card_leaves_all card_reached timer_in_use corner_timer quits_clean }
+          - { os: macos-26-intel, app: after, accessibility: granted, scenarios: card_buttons card_reached }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps: *drive

@@ -1014,8 +1014,7 @@ def safari_full_screen(mac):
         def over():
             mac.start_session(SITE)
             subprocess.run(["open", "-a", "Safari", f"http://{DISTRACTION}/"], check=True, timeout=60)
-            if turn == 1:
-                mac.wait("Safari's window", lambda: any(w["app"] == "Safari" and w["w"] > 300 for w in mac.windows()), 40)
+            mac.wait("Safari's window", lambda: any(w["app"] == "Safari" and w["w"] > 300 for w in mac.windows()), 40)
             time.sleep(pause)
             mac.look("key", 3, "cmd", "ctrl")
             full_screen(mac, "Safari")
@@ -1577,7 +1576,7 @@ SCENARIOS = {
     "desktop_clicked": desktop_clicked,
     "quitting": quitting, "history_off": history_off, "permission_changes": permission_changes,
     "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out, "chrome": chrome,
-    "after_sleep": after_sleep, "screen_off": screen_off, "quits_clean": quits_clean,
+    "after_sleep": after_sleep, "quits_clean": quits_clean, "screen_off": screen_off,
 }
 # Without the permission only what it changes is worth the time.
 MISSING = ("launch", "permission", "sites", "card_over_an_app", "corner_timer", "history_off", "permission_changes", "chrome")
