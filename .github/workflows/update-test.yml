@@ -1,7 +1,7 @@
 # TESTING BRANCH ONLY, never for main. Shows that an update really installs: an older and a newer
 # version are built under a test name, signed with a key made in the run and gone with its machine,
 # and the older one is updated by pressing its button. Nothing is published and no secret is used.
-# A job runs only when the commit message holds [update windows] or [update mac], so the scarce Macs wait for Windows.
+# A job runs only when the commit message holds [update windows], [update mac] or, for an update while the app is busy, [busy windows], so the scarce Macs wait for Windows.
 name: update-test
 
 on:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   windows:
-    if: contains(github.event.head_commit.message, '[update windows]')
+    if: contains(github.event.head_commit.message, '[update windows]') || contains(github.event.head_commit.message, '[busy windows]')
     runs-on: windows-latest
     timeout-minutes: 75
     defaults:
@@ -57,7 +57,9 @@ jobs:
           path: update-built
           key: ${{ steps.built.outputs.cache-primary-key }}
       - name: Press update
-        run: python scripts/update-test/drive.py update-built "$RUNNER_TEMP/out"
+        env:
+          DRIVER: ${{ contains(github.event.head_commit.message, '[busy windows]') && 'drive_busy.py' || 'drive.py' }}
+        run: python "scripts/update-test/$DRIVER" update-built "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

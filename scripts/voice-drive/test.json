@@ -1,0 +1,6 @@
+{
+  "productName": "Supervisor Voice Test",
+  "identifier": "app.supervisor.voicetest",
+  "plugins": { "updater": { "endpoints": ["http://127.0.0.1:9/latest.json"], "dangerousInsecureTransportProtocol": true } },
+  "bundle": { "active": true, "targets": ["app"], "createUpdaterArtifacts": false, "resources": { "voices/": "voices/" } }
+}
