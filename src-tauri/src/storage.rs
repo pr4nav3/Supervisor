@@ -1411,16 +1411,10 @@ impl SessionStorage {
                 let kind: String = row.get(0)?;
                 let key: String = row.get(1)?;
                 let label: String = row.get(2)?;
-                let total: i64 = row.get(3)?;
-                Ok((self.display_label(&kind, &key, label), total))
+                Ok(self.display_label(&kind, &key, label))
             })
             .map_err(|error| error.to_string())?;
-        let mut hints = Vec::new();
-        for row in rows {
-            let (hint, _) = row.map_err(|error| error.to_string())?;
-            hints.push(hint);
-        }
-        Ok(hints)
+        rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
     }
 
     pub fn get_session_report(&self, id: u64) -> Result<SessionReport, String> {
