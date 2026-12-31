@@ -176,7 +176,6 @@ struct LiveWorker {
     _lifetime: WorkerLifetime,
 }
 
-#[derive(Clone)]
 struct WorkerKiller {
     pid: u32,
     #[cfg(windows)]
@@ -380,22 +379,15 @@ impl VoiceWorker {
             let _ = tx.send((result, line, stdout));
         });
 
-        let killer = self.inner.killer.lock().ok().and_then(|slot| slot.clone());
         let mut peak = process_tree_ram(pid).unwrap_or(0);
         persist_generation_peak(root, peak);
         let reply = loop {
             if self.inner.stop_after.load(Ordering::SeqCst) {
-                if let Some(killer) = &killer {
-                    killer.terminate();
-                }
                 drop(live);
                 self.kill();
                 return Err("Generating was canceled.".to_string());
             }
             if started.elapsed() >= MAX_VOICE_GENERATION {
-                if let Some(killer) = &killer {
-                    killer.terminate();
-                }
                 drop(live);
                 self.kill();
                 return Err("The voice engine took too long. Try the line again.".to_string());
