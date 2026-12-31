@@ -34,6 +34,8 @@ jobs:
       ENGINE: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -44,6 +46,14 @@ jobs:
           pip install pillow || pip install --break-system-packages pillow
           sudo apt-get install -y pulseaudio pulseaudio-utils && pulseaudio --start --exit-idle-time=-1 && pactl load-module module-null-sink sink_name=quiet && pactl set-default-sink quiet
       - run: node live.mjs
+      - name: The site before today's work, and as it is in main, from this machine; does a line sound the same?
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir keep && mv pictures keep/
+          for s in before:71d1e8b now:0c760ad; do (cd ../.. && git archive ${s#*:} website) | tar x && mv website ${s%:*}; done
+          npx --yes http-server@14 before -p 8101 -s & npx --yes http-server@14 now -p 8102 -s & sleep 12
+          for k in 1 2; do for p in 8101 8102; do echo "PORT $p"; SITE=http://localhost:$p/ node live.mjs | grep -E "pressed|reloading" || true; done; done
+          rm -rf pictures && mv keep/pictures .
       - name: Pictures side by side
         if: ${{ !cancelled() }}
         run: python sheet.py
