@@ -1212,8 +1212,8 @@ test("a Mac without Accessibility says it can't see the site, and what to do", a
     focus: { state: "focused", activity: { kind: "other_websites", key: "other-websites", label: "Other websites" }, distracting: false }, ...more,
   });
   const timer = (more) => overlay.renderOverlay(current(more)).match(/overlay-slab (state-\w+)[^]*?<h2 aria-live="polite">([^<]*)<\/h2>\s*<p>([^<]*)</).slice(1);
-  assert.deepEqual(timer({}), ["state-suspicious", "Can&#39;t see site", "Allow Accessibility."]);
-  assert.match(session.renderSession(current({})), /active-state-card state-suspicious[^]*?Can&#39;t see site/);
+  assert.deepEqual(timer({}), ["state-suspicious", "Can&#039;t see site", "Allow Accessibility."]);
+  assert.match(session.renderSession(current({})), /active-state-card state-suspicious[^]*?Can&#039;t see site/);
   // Everything else says what it said before, with the goal under it.
   assert.deepEqual(timer({ site_unseen: false }), ["state-focused", "On task", "Read"]);
   assert.deepEqual(timer({ supervisor_in_front: true }), ["state-focused", "On task", "Read"]);
