@@ -72,6 +72,8 @@ Object.assign(globalThis, {
   addEventListener() {},
   removeEventListener() {},
   scrollTo() {},
+  innerWidth: 1100,
+  innerHeight: 760,
   requestAnimationFrame: (draw) => later(draw, 0).unref(),
   HTMLElement: class {},
   HTMLInputElement: class {},

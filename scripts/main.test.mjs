@@ -506,6 +506,7 @@ test("Escape closes every popup, one at a time, from the top down", async () => 
   const escape = async () => {
     keydown[0]({ key: "Escape" });
     await settle();
+    assert.equal(state.lastError, ""); // where an action that threw is shown
   };
   const edit = { kind: "app", key: "code", label: "Code", name: "Code", address: "code", distraction: false, wasDistraction: false, sessionIds: [], listable: true, allowed: false, error: "" };
   backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [] });
@@ -513,6 +514,8 @@ test("Escape closes every popup, one at a time, from the top down", async () => 
   backend.clear_voice_recording = () => ({ phase: "idle" });
   backend.release_voice_worker = () => null;
   backend.get_focus_days = () => [];
+  backend.set_status_window_size = () => 0;
+  backend.search_sessions = () => [];
   held.current = 70;
   await main.refreshSnapshotNow();
   // From the top down: how each opens, and whether it is open.
