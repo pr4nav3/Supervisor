@@ -33,6 +33,8 @@ jobs:
             if [ $which = after ]; then git apply "$GITHUB_WORKSPACE/test/scripts/update-test/dock.patch"; fi
             npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}'
             mkdir -p "$RUNNER_TEMP/$which"
+            ditto src-tauri/target/debug/bundle/macos/Supervisor.app "$RUNNER_TEMP/$which/Supervisor.app"
+          done
       - name: The change's own tests
         working-directory: app
         run: cargo test --manifest-path src-tauri/Cargo.toml a_recording_nobody_saved
