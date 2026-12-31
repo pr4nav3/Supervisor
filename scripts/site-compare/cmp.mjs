@@ -19,17 +19,20 @@ const add=(sel,...c)=>both((W,D)=>D.querySelectorAll(sel).forEach(e=>e.classList
 const s=await serve(root), dir=process.cwd()+"/prof-cmp-"+theme+Date.now(), b=await browser(dir,9500+Math.floor(Math.random()*400));
 const all={}; let checked=0,states=0;
 const note=async(what)=>{const r=await b.ev("compare()"); states++; if(r.count){all["ELEMENT COUNT"]=[1,r.count,what];return;} checked+=r.checked; for(const [k,[n,v]] of Object.entries(r.diff)){(all[k]??=[0,v,what])[0]+=n;}};
-const force=async(sels,pseudo)=>{await b.send("DOM.getDocument",{depth:0}); for(let f=0;f<2;f++){const n=await b.ev(`F[${f}].contentDocument.querySelectorAll(${JSON.stringify(sels)}).length`); for(let i=0;i<n;i++){const o=await b.send("Runtime.evaluate",{expression:`F[${f}].contentDocument.querySelectorAll(${JSON.stringify(sels)})[${i}]`}); const d=await b.send("DOM.requestNode",{objectId:o.result.result.objectId}); await b.send("CSS.forcePseudoState",{nodeId:d.result.nodeId,forcedPseudoClasses:pseudo});}}};
+// Only Chrome and Edge can hold a pseudo-class; elsewhere the two copies' stylesheets take a class of the same weight for it.
+if(process.env.ENGINE)for(const side of ["before","after"]){const f=root+"/"+side+"/styles.css"; fs.writeFileSync(f,fs.readFileSync(f,"utf8").replaceAll("@media (hover: hover)","@media all").replaceAll(":hover",".is-hover").replaceAll(":active",".is-active"));}
+const force=async(sels,pseudo)=>{if(process.env.ENGINE)return void await b.ev(`(()=>{both((W,D)=>D.querySelectorAll(${JSON.stringify(sels)}).forEach(e=>{e.classList.toggle("is-hover",${pseudo.includes("hover")});e.classList.toggle("is-active",${pseudo.includes("active")});}));return 0})()`);
+ await b.send("DOM.getDocument",{depth:0}); for(let f=0;f<2;f++){const n=await b.ev(`F[${f}].contentDocument.querySelectorAll(${JSON.stringify(sels)}).length`); for(let i=0;i<n;i++){const o=await b.send("Runtime.evaluate",{expression:`F[${f}].contentDocument.querySelectorAll(${JSON.stringify(sels)})[${i}]`}); const d=await b.send("DOM.requestNode",{objectId:o.result.result.objectId}); await b.send("CSS.forcePseudoState",{nodeId:d.result.nodeId,forcedPseudoClasses:pseudo});}}};
 await b.send("DOM.enable"); await b.send("CSS.enable"); await b.send("Page.addScriptToEvaluateOnNewDocument",{source:"window.setInterval=()=>0;let n=7;Math.random=()=>(n=(n*9301+49297)%233280)/233280;"}); await b.size(3000,1000); await b.go(s.url);
 const press=".btn,.tab,.vrow,.vcard,.tile,.fcard,.eye,button.orb";
 const run=async(w,h,motion,full)=>{const at=`${w}x${h}${motion==="reduce"?" reduce":""} `;
  await b.send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:motion},{name:"prefers-color-scheme",value:theme}]});
  await b.ev(`load(${w},${h})`); await b.sleep(250); await note(at+"top");
  if(full){await force(press,["hover"]); await note(at+"hover"); await force(press,["hover","active"]); await note(at+"press"); await force(press,[]);}
- await b.ev("goto(0.35)"); await b.sleep(120); await b.ev(`add(".fcard,.vrow,.voice","is-speaking");add(".deal","in");add(".recbox","live");add(".fcard .w:first-child,.vrow .w:first-child","on")`); await note(at+"reminder, all speaking, recording");
+ await b.ev("void goto(0.35)"); await b.sleep(120); await b.ev(`void 0;add(".fcard,.vrow,.voice","is-speaking");add(".deal","in");add(".recbox","live");add(".fcard .w:first-child,.vrow .w:first-child","on")`); await note(at+"reminder, all speaking, recording");
  if(full){await force(press,["hover","active"]); await note(at+"press while speaking"); await force(press,[]);}
- await b.ev("goto(0.6)"); await b.sleep(120); await b.ev(`both((W,D)=>{D.getElementById("recbox").className="pane recbox building";D.querySelector('[data-os=mac]').click();})`); await note(at+"phone, building, mac");
- await b.ev("goto(0.9)"); await b.sleep(150); await b.ev(`both((W,D)=>{D.getElementById("recbox").className="pane recbox ready";D.querySelector('[data-os=win]').click();});add(".deal","covered");add(".eye","wink");add("header","tagged")`); await note(at+"report, ready, windows, covered");
+ await b.ev("void goto(0.6)"); await b.sleep(120); await b.ev(`both((W,D)=>{D.getElementById("recbox").className="pane recbox building";D.querySelector('[data-os=mac]').click();})`); await note(at+"phone, building, mac");
+ await b.ev("void goto(0.9)"); await b.sleep(150); await b.ev(`both((W,D)=>{D.getElementById("recbox").className="pane recbox ready";D.querySelector('[data-os=win]').click();});add(".deal","covered");add(".eye","wink");add("header","tagged")`); await note(at+"report, ready, windows, covered");
  if(full){await force(press,["hover"]); await note(at+"hover at the report"); await force(press,[]);}
 };
 for(const a of process.argv.slice(4)){const [d,m]=a.split(":"),[w,h]=d.split("x").map(Number); await run(w,h,m==="r"?"reduce":"no-preference",m!=="n");}

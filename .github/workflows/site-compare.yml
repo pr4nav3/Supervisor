@@ -1,8 +1,7 @@
 # Testing branch only, never merged: the website before and after the clean-up, compared on GitHub's machines.
 name: site-compare
 on:
-  push:
-    branches: [test-site-pictures]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

@@ -1,0 +1,81 @@
+# Testing branch only, never merged: the website before and after the clean-up in Safari's engine and Firefox, on Linux,
+# and what a late font does to where the page puts its cards.
+name: site-engines
+on:
+  push:
+    branches: [test-site-pictures]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, firefox]
+        theme: [light, dark]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: &here
+      run:
+        shell: bash
+        working-directory: scripts/site-compare
+    env:
+      ENGINE: ${{ matrix.engine }}
+      LOADS: 4
+    steps:
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - &node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - &tools
+        name: Playwright and a silent speaker, for this machine only
+        run: |
+          echo '{"private":true}' > package.json
+          npm i playwright && npx playwright install --with-deps ${{ matrix.engine }}
+          pip install pillow || pip install --break-system-packages pillow
+          sudo apt-get install -y pulseaudio pulseaudio-utils && pulseaudio --start --exit-idle-time=-1 && pactl load-module module-null-sink
+      - &sites
+        name: Before is main, after is the clean-up, late is the clean-up with the font fix, broken has two mistakes
+        run: |
+          for s in before:739cf0a after:3ed6256 late:HEAD; do (cd ../.. && git archive ${s#*:} website) | tar x && mv website ${s%:*}; done
+          cp -r after broken
+          sed -i 's/  \.vcard b { font-size: 1\.02rem;/  .vcard b { font-size: 1.03rem;/; s/\.btn:active, \.tab:active, \.vrow:active, /.btn:active, .tab:active, /' broken/styles.css
+          diff after/styles.css broken/styles.css && exit 1 || true; diff after/site.js late/site.js || true
+      - name: The comparison notices the two mistakes
+        run: |
+          node cmp.mjs ${{ matrix.theme }} broken 390x844 | tee broken.txt || true
+          grep -q "vcard>b font-size" broken.txt && grep -q "vrow.* transform" broken.txt
+      - name: Every element's style and place
+        if: ${{ !cancelled() }}
+        run: node cmp.mjs ${{ matrix.theme }} after 1440x900 920x900 390x844 1440x900:r
+      - name: Presses, lines and the demo's steps
+        if: ${{ !cancelled() }}
+        run: node trace.mjs ${{ matrix.theme }}
+      - name: Pictures
+        if: ${{ !cancelled() }}
+        run: node pictures.mjs ${{ matrix.theme }}; python compare.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.engine }}-${{ matrix.theme }}
+          path: scripts/site-compare/pictures/
+  late-font:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit, firefox]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults: *here
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - *checkout
+      - *node
+      - *tools
+      - *sites
+      - run: node late.mjs
