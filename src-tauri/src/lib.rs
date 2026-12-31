@@ -746,6 +746,11 @@ async fn delete_voice_clip(
     voice::delete_clip(&app, input)
 }
 
+#[tauri::command]
+async fn delete_lines_audio(app: AppHandle, line_ids: Vec<String>) -> Result<Vec<voice::VoiceProfileSummary>, String> {
+    voice::delete_lines_audio(&app, &line_ids)
+}
+
 // Runs off the main thread: on macOS it can wait for the camera permission prompt.
 #[tauri::command(async)]
 fn start_webcam_preview(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
@@ -1061,6 +1066,7 @@ pub fn run() {
             set_voice_tone,
             rename_voice_profile,
             delete_voice_clip,
+            delete_lines_audio,
             start_webcam_preview,
             stop_webcam_preview,
             list_cameras,
