@@ -335,6 +335,15 @@ function renderSessionReview(review: { items: ReviewItem[]; saving: boolean }): 
       `);
 }
 
+/** Pressing anything but Escape or Skip keeps a name being typed, as its Save would. */
+function keepTypedName(review: { items: ReviewItem[] }, root: ParentNode): void {
+  root.querySelectorAll<HTMLInputElement>("[data-review-name]").forEach((input) => {
+    const open = review.items[Number(input.dataset.reviewName)];
+    open.name = input.value.trim() || open.label;
+    open.renaming = false;
+  });
+}
+
 /** Renames first, then the answers: the distractions go on the list and count in this session. */
 async function saveSessionReview(): Promise<void> {
   const review = sessionReview;
@@ -342,6 +351,7 @@ async function saveSessionReview(): Promise<void> {
     return;
   }
   review.saving = true;
+  keepTypedName(review, document);
   try {
     for (const item of review.items.filter((item) => item.name.trim() && item.name !== item.label)) {
       if (item.kind === "website") {
@@ -376,12 +386,7 @@ export function bindSessionReview(root: ParentNode): void {
   }
   root.querySelectorAll<HTMLButtonElement>("[data-review-toggle]").forEach((button) => {
     button.addEventListener("click", () => {
-      // Tapping away keeps a name being typed, as its tick would.
-      root.querySelectorAll<HTMLInputElement>("[data-review-name]").forEach((input) => {
-        const open = review.items[Number(input.dataset.reviewName)];
-        open.name = input.value.trim() || open.label;
-        open.renaming = false;
-      });
+      keepTypedName(review, root);
       const item = review.items[Number(button.dataset.reviewToggle)];
       item.distraction = !item.distraction;
       paintReviewLayer();
@@ -402,7 +407,7 @@ export function bindSessionReview(root: ParentNode): void {
         finishRename(item, root.querySelector<HTMLInputElement>(`[data-review-name="${index}"]`), true);
         return;
       }
-      review.items.forEach((other) => (other.renaming = false));
+      keepTypedName(review, root);
       item.renaming = true;
       paintReviewLayer();
       root.querySelector<HTMLInputElement>(`[data-review-name="${index}"]`)?.select();
@@ -677,7 +682,8 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
     clearLastError();
     sessionOver = null;
     const ended = history[0];
-    if (ended && !snapshot?.current && sessionReport?.id !== ended.id) {
+    // A session that couldn't be saved leaves the one before it on top.
+    if (ended?.id === lastSessionId && !snapshot?.current && sessionReport?.id !== ended.id) {
       await openHistoryReport(ended.id, !knownHistoryIds.has(ended.id));
       return;
     }
@@ -701,29 +707,35 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
     return;
   }
 
+  if (action === "mark-distracting") {
+    const focus = snapshot?.current?.focus;
+    if (!focus) {
+      return;
+    }
+    const { kind, key, label } = focus.activity;
+    if (!focus.markable || kind === "other_websites") {
+      showProblem(
+        kind === "app"
+          ? "A browser can't be a distraction on its own. Mark the website instead."
+          : `${label} can't be marked. Mark a website or an app.`,
+      );
+      return;
+    }
+    // What the button named, which may no longer be the one in front.
+    const rule: AppRule = { target: kind, value: key };
+    if (await invokeSnapshot("flag_current_distracting", { rule }, false)) {
+      showFeedback(`${label} added to distractions`);
+    }
+    return;
+  }
+
   const commands: Record<string, string> = {
     pause: "pause_session",
     resume: "resume_session",
     stop: "stop_session",
-    "mark-distracting": "flag_current_distracting",
   };
   const command = commands[action];
-  if (!command) {
-    return;
-  }
-
-  const focus = snapshot?.current?.focus;
-  if (action.startsWith("mark-") && focus && !focus.markable) {
-    showProblem(
-      focus.activity.kind === "app"
-        ? "A browser can't be a distraction on its own. Mark the website instead."
-        : `${focus.activity.label} can't be marked. Mark a website or an app.`,
-    );
-    return;
-  }
-  const ok = await invokeSnapshot(command, undefined, !action.startsWith("mark-"));
-  if (ok && action.startsWith("mark-")) {
-    const name = snapshot?.current?.focus?.activity.label;
-    showFeedback(name ? `${name} added to distractions` : "Added to distractions");
+  if (command) {
+    await invokeSnapshot(command);
   }
 }

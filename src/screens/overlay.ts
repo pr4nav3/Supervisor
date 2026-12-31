@@ -3,7 +3,7 @@ import { emit } from "@tauri-apps/api/event";
 import type { AppRule, CurrentSession, NudgeVoice, PomodoroStatus } from "../core/types";
 import { cardLineComing, formatHours } from "../core/format";
 import { app, appView, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
-import { displayName, setLastError, settings, snapshot } from "../core/state";
+import { setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
 import {
@@ -297,7 +297,7 @@ export function renderVoiceRow(voice: NudgeVoice, lines = 0): string {
  *  watching something. A break judges nothing, so these stay out of it. */
 function renderOverlayWatchControls(current: CurrentSession, held: boolean, nudgesMuted: boolean): string {
   const focus = current.focus;
-  const name = focus ? displayName(focus.activity.kind, focus.activity.key, focus.activity.label) : "";
+  const name = focus ? focus.activity.label : "";
   const addable = Boolean(focus && focus.markable && !focus.distracting) && !held;
   const why = held
     ? "Paused: nothing is being watched."
