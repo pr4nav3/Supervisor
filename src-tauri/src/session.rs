@@ -1118,7 +1118,6 @@ impl Session {
             self.status = if still_muted { SessionStatus::Snoozed } else { SessionStatus::Active };
             self.last_accounted_at = now;
             self.engine.set_muted(still_muted);
-            self.engine.set_camera_away(false);
             self.persist_event(now, "resume", None, storage);
         } else if self.status == SessionStatus::Snoozed {
             self.unmute();
@@ -1608,7 +1607,6 @@ impl Session {
             state.since = None;
         }
 
-        let state = &mut self.unreadable;
         if state.shown.as_ref() == Some(label) {
             state.away_since = None;
             if address_read {

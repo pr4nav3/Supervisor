@@ -2139,11 +2139,10 @@ fn start_session_ticker(app: AppHandle) {
 
             let ended = {
                 let state = app.state::<AppState>();
-                let identity = state.identity.clone();
                 let mut sessions = sessions(&state);
                 let now = state.started_at.elapsed();
                 let was_polling = sessions.should_poll_activity();
-                let beat = sessions.record_sample(sample, now, &identity);
+                let beat = sessions.record_sample(sample, now, &state.identity);
                 // A slow capture (a hung Accessibility read) is not the machine sleeping.
                 last_loop = now;
                 announce(&app, beat.as_ref(), &mut nudges_seen, &mut moments_seen);

@@ -1145,8 +1145,7 @@ impl SessionStorage {
             )
             .map_err(|error| error.to_string())?;
         }
-        tx.execute("INSERT OR REPLACE INTO setting (key, value) VALUES ('rules.initialized', 'true')", [])
-            .map_err(|error| error.to_string())?;
+        self.set_setting("rules.initialized", "true")?;
         tx.commit().map_err(|error| error.to_string())
     }
 
@@ -1927,7 +1926,7 @@ impl SessionStorage {
                 let stored: String = row.get(4)?;
                 let legacy_shell = kind == "app" && legacy_unidentified_window(&activity_key);
                 if legacy_shell {
-                    activity_key = "untracked".to_string();
+                    activity_key = UNKNOWN_KEY.to_string();
                 }
                 let lost_time = kind == "app" && activity_key == UNKNOWN_KEY;
                 let state = if lost_time { "unknown".to_string() } else { row.get(5)? };
