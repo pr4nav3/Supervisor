@@ -50,9 +50,9 @@ globalThis.localStorage.getItem = (key) => (key === "review.lastOffered" ? "1" :
 const keydown = [];
 /** Everything the window listens for, by name, so a test can press and release. */
 const heard = {};
-globalThis.addEventListener = (type, listener) => {
+globalThis.addEventListener = (type, listener, first) => {
   (heard[type] ??= []).push(listener);
-  if (type === "keydown") keydown.push(listener);
+  if (type === "keydown" && !first) keydown.push(listener);
 };
 
 /** The page's own click listeners, so a test can click a tab. */
