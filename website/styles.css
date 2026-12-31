@@ -26,12 +26,8 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* The app's one curve for things that arrive: out, no overshoot. */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* the theme's own values, resolved here so a coloured surface (which resets the tokens) can still reach them */
-  --sv-theme-panel: var(--sv-panel);
-  --sv-theme-soft-white: var(--sv-soft-white);
-  --sv-theme-ink: var(--sv-ink);
+  /* the theme's own values, resolved here so a coloured surface (which resets these two) can still reach them */
   --sv-theme-muted: var(--sv-muted);
-  --sv-theme-border: var(--sv-border);
   --sv-theme-shadow: var(--sv-shadow-color);
 }
 
@@ -49,7 +45,7 @@
 /* the plain button under a popup sits in the frame, not on the card: the inner card colour in light, the outer card grey in dark */
 [data-theme="dark"] .win .btn:not(.primary) { background: var(--sv-panel); }
 /* the rows on a popup card (the task bar, the report's tiles) stay light paper in light and take the outer card grey in dark */
-[data-theme="dark"] .on-color .task, [data-theme="dark"] .on-color .tile { background: var(--sv-theme-panel); color: var(--sv-theme-ink); }
+[data-theme="dark"] .on-color .task, [data-theme="dark"] .on-color .tile { background: var(--sv-panel); color: var(--sv-ink); }
 [data-theme="dark"] .on-color .task span, [data-theme="dark"] .on-color .tile span { color: var(--sv-theme-muted); }
 
 * {
@@ -177,12 +173,8 @@ a {
 /* ---- the status window (timer card) and the reminder card ---- */
 
 .on-color {
-  --sv-ink: #141410;
   --sv-muted: #5d564a;
-  --sv-border: #101010;
   --sv-shadow-color: rgba(17, 16, 14, 0.68);
-  --sv-soft-white: #fff7df;
-  --sv-panel: #fff4cf;
   --border: 2px solid #101010;
   color: #141410;
 }
@@ -194,18 +186,18 @@ a {
   border: var(--border);
   border-radius: 7px;
   background: var(--sv-canvas);
-  color: var(--sv-theme-ink);
+  color: var(--sv-ink);
   box-shadow: 2px 2px 0 var(--sv-shadow-color);
 }
 /* the voice row follows the app's card: the canvas colour in light, the panel colour in dark, with the theme's ink;
    the orb inside is lighter again, cream in light and a lighter grey in dark (the app's own value) */
 [data-theme="dark"] .voice {
-  background: var(--sv-theme-panel);
+  background: var(--sv-panel);
 }
 .voice .orb-core {
-  background: var(--sv-theme-soft-white); /* cream in light, the inner card grey in dark */
-  color: var(--sv-theme-ink);
-  border-color: var(--sv-theme-border);
+  background: var(--sv-soft-white); /* cream in light, the inner card grey in dark */
+  color: var(--sv-ink);
+  border-color: var(--sv-border);
   box-shadow: 3px 3px 0 var(--sv-theme-shadow);
 }
 .voice.is-speaking .orb-core {
