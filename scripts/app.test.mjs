@@ -1,5 +1,6 @@
 // What the screens do with typing, answers and data, run on the screens themselves
 // (load-screens.mjs stands in for the page and the backend).
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { backend, element, toast } from "./load-screens.mjs";
@@ -1434,6 +1435,52 @@ test("a line that failed doesn't hide the popup of what comes after it", async (
   assert.equal(voice.voiceBusy, "download-model");
   assert.match(voice.renderVoiceDialogs(), /Checking installed files/);
   voice.dismissDownloadModal();
+  lines.clearFailedQueue();
+  state.setSettingsView("home");
+});
+
+test("a damaged voice engine says so until it is whole again", async () => {
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  await voicePage();
+  const status = backend.get_voice_backend_status();
+  const engine = (installed, memory = true) => {
+    backend.get_voice_backend_status = () => ({ ...status, model: { installed }, runtime: { installed: true }, system: { has_enough_ram: memory } });
+  };
+  const line = lines.phraseBank.find((phrase) => phrase.tone === "stern");
+  // The engine finds the damage while it makes a line, and the app deletes the file.
+  const fail = async (reason, installed) => {
+    engine(true);
+    await voice.refreshVoiceStatus(false);
+    backend.generate_voice_clips = () => {
+      engine(installed);
+      throw reason;
+    };
+    await lines.linesAction("generate-clip", { dataset: { phraseId: line.id } });
+  };
+  const draw = async () => {
+    await voice.refreshVoiceStatus(false);
+    const html = lines.renderVoiceLinesArea();
+    return [html.match(/role="(?:alert|status)"[^>]*>([^<]*)</)[1], />Failed</.test(html)];
+  };
+  const damaged = readFileSync(new URL("../src-tauri/src/voice.rs", import.meta.url), "utf8").match(/ENGINE_DAMAGED: &str\s*=\s*"([^"]+)"/)[1];
+  const other = "The voice engine could not make this line. Try Generate again.";
+
+  await fail(damaged, false);
+  assert.deepEqual(await draw(), [`Last line failed: ${damaged}`, true]);
+  engine(false, false);
+  assert.deepEqual(await draw(), ["Download the voice engine and free up some memory first.", true]);
+  engine(true);
+  const [hint, failed] = await draw();
+  assert.match(hint, /^The first line takes/);
+  assert.equal(failed, false);
+
+  await fail(other, true);
+  assert.deepEqual(await draw(), [`Last line failed: ${other}`, true]);
+  engine(false); // the user deletes the engine
+  assert.deepEqual(await draw(), ["Download the voice engine first.", true]);
+  engine(true); // and downloads it again
+  assert.deepEqual(await draw(), [`Last line failed: ${other}`, true]);
   lines.clearFailedQueue();
   state.setSettingsView("home");
 });

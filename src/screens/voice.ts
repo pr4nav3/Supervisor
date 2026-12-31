@@ -13,7 +13,7 @@ import { decodeClip, playVolume } from "../core/audio";
 import { activeTab, draft, setSettings, settingsView, theme } from "../core/state";
 import { paintSlot, render } from "../core/shell";
 import {
-  clearFailedQueue, clipQueue, closeToneForms, effectivePhrases, FIRST_CLIP_SECONDS, MOMENTS,
+  clearDamagedFailure, clearFailedQueue, clipQueue, closeToneForms, effectivePhrases, FIRST_CLIP_SECONDS, MOMENTS,
   newToneDraft, NEXT_CLIP_SECONDS, phraseEditor, phraseToneOrder, renderLinePopup, renderNewPersonalityModal,
   renderVoiceLinesArea, toneLabel, toneOrder,
 } from "./lines";
@@ -143,6 +143,9 @@ export async function refreshVoiceStatus(shouldRender = true): Promise<void> {
     voiceBackend = await invoke<VoiceBackendStatus>("get_voice_backend_status");
     voiceError = "";
     ensureSelectedVoice();
+    if (modelInstalled()) {
+      clearDamagedFailure();
+    }
   } catch (error) {
     voiceError = errorText(error);
   }
@@ -1740,6 +1743,8 @@ export function ramLockMessage(): string {
   return `Free up some memory first. Lines need about ${need} free; this computer has ${free}.`;
 }
 
+export const NO_ENGINE = "Download the voice engine first.";
+
 /** What stops a line being generated right now, from the live engine and memory checks. */
 export function clipGenerateLockTitle(voice: VoiceOption): string {
   const engine = modelInstalled();
@@ -1748,7 +1753,7 @@ export function clipGenerateLockTitle(voice: VoiceOption): string {
     return "Download the voice engine and free up some memory first.";
   }
   if (!engine) {
-    return "Download the voice engine first.";
+    return NO_ENGINE;
   }
   if (!memory) {
     return ramLockMessage();
