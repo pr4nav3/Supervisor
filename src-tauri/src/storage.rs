@@ -19,6 +19,8 @@ const KNOWN_WORK_KEY: &str = "review.known_work";
 /// What a repair has to tell the user. Kept in the repaired file until they dismiss it, so an
 /// app that stops right after the repair still says so at the next launch.
 const RESET_KEY: &str = "storage.reset";
+/// The version that ran last.
+const LAST_VERSION_KEY: &str = "app.last_version";
 
 /// How long a `session` row's timer actually ran. Sessions that never closed cleanly have no
 /// timer value; their tracked span time is the best record of how long they ran.
@@ -37,6 +39,8 @@ pub struct SessionStorage {
     identity_labels: RefCell<HashMap<String, (String, String)>>,
     /// Seconds of timeline holes filled at close. The recorder should keep this at zero.
     repaired_seconds: std::cell::Cell<u64>,
+    /// The file was in use before this run opened it.
+    had_data: bool,
 }
 
 /// What the user must be told about history storage for this run. Each `reason` is a short
@@ -568,7 +572,7 @@ impl SessionStorage {
     }
 
     fn from_connection(conn: Connection, check: bool) -> Result<Self, String> {
-        let storage = Self {
+        let mut storage = Self {
             conn,
             failure: RefCell::new(None),
             site_names: RefCell::default(),
@@ -577,8 +581,10 @@ impl SessionStorage {
             app_keys: RefCell::default(),
             identity_labels: RefCell::default(),
             repaired_seconds: std::cell::Cell::new(0),
+            had_data: false,
         };
         storage.apply_pragmas(check)?;
+        storage.had_data = storage.schema_version()? > 0;
         storage.migrate()?;
         storage.load_names("site_name", &storage.site_names)?;
         storage.load_names("app_name", &storage.app_names)?;
@@ -845,11 +851,12 @@ impl SessionStorage {
         self.failure.take();
     }
 
+    fn schema_version(&self) -> Result<i32, String> {
+        self.conn.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(|error| error.to_string())
+    }
+
     fn migrate(&self) -> Result<(), String> {
-        let version: i32 = self
-            .conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(|error| error.to_string())?;
+        let version = self.schema_version()?;
         let has_sessions = || self.conn
             .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'session'", [], |row| row.get::<_, i64>(0))
             .map(|count| count > 0)
@@ -1018,6 +1025,18 @@ impl SessionStorage {
     fn setting(&self, key: &str) -> Result<Option<String>, String> {
         self.conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |row| row.get(0))
             .optional().map_err(|error| error.to_string())
+    }
+
+    /// Notes which version runs, and says whether this is its first start over an older one's
+    /// data. Versions from before this was noted count as older. A failure is a no: said yes
+    /// without being noted, it would be yes at every start.
+    pub fn first_start_after_update(&self, version: &str) -> bool {
+        match self.setting(LAST_VERSION_KEY) {
+            Ok(last) if last.as_deref() != Some(version) => {
+                self.set_setting(LAST_VERSION_KEY, version).is_ok() && (last.is_some() || self.had_data)
+            }
+            _ => false,
+        }
     }
 
     /// A saved value kept as JSON. One that can't be read is an error once: it moves to
@@ -3733,6 +3752,30 @@ mod tests {
             .expect("insert");
         storage.close_session(id, "2020-01-06T12:10:00Z", "stopped", 600).expect("close");
         assert!(storage.get_trends().expect("trends").has_earlier);
+    }
+
+    #[test]
+    fn only_the_first_start_of_a_new_version_follows_an_update() {
+        let path = std::env::temp_dir().join(format!("supervisor-last-version-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let start = |version: &str| SessionStorage::open(&path).unwrap().0.first_start_after_update(version);
+        assert!(!start("1.1.0"), "a first install");
+        assert!(!start("1.1.0"), "its next start");
+        assert!(start("1.2.0"), "an update");
+        assert!(!start("1.2.0"), "the start after that");
+
+        // The published version notes nothing.
+        SessionStorage::open(&path).unwrap().0.conn
+            .execute("DELETE FROM setting WHERE key = ?1", [LAST_VERSION_KEY]).unwrap();
+        assert!(start("1.2.0"), "an update from it");
+        assert!(!start("1.2.0"));
+
+        // It can't be noted: not an update, or every start would be one.
+        let (storage, _) = SessionStorage::open(&path).unwrap();
+        storage.conn.execute_batch("PRAGMA query_only = ON").unwrap();
+        assert!(!storage.first_start_after_update("1.3.0"));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
