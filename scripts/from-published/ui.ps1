@@ -2,12 +2,13 @@
 # published build has no automation hook, and WebView2 ignores a debugging port on the runner.
 #   ui.ps1 PID tree
 #   ui.ps1 PID press NAME        the last control of that name (a dialog's comes after the page's)
+#   ui.ps1 PID click NAME        with the mouse, as a hand would
 #   ui.ps1 PID type NAME TEXT
 #   ui.ps1 PID front             brings its window to the front
 param([int]$Id, [string]$Verb, [string]$Name, [string]$Text)
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 $A = [Windows.Automation.AutomationElement]
 $S = [Windows.Automation.TreeScope]
 $mine = New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty, $Id)
@@ -40,6 +41,11 @@ if ($Verb -eq "press") {
   Write-Output ("cannot press a " + $e.Current.ControlType.ProgrammaticName); exit 4
 }
 $e.SetFocus(); Start-Sleep -Milliseconds 300
+if ($Verb -eq "click") {
+  Add-Type -Namespace Win -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);'
+  $p = $e.GetClickablePoint(); [Windows.Forms.Cursor]::Position = New-Object Drawing.Point([int]$p.X, [int]$p.Y); Start-Sleep -Milliseconds 200
+  [Win.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [Win.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); "clicked at $p"; exit 0
+}
 if ($Verb -eq "type") {
   $p = Get-Pattern $e ([Windows.Automation.ValuePattern]); $p.SetValue($Text); "now '" + $p.Current.Value + "'"; exit 0
 }

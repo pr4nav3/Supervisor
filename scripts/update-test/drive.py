@@ -7,7 +7,8 @@ file with its good signature. Then the good update, in the same running app: onl
 differs. OUT gets log.txt, results.json, pictures and the app's own log.
 """
 import base64, hashlib, json, os, pathlib, plistlib, shutil, subprocess, sys, threading, time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import ThreadingTCPServer  # HTTPServer looks its own name up, which raises a dialog on a Mac
 
 if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
     sys.exit("only on a GitHub-hosted machine")
@@ -135,6 +136,29 @@ def open_settings():
         return !!document.querySelector('[data-action="check-app-update"], [data-action="install-app-update"]')"""), 60)
 
 
+
+def front():
+    """The app in front, as the system says."""
+    if WINDOWS:
+        return shell("Add-Type -Namespace Win -Name Front -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint p);';"
+                     "$p = 0; [void][Win.Front]::GetWindowThreadProcessId([Win.Front]::GetForegroundWindow(), [ref]$p); $g = Get-Process -Id $p; \"$($g.ProcessName) $($g.MainWindowTitle)\"").strip()
+    return subprocess.run("lsappinfo info -only name $(lsappinfo front)", shell=True, capture_output=True, text=True).stdout.strip()
+
+
+def click(name):
+    """A real click of the mouse on a button, for what the system allows only after one."""
+    ui = pathlib.Path(__file__).resolve().parents[1] / "from-published"
+    pid = str(min(running()))
+    if WINDOWS:
+        command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ui / "ui.ps1"), pid, "click", name]
+    else:
+        tool = out.parent / "ui"
+        subprocess.run(["clang", "-O", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices", "-o", str(tool), str(ui / "ui.m")], check=True)
+        command = [str(tool), pid, "click", name]
+    answer = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    log("click", name, "->", answer.stdout.strip(), answer.stderr.strip()[:300])
+    return answer.returncode == 0
+
 started = []
 
 
@@ -225,7 +249,7 @@ def main():
         old, = (built / "old").glob("*.app")
         subprocess.run(["ditto", str(old), str(APP)], check=True)
     check("the older version is installed", version() == "1.0.0" and WORKER.read_text() == "1.0.0", version())
-    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 8779), Feed).serve_forever, daemon=True).start()
+    threading.Thread(target=ThreadingTCPServer(("127.0.0.1", 8779), Feed).serve_forever, daemon=True).start()
     serve(entry["signature"], package)
 
     launch()
@@ -248,7 +272,10 @@ def main():
     log("---- the good update")
     serve(entry["signature"], package)
     requests, pressed = len(asked), time.time()
-    press("install-app-update")
+    clicked = click("Update and restart")
+    log("in front after the click:", front())
+    if not clicked:
+        press("install-app-update")
     gone = wait("the old app gone", lambda: not first & running(), 180)
     check("the old app closed by itself", gone, f"{time.time() - pressed:.0f} s after the press")
     check("the update was downloaded", any(path != "/latest.json" for path in asked[requests:]), asked[requests:])
@@ -256,6 +283,9 @@ def main():
     check("1.0.1 is what is installed", version() == "1.0.1", version())
     check("the files beside the program are the newer ones", WORKER.read_text() == "1.0.1", WORKER.read_text())
     check("the newer version started by itself", wait("it", running, 90), running())
+    for second in range(12):
+        log("in front:", front(), "| running:", running(), "| installer:", installers())
+        time.sleep(1)
     if WINDOWS:
         check("the installer finished", wait("no installer", lambda: not installers(), 90), installers())
         shown = shell(f"(Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | Where-Object DisplayName -eq '{NAME}').DisplayVersion").strip()

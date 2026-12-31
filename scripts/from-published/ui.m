@@ -2,6 +2,7 @@
 // build has no automation hook, and a Mac's webview has no debugging port.
 //   ui PID tree
 //   ui PID press NAME        the last control of that name (a dialog's comes after the page's)
+//   ui PID click NAME        with the mouse, as a hand would
 //   ui PID type NAME TEXT    focuses it, selects what is there, types
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -75,6 +76,28 @@ int main(int count, char **arguments) {
             return error ? 4 : 0;
         }
         [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:0];
+        if ([verb isEqual:@"click"]) {  // with the mouse, as a hand would
+            AXUIElementPerformAction(found, CFSTR("AXScrollToVisible"));
+            usleep(500000);
+            CGPoint at = CGPointZero;
+            CGSize size = CGSizeZero;
+            id place = get(last, @"AXPosition"), room = get(last, @"AXSize");
+            if (!place || !room) return 7;
+            AXValueGetValue((__bridge AXValueRef)place, kAXValueCGPointType, &at);
+            AXValueGetValue((__bridge AXValueRef)room, kAXValueCGSizeType, &size);
+            at.x += size.width / 2;
+            at.y += size.height / 2;
+            CGEventType steps[] = {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp};
+            for (int step = 0; step < 3; step++) {
+                CGEventRef event = CGEventCreateMouseEvent(NULL, steps[step], at, kCGMouseButtonLeft);
+                if (step) CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
+                CGEventPost(kCGHIDEventTap, event);
+                CFRelease(event);
+                usleep(80000);
+            }
+            printf("clicked at %.0f, %.0f\n", at.x, at.y);
+            return 0;
+        }
         usleep(300000);
         AXUIElementSetAttributeValue(found, kAXFocusedAttribute, kCFBooleanTrue);
         usleep(300000);
