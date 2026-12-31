@@ -1,9 +1,7 @@
 # Testing branch only, never merged: with the hand of cards' fix, is a freshly loaded page where today's page
 # puts itself once it has come to rest and been resized?
 name: site-fan
-on:
-  push:
-    branches: [test-site-pictures]
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:

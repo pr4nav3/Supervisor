@@ -1,0 +1,54 @@
+# Testing branch only, never merged: the real address, opened once per size and theme in three engines.
+name: site-live
+on:
+  push:
+    branches: [test-site-pictures]
+permissions:
+  contents: read
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 0c760ade86afef8e9296fb0567800c1f0b63b6e6
+      - name: Every file of the site is served, and is the one in main
+        run: |
+          cd website; bad=0
+          for f in $(git ls-files | grep -v -e '^\.nojekyll$' -e '^CNAME$'); do
+            c=$(curl -sS -o /tmp/f -w '%{http_code} %{content_type}' "https://supervisorfocus.com/$f"); if cmp -s "$f" /tmp/f; then echo "same $c $f"; else echo "DIFFERENT $c $f"; bad=1; fi
+          done; exit $bad
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit, firefox]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: scripts/site-compare
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Playwright and a silent speaker, for this machine only
+        run: |
+          echo '{"private":true}' > package.json
+          npm i playwright && npx playwright install --with-deps ${{ matrix.engine }}
+          pip install pillow || pip install --break-system-packages pillow
+          sudo apt-get install -y pulseaudio pulseaudio-utils && pulseaudio --start --exit-idle-time=-1 && pactl load-module module-null-sink sink_name=quiet && pactl set-default-sink quiet
+      - run: node live.mjs
+      - name: Pictures side by side
+        if: ${{ !cancelled() }}
+        run: python sheet.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: live-${{ matrix.engine }}
+          path: scripts/site-compare/pictures/
