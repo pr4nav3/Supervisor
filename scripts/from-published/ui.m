@@ -55,6 +55,30 @@ int main(int count, char **arguments) {
             }
             return 8;
         }
+        if ([verb isEqual:@"windows"]) {  // ui 0 windows: every window on screen, front to back, with its place
+            NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+            for (NSDictionary *window in windows) {
+                CGRect at = CGRectZero;
+                CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &at);
+                printf("%s #%d layer %d: %.0f,%.0f %.0fx%.0f\n", [window[(id)kCGWindowOwnerName] UTF8String], [window[(id)kCGWindowNumber] intValue],
+                       [window[(id)kCGWindowLayer] intValue], at.origin.x, at.origin.y, at.size.width, at.size.height);
+            }
+            NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+            printf("in front: %s\n", front.localizedName.UTF8String);
+            return 0;
+        }
+        if ([verb isEqual:@"screen"]) {  // ui 0 screen X Y: a click at a place on the screen
+            CGPoint at = CGPointMake(name.doubleValue, text.doubleValue);
+            CGEventType steps[] = {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp};
+            for (int step = 0; step < 3; step++) {
+                CGEventRef event = CGEventCreateMouseEvent(NULL, steps[step], at, kCGMouseButtonLeft);
+                if (step) CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
+                CGEventPost(kCGHIDEventTap, event);
+                CFRelease(event);
+                usleep(80000);
+            }
+            return 0;
+        }
         if (!AXIsProcessTrusted()) { printf("not trusted for Accessibility\n"); return 6; }
         if ([verb isEqual:@"at"]) {  // ui PID at X Y HEIGHT: the mouse, at a place in the page, which is HEIGHT high
             // The page's own window.screenX and outerHeight are 0 in this webview; the window says where it is.
