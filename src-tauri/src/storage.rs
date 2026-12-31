@@ -400,7 +400,6 @@ pub struct SessionReport {
     pub phone_seconds: u64,
     pub nudge_count: u64,
     pub longest_stretch_seconds: u64,
-    pub median_stretch_seconds: u64,
     pub spans: Vec<ReportSpan>,
     /// Time per app/site, grouped like the timeline: Distractions, Work, Away.
     pub apps: Vec<RecapApp>,
@@ -1348,7 +1347,6 @@ impl SessionStorage {
 
         let stretches = focused_stretches(&spans);
         let longest_stretch_seconds = stretches.iter().copied().max().unwrap_or(0);
-        let median_stretch_seconds = median(&stretches);
 
         self.conn
             .execute(
@@ -1357,15 +1355,13 @@ impl SessionStorage {
                     idle_seconds = ?2,
                     nudge_count = ?3,
                     longest_stretch_seconds = ?4,
-                    median_stretch_seconds = ?5,
-                    phone_seconds = ?6
-                 WHERE id = ?7",
+                    phone_seconds = ?5
+                 WHERE id = ?6",
                 params![
                     focused_seconds,
                     idle_seconds,
                     nudge_count,
                     longest_stretch_seconds,
-                    median_stretch_seconds,
                     phone_seconds,
                     session_id
                 ],
@@ -1421,7 +1417,7 @@ impl SessionStorage {
             .query_row(
                 "SELECT goal, strictness, started_at, ended_reason,
                         focused_seconds, idle_seconds, phone_seconds,
-                        nudge_count, longest_stretch_seconds, median_stretch_seconds
+                        nudge_count, longest_stretch_seconds
                  FROM session WHERE id = ?1",
                 [id],
                 |row| {
@@ -1435,7 +1431,6 @@ impl SessionStorage {
                         row.get::<_, i64>(6)?,
                         row.get::<_, i64>(7)?,
                         row.get::<_, i64>(8)?,
-                        row.get::<_, i64>(9)?,
                     ))
                 },
             )
@@ -1451,7 +1446,6 @@ impl SessionStorage {
             phone_seconds,
             nudge_count,
             longest_stretch_seconds,
-            median_stretch_seconds,
         ) = row;
 
         let duration_seconds = self.session_duration_seconds(id)?;
@@ -1477,7 +1471,6 @@ impl SessionStorage {
             phone_seconds: phone_seconds as u64,
             nudge_count: nudge_count as u64,
             longest_stretch_seconds: longest_stretch_seconds as u64,
-            median_stretch_seconds: median_stretch_seconds as u64,
             spans,
             apps,
             events,
@@ -2608,7 +2601,6 @@ mod tests {
         assert_eq!(report.seconds_in(DISTRACTED), 120);
         assert_eq!(report.nudge_count, 1);
         assert_eq!(report.longest_stretch_seconds, 300);
-        assert_eq!(report.median_stretch_seconds, 240);
         assert_eq!(report.focus_percent, 80);
     }
 
@@ -3431,7 +3423,6 @@ mod tests {
         storage.close_session(id, "2026-09-22T13:00:00Z", "completed", 3000).unwrap();
         let report = storage.get_session_report(id).unwrap();
         assert_eq!(report.longest_stretch_seconds, 1500, "a break ends a stretch");
-        assert_eq!(report.median_stretch_seconds, 1500);
         assert!(report.spans[1].after_pause && !report.spans[0].after_pause);
     }
 

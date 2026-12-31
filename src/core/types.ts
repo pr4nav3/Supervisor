@@ -176,7 +176,6 @@ export interface SessionReport {
   phone_seconds: number;
   nudge_count: number;
   longest_stretch_seconds: number;
-  median_stretch_seconds: number;
   spans: ReportSpan[];
   apps: RecapApp[];
   events: ReportEvent[];
