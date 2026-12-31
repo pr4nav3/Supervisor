@@ -1365,9 +1365,9 @@ test("the engine popup names the size on disk once all of it is counted", async 
     const before = state.settingsView;
     state.setActiveTab("settings");
     state.setSettingsView("voice");
-    voice.setVoiceDialog("model-info");
+    await voice.voiceAction("open-model-info");
     const html = voice.renderVoiceDialogs();
-    voice.setVoiceDialog(null);
+    await voice.voiceAction("close-model-info");
     state.setSettingsView(before);
     return html;
   };
