@@ -2173,6 +2173,11 @@ def run(mac, names):
     return 0 if counts["passed"] and not counts["failed"] and not counts["broken"] else 1
 
 
+# All of them in two drives of about an hour, so a Mac that is lost costs half.
+CUT = list(SCENARIOS).index("held_clicks")
+HALVES = {"first-half": list(SCENARIOS)[:CUT], "second-half": list(SCENARIOS)[CUT:]}
+
+
 def main():
     grant.refuse_unless_disposable()
     app, out, mode, *names = sys.argv[1:]
@@ -2182,6 +2187,8 @@ def main():
     mac.granted = mode == "granted"
     if mac.granted:
         grant.grant(str(mac.app), "Accessibility")
+    if len(names) == 1:
+        names = HALVES.get(names[0], names)
     code = run(mac, names or (SCENARIOS if mac.granted else MISSING))
     if mac.pid():
         mac.stop()
