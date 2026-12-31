@@ -98,7 +98,7 @@
   /* ---- the fan: the front card says its line, then goes to the back of the hand ---- */
   var FANL = { Gentle: "Come on back, you were doing well.", Mom: "Close it, or you're grounded. Don't test me.", "Gen Z": "Bro, lock in.", Stern: "You're wasting your own time. Back to it." };
   var first = document.querySelector(".first");
-  var fcards = Array.from(document.querySelectorAll(".fcard")), fanOrder = [0, 1, 2, 3], fanTimer = null, fanBox = $("fan"), held = false, pressed = null;
+  var fcards = Array.from(document.querySelectorAll(".fcard")), fanOrder = [0, 1, 2, 3], fanTimer = null, fanBox = $("fan"), held = false;
   fcards.forEach(function (c, i) {
     drawWave(c.querySelector(".wave"), c.dataset.tone);
     setWords(c.querySelector(".quote"), "\u201c" + FANL[c.dataset.tone] + "\u201d");
@@ -128,15 +128,17 @@
   function runFan() { clearInterval(fanTimer); if (!reduce) fanTimer = setInterval(function () { if (!audio && !held && first.classList.contains("in")) fanNext(); }, 3800); }
   /* a hidden tab gets no frames, so the hand waits for it to come back */
   document.addEventListener("visibilitychange", function () { if (document.hidden) clearInterval(fanTimer); else runFan(); });
-  /* the hand holds still while a mouse is over it, and a press starts its count again, so a card doesn't leave as it is pressed */
-  fanBox.addEventListener("pointerenter", function (e) { held = e.pointerType === "mouse"; });
-  fanBox.addEventListener("pointerleave", function () { held = false; });
-  fanBox.addEventListener("pointerdown", function (e) { pressed = e; runFan(); });
   /* a card that slips away between press and release, as the hand changes, still gets the click */
-  fanBox.addEventListener("click", function (e) {
+  var pressed = null;
+  document.addEventListener("pointerdown", function (e) { pressed = e; }, true);
+  document.addEventListener("click", function (e) {
     var p = pressed, c = p && p.target.closest(".fcard"); pressed = null;
     if (c && !c.contains(e.target) && Math.hypot(e.clientX - p.clientX, e.clientY - p.clientY) < 8) { e.stopPropagation(); c.click(); }
   }, true);
+  /* the hand holds still while a mouse is over it, and a press starts its count again */
+  fanBox.addEventListener("pointerenter", function (e) { held = e.pointerType === "mouse"; });
+  fanBox.addEventListener("pointerleave", function () { held = false; });
+  fanBox.addEventListener("pointerdown", runFan);
   layoutFan(); runFan();
 
   /* ---- 2 · the demo ---- */

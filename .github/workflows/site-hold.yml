@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         engine: [chromium, webkit, firefox]
+        part: [slip, held]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -19,6 +20,7 @@ jobs:
         working-directory: scripts/site-compare
     env:
       ENGINE: ${{ matrix.engine }}
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -33,11 +35,11 @@ jobs:
           pip install pillow || pip install --break-system-packages pillow
           sudo apt-get install -y pulseaudio pulseaudio-utils && pulseaudio --start --exit-idle-time=-1 && pactl load-module module-null-sink sink_name=quiet && pactl set-default-sink quiet
       - run: |
-          for s in now:0c760ad held:0c760ad; do (cd ../.. && git archive ${s#*:} website) | tar x && mv website ${s%:*}; done
-          cp hold-site.js held/site.js; diff now/site.js held/site.js || true
+          for s in now:0c760ad slip:0c760ad held:0c760ad; do (cd ../.. && git archive ${s#*:} website) | tar x && mv website ${s%:*}; done
+          cp slip-site.js slip/site.js; cp hold-site.js held/site.js; diff now/site.js $PART/site.js || true
           node hold.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
         with:
-          name: hold-${{ matrix.engine }}
+          name: hold-${{ matrix.engine }}-${{ matrix.part }}
           path: scripts/site-compare/pictures/
