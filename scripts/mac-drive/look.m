@@ -403,10 +403,14 @@ int main(int argc, const char **argv) {
         } else if ([job isEqual:@"drag"] && argc > 5) {
             CGPoint from = CGPointMake(args[2].doubleValue, args[3].doubleValue), to = CGPointMake(args[4].doubleValue, args[5].doubleValue);
             mouse(kCGEventMouseMoved, from);
+            NSPoint began = NSEvent.mouseLocation;
             mouse(kCGEventLeftMouseDown, from);
             for (int part = 1; part <= 10; part++)
                 mouse(kCGEventLeftMouseDragged, CGPointMake(from.x + (to.x - from.x) * part / 10, from.y + (to.y - from.y) * part / 10));
             mouse(kCGEventLeftMouseUp, to);
+            // Where the pointer really was, from the top as windows are counted.
+            NSPoint ended = NSEvent.mouseLocation;
+            say(@{@"from": @[@(began.x), @(-began.y)], @"to": @[@(ended.x), @(-ended.y)]});
         } else if (([job isEqual:@"click"] || [job isEqual:@"move"]) && argc > 3) {
             CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
             mouse(kCGEventMouseMoved, at);
