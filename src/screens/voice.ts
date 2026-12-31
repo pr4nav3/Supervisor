@@ -313,11 +313,12 @@ function renderVoiceHelpModal(): string {
 
 function renderModelInfoModal(): string {
   const model = voiceBackend?.model;
+  const program = voiceBackend?.runtime.installed_bytes;
   const installed = modelInstalled();
   const busy = voiceBusy !== null || ["checking", "downloading", "cancelling"].includes(voiceDownload?.phase ?? "");
   return modal("voice-popup", "model-info-title", `
         ${modalHead("voice-info-head", "model-info-title", "Voice engine", installed ? "Installed" : "Not installed", "close-model-info")}
-        ${installed && model ? `<p>Takes up ${escapeHtml(formatBytes(model.installed_bytes))} on disk.</p>` : ""}
+        ${installed && model && program ? `<p>Takes up ${escapeHtml(formatBytes(model.installed_bytes + program))} on disk.</p>` : ""}
         <p>${
           installed && voiceDownload?.phase === "complete" && voiceDownload.up_to_date
             ? "Up to date: nothing to download. It only runs while lines are being generated."
