@@ -1,0 +1,64 @@
+# TESTING BRANCH ONLY, never for main. The real app under a test name, used by hand on hosted Windows.
+name: windows-pass
+on:
+  push:
+    branches: [test-windows-pass]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    outputs:
+      jobs: ${{ steps.jobs.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - id: jobs
+        env: { MESSAGE: "${{ github.event.head_commit.message }}" }
+        run: |
+          python -m py_compile scripts/windows-pass/*.py
+          # The jobs to run stand in the message as [a b c]; none means all.
+          python - <<'P' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          named = re.search(r"\[([a-z ]+)\]", os.environ["MESSAGE"])
+          print("jobs=" + json.dumps(named[1].split() if named else ["sessions", "timer", "quit", "lines", "pomodoro", "rounds", "browser"]))
+          P
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: built
+        with:
+          path: built
+          key: windows-pass-${{ hashFiles('src/**', 'src-tauri/src/**', 'scripts/windows-pass/build.py') }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: steps.built.outputs.cache-hit != 'true'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.built.outputs.cache-hit != 'true'
+        with: { workspaces: src-tauri }
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: npm ci && python scripts/windows-pass/build.py built
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: built, path: built, retention-days: 3 }
+  drive:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix: { job: "${{ fromJSON(needs.build.outputs.jobs) }}" }
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: built, path: built }
+      - run: pip install -q pillow
+      - run: python scripts/windows-pass/drive.py ${{ matrix.job }} "$env:RUNNER_TEMP/out" built
+        env: { PYTHONUTF8: "1" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: "pass-${{ matrix.job }}", path: "${{ runner.temp }}/out", retention-days: 14 }

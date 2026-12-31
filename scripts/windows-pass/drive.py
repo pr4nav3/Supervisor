@@ -1,0 +1,1032 @@
+"""TESTING BRANCH ONLY.   python drive.py JOB OUT BUILT"""
+import random
+from person import *
+
+BUILT = pathlib.Path(sys.argv[3]).resolve()
+JOB = sys.argv[1]
+
+
+def install(version):
+    subprocess.run([str(BUILT / f"setup-{version}.exe"), "/S"], check=True, timeout=180)
+    wait("the program", lambda: EXE.exists(), 60)
+    log("installed", version, "->", shell(f"(Get-Item '{EXE}').VersionInfo.ProductVersion"))
+
+
+def big_screen():
+    """A hosted machine's screen is 1024 x 768, smaller than the app's own window."""
+    class Mode(ctypes.Structure):
+        _fields_ = [("name", w.WCHAR * 32), ("spec", w.WORD), ("driver", w.WORD), ("size", w.WORD), ("extra", w.WORD), ("fields", w.DWORD),
+                    ("a", w.BYTE * 16), ("b", w.SHORT * 5), ("form", w.WCHAR * 32), ("logpixels", w.WORD), ("bits", w.DWORD),
+                    ("width", w.DWORD), ("height", w.DWORD), ("flags", w.DWORD), ("hz", w.DWORD), ("rest", w.DWORD * 8)]
+    mode = Mode(size=ctypes.sizeof(Mode))
+    u.EnumDisplaySettingsW(None, -1, ctypes.byref(mode))
+    before = (mode.width, mode.height)
+    mode.width, mode.height, mode.fields = 1920, 1080, 0x180000
+    answer = u.ChangeDisplaySettingsW(ctypes.byref(mode), 0)
+    log("screen", before, "->", (u.GetSystemMetrics(0), u.GetSystemMetrics(1)), "answer", answer)
+
+
+others = {}
+
+
+def notepad():
+    """Notepad in front (one window kept for the whole run)."""
+    hwnd = others.get("notepad")
+    if not hwnd or not u.IsWindowVisible(hwnd):
+        process = subprocess.Popen(["notepad.exe"])
+        hwnd = wait("Notepad", lambda: next((h for h in windows() if u.IsWindowVisible(h) and program(owner(h)).lower().endswith("notepad.exe") and title(h)), None), 20)
+        others["notepad"] = hwnd
+        u.SetWindowPos(hwnd, None, 60, 560, 620, 420, 4)
+    bring(hwnd)
+    return hwnd
+
+
+def work():
+    """A window that is work: a plain Explorer window."""
+    hwnd = others.get("work")
+    if not hwnd or not u.IsWindowVisible(hwnd):
+        subprocess.Popen(["explorer.exe", "C:\\Windows\\Fonts\\..\\Media"])
+        hwnd = wait("Explorer", lambda: next((h for h in windows() if u.IsWindowVisible(h) and "Media" in title(h)), None), 25)
+        others["work"] = hwnd
+        u.SetWindowPos(hwnd, None, 60, 60, 620, 420, 4)
+    bring(hwnd)
+    return hwnd
+
+
+def tab(name):
+    click(f'[data-tab="{name}"]')
+    time.sleep(0.3)
+
+
+def skip_first_run():
+    if wait("Getting started", lambda: there('[data-action="first-run-skip"]'), 6):
+        picture("getting-started")
+        click('[data-action="first-run-skip"]')
+        time.sleep(0.4)
+        check("Getting started skipped", not there('[data-action="first-run-skip"]'))
+
+
+def strict():
+    tab("settings")
+    click("#default-strictness")
+    time.sleep(0.5)
+    key("end")
+    key("enter")
+    time.sleep(0.6)
+    check("Strictness set to strict with the keyboard", now()["settings"]["default_strictness"] == "strict", now()["settings"]["default_strictness"])
+
+
+def add_app(name, double=False):
+    tab("settings")
+    click('[data-rule-action="add"]')
+    time.sleep(0.3)
+    type_text(name)
+    click('form.rule-editor button[type="submit"]', times=2 if double else 1)
+    ok = wait(f"{name} on the list", lambda: [rule for rule in call("get_rules") if rule["value"].lower() == name.lower()], 5)
+    check(f"{name} added to the distractions once", ok and len(ok) == 1 and not there("form.rule-editor"), ok)
+
+
+def begin(goal, how="click", times=1, minutes=None):
+    """From wherever the app is to a running session, by hand. Answers when it was asked for."""
+    if there('[data-action="close-session-over"]'):
+        click('[data-action="close-session-over"]')
+        time.sleep(0.5)
+    if there('[data-action="review-later"]'):
+        click('[data-action="review-later"]')
+        time.sleep(0.3)
+    if not there('[data-action="open-preflight"]'):
+        tab("session")
+    click('[data-action="open-preflight"]')
+    wait("the goal box", lambda: there("#preflight-goal"), 5)
+    key("ctrl", "a")
+    type_text(goal)
+    if minutes:
+        click("#preflight-duration")
+        key("home")
+        for _ in range((minutes - 15) // 5):
+            key("up")
+    at = time.time()
+    if how == "enter":
+        for _ in range(times):
+            key("enter")
+    else:
+        click('[data-action="confirm-start-session"]', times=times)
+    session = wait("the session", current, 8)
+    check(f"the session began: {goal}", session and session["goal"] == goal, session and session["goal"])
+    return at
+
+
+def timer_up(seconds=4):
+    return wait("the timer window", lambda: seen(window(TIMER)), seconds, 0.05)
+
+
+def card(seconds, moment=False):
+    """The reminder card in the middle of the screen; answers with its words."""
+    kind = ".moment-title" if moment else ".interrupt-alert h2"
+    def up():
+        hwnd = window(TIMER)
+        return seen(hwnd) and there(kind, timer=True) and text(timer=True)
+    return wait("the card", up, seconds, 0.2)
+
+
+def card_gone(seconds=3):
+    return wait("the card to go", lambda: not there(".overlay-interrupt", timer=True), seconds, 0.1)
+
+
+def end_from(where="main", times=1):
+    if where == "timer":
+        click('[data-action="stop"]', timer=True, times=times)
+    else:
+        tab("session")
+        click('[data-action="stop"]', times=times)
+    at = time.time()
+    ended = wait("the session to end", lambda: current() is None, 6)
+    check(f"the session ended from the {where}", ended)
+    return at
+
+
+def report_of(goal, wall=None, nudges=None):
+    """The report opens by itself; its words on the page against its numbers."""
+    opened = wait("the report", lambda: there('[data-action="ask-delete-session"]') or there('[data-action="close-session-over"]'), 10)
+    time.sleep(0.6)
+    if there('[data-action="close-session-over"]'):
+        picture("session-done")
+        check(f"the Session done card names it: {goal}", goal in text(".session-over-card"), text(".session-over-card")[:200])
+        click('[data-action="close-session-over"]')
+        time.sleep(0.8)
+    check(f"the report opened by itself: {goal}", opened and there('[data-action="ask-delete-session"]'))
+    if there('[data-action="review-later"]'):
+        picture("review")
+        log("the review asks about:", text(".review-panel").replace("\n", " / ")[:400])
+        click('[data-action="review-later"]')
+        time.sleep(0.4)
+    newest = call("get_history")[0]
+    check(f"the newest in History is it: {goal}", newest["goal"] == goal, newest["goal"])
+    picture("report")
+    log("the report's page:", text("main, .app-shell").replace("\n", " / ")[:700])
+    adds_up(call("get_session_report", id=newest["id"]), goal, wall, nudges)
+    return newest["id"]
+
+
+def whole_history(where):
+    """Week, month and days against the sessions themselves."""
+    sessions = call("get_history")
+    copy = stored()
+    rows = [dict(row) for row in copy.execute("SELECT * FROM session ORDER BY id")]
+    open_ones = [row["id"] for row in rows if not row.get("ended_at")]
+    check(f"no session left open in History: {where}", not open_ones, open_ones)
+    trends = call("get_trends")
+    days, listed = sum(day["focus_seconds"] for day in trends["daily_focus"]), sum(item["focus_seconds"] for item in sessions)
+    check(f"the days add up to the sessions: {where}", abs(days - listed) <= len(sessions), f"{days} and {listed} over {len(sessions)}")
+    week = sum(item["focus_seconds"] for item in trends["weeks"])
+    check(f"the weeks add up to the sessions: {where}", abs(week - listed) <= len(sessions), f"{week} and {listed}")
+
+
+# --- jobs ------------------------------------------------------------------------------------
+@step
+def card_across_redraws(rounds):
+    """The card's button held down while the page redraws under it, at ten different moments of the
+    one-second poll, then double clicks, then dragged off."""
+    seen_cards = 0
+    missed = []
+    for turn in range(rounds):
+        notepad()
+        words = card(45 if turn == 0 else 100)
+        if not words:
+            check(f"card {turn + 1} came", False)
+            picture("no-card")
+            work()
+            time.sleep(2)
+            continue
+        seen_cards += 1
+        if turn < 2:
+            picture(f"card-{turn + 1}")
+            log("card says:", words.replace("\n", " / "))
+        way = ["held 1.6 s", "quick", "double", "held 0.4 s", "held 3 s", "dragged off, then pressed"][turn % 6]
+        spot = place('[data-action="dismiss-distraction"]', timer=True)
+        cover = uncovered(spot[0], spot[1], spot[3])
+        check(f"card {turn + 1} is on top", not cover, cover)
+        time.sleep(turn * 0.13 % 1)
+        if way == "dragged off, then pressed":
+            move(spot[0], spot[1]); button(True); time.sleep(0.5); move(spot[0], spot[1] - 150); time.sleep(0.7); button(False); time.sleep(0.4)
+            check("dragged off the button, the card stays", there(".overlay-interrupt", timer=True))
+            click_at(spot[0], spot[1])
+        else:
+            click_at(spot[0], spot[1], times=2 if way == "double" else 1, hold={"held 1.6 s": 1.6, "held 0.4 s": 0.4, "held 3 s": 3}.get(way, 0.05))
+        gone = card_gone(2.5)
+        if not gone:
+            missed.append((turn + 1, way))
+            picture(f"card-stayed-{turn + 1}")
+            click('[data-action="dismiss-distraction"]', timer=True)
+        kept = front()
+        check(f"card {turn + 1}, {way}: closed, keyboard still in Notepad", gone and "notepad" in kept.lower(), kept)
+        time.sleep(0.6)
+        check(f"card {turn + 1}: the timer is back in its corner", seen(window(TIMER)) and there(".overlay-actions", timer=True), rect(window(TIMER)))
+        work()
+        time.sleep(3)
+    log("cards seen", seen_cards, "not answered at the first press:", missed)
+    return seen_cards
+
+
+@step
+def timer_buttons(rounds):
+    """Pause, Resume, More on the timer: held across redraws, doubled, at random moments."""
+    random.seed(4)
+    wrong = []
+    for turn in range(rounds):
+        want = "paused" if current()["status"] != "paused" else "active"
+        hold = random.choice([0.03, 0.05, 0.3, 1.2, 1.7])
+        time.sleep(random.random())
+        click('[data-action="pause"], [data-action="resume"]', timer=True, hold=hold)
+        if not wait(want, lambda: current()["status"] == want, 2, 0.1, quiet=True):
+            wrong.append((turn, want, hold))
+    check(f"Pause and Resume answered every press, {rounds} times", not wrong, wrong)
+    if current()["status"] == "paused":
+        click('[data-action="resume"]', timer=True)
+    before = current()["status"]
+    click('[data-action="pause"], [data-action="resume"]', timer=True, times=2, gap=0.12)
+    time.sleep(1)
+    log("a double click on Pause leaves it", current()["status"], "from", before)
+    check("the page agrees with the session after a double click on Pause",
+          (current()["status"] == "paused") == there('[data-action="resume"]', timer=True), current()["status"])
+    if current()["status"] == "paused":
+        click('[data-action="resume"]', timer=True)
+    for _ in range(6):
+        click('[data-action="toggle-overlay-more"]', timer=True, hold=random.choice([0.05, 1.3]))
+        time.sleep(0.25)
+    check("More pressed six times is closed again", not there(".overlay-more-body", timer=True))
+    click('[data-action="toggle-overlay-more"]', timer=True)
+    time.sleep(0.5)
+    picture("timer-more")
+    height = rect(window(TIMER))
+    shell_height = js("return document.querySelector('.overlay-shell').getBoundingClientRect().height * devicePixelRatio", timer=True)
+    check("the timer window holds all of its menu", height[3] - height[1] >= shell_height, f"{height} for {shell_height}")
+
+
+def job_sessions():
+    open_app()
+    skip_first_run()
+    strict()
+    add_app("Notepad", double=True)
+    work()
+    at = begin("Write the first page", "enter", times=2)
+    check("the timer window came", timer_up())
+    picture("first-session")
+    time.sleep(3)
+    timer_buttons(12)
+    cards = card_across_redraws(12) or 0
+    nudged = current()["metrics"]["nudges"]
+    check("a reminder for each card", nudged >= cards, f"{nudged} for {cards} cards")
+    notepad()
+    check("a card is up", card(100))
+    end_from_card(nudged)
+    session_after_session()
+    odd_orders()
+    whole_history("after all sessions")
+    quit_app("sessions")
+
+
+@step
+def end_from_card(_):
+    """End session in the main window while a card is up, then start another at once."""
+    nudged = current()["metrics"]["nudges"]
+    end_from("main", times=2)
+    time.sleep(0.5)
+    check("the card went with the session", not seen(window(TIMER)))
+    report_of("Write the first page", nudges=nudged)
+
+
+@step
+def session_after_session():
+    """Four sessions back to back; each has its own card, clock and live bar."""
+    for turn in range(4):
+        goal = f"Session number {turn + 2}"
+        at = begin(goal, "click" if turn % 2 else "enter", times=2 if turn > 1 else 1)
+        check(f"the timer window is up: {goal}", timer_up())
+        time.sleep(1)
+        session = current()
+        check(f"starts from nothing: {goal}", session["elapsed_seconds"] <= 4 and session["metrics"] == {"focused_seconds": session["metrics"]["focused_seconds"], "nudges": 0} and session["metrics"]["focused_seconds"] <= 4, [session["elapsed_seconds"], session["metrics"]])
+        shown = text(timer=True)
+        check(f"the timer names it: {goal}", goal in shown, shown.replace("\n", " / "))
+        check(f"no card or menu left from before: {goal}", not there(".overlay-interrupt", timer=True) and not there(".overlay-more-body", timer=True))
+        notepad()
+        words = card(45)
+        check(f"its own card came: {goal}", words and goal in words, (words or "").replace("\n", " / "))
+        picture(f"card-of-session-{turn + 2}")
+        if turn == 0:
+            click('[data-action="dismiss-distraction"]', timer=True)
+            card_gone()
+            click('[data-action="toggle-overlay-more"]', timer=True)  # left open on purpose
+        elif turn == 1:
+            click('[data-action="allow-session"]', timer=True, times=2)
+            card_gone()
+            check("Notepad is allowed for this session once", len(current()["exceptions"]) == 1, current()["exceptions"])
+        # The others end with their card up.
+        nudged = current()["metrics"]["nudges"]
+        end = end_from("timer" if turn < 2 else "main", times=2 if turn == 1 else 1)
+        report_of(goal, end - at, nudged)
+
+
+@step
+def odd_orders():
+    """Things done in an odd order: Cancel after typing, an empty goal, Escape, Start twice, End while paused, End while muted."""
+    tab("session")
+    click('[data-action="open-preflight"]')
+    time.sleep(0.3)
+    key("ctrl", "a"); key("del")
+    click('[data-action="confirm-start-session"]')
+    time.sleep(0.5)
+    check("an empty goal starts nothing", current() is None and there("#preflight-goal"))
+    picture("empty-goal")
+    key("esc")
+    time.sleep(0.4)
+    check("Escape closes the start screen", not there("#preflight-goal"))
+    at = begin("Ended while paused")
+    time.sleep(6)
+    click('[data-action="pause"]', timer=True)
+    held = time.time()
+    time.sleep(5)
+    check("paused means the clock stands still", current()["status"] == "paused" and current()["elapsed_seconds"] <= 10, current()["elapsed_seconds"])
+    end_from("timer")
+    report_of("Ended while paused", held - at, 0)
+    at = begin("Ended while muted")
+    time.sleep(2)
+    click('[data-action="toggle-overlay-more"]', timer=True)
+    time.sleep(0.3)
+    click(".overlay-mute .toggle-field", timer=True)
+    time.sleep(0.8)
+    check("muted from the timer", current()["status"] == "snoozed", current()["status"])
+    notepad()
+    check("no card while muted", not wait("no card", lambda: there(".overlay-interrupt", timer=True), 36, quiet=True))
+    end = end_from("timer")
+    report_of("Ended while muted", end - at, 0)
+    at = begin("Over in a second")
+    click('[data-action="stop"]', timer=True) if timer_up() else None
+    wait("it to end", lambda: current() is None, 5)
+    time.sleep(2)
+    picture("over-in-a-second")
+    log("after a session of a second the page shows:", text().replace("\n", " / ")[:400])
+    check("no session runs", current() is None)
+    # Quit asked, then changed one's mind, twice.
+    begin("Nearly quit")
+    bring(window(MAIN))
+    for turn in range(2):
+        key("alt", "f4")
+        check("closing the window in a session asks first", wait("the question", lambda: there('[data-action="cancel-quit"]'), 4))
+        if turn == 0:
+            picture("quit-question")
+        key("esc") if turn else click('[data-action="cancel-quit"]')
+        time.sleep(0.5)
+        check("the session goes on after Cancel", current() is not None and not there('[data-action="cancel-quit"]'))
+    end_from("main")
+    time.sleep(1)
+
+
+def job_timer():
+    open_app()
+    skip_first_run()
+    strict()
+    add_app("Notepad")
+    work()
+    timer_off_on()
+    in_the_way()
+    second_copy()
+    whole_history("after the timer job")
+    quit_app("timer")
+
+
+def toggle_timer(want):
+    tab("settings")
+    click('.toggle-field:has(#status-window-enabled)', seconds=3)
+    ok = wait(f"the timer setting {want}", lambda: now()["settings"]["status_window_enabled"] == want, 3)
+    check(f"the timer is turned {'on' if want else 'off'} in Settings", ok)
+
+
+@step
+def timer_off_on():
+    at = begin("Timer off and on")
+    check("the timer is up", timer_up())
+    for turn in range(3):
+        toggle_timer(False)
+        check(f"turned off, it goes at once ({turn + 1})", wait("it to go", lambda: not seen(window(TIMER)), 3, 0.05))
+        toggle_timer(True)
+        check(f"turned on, it comes back ({turn + 1})", timer_up(4))
+        check(f"it holds the session ({turn + 1})", "Timer off and on" in text(timer=True))
+    picture("timer-back-on")
+    # Off: a card still comes, and goes, and the corner timer does not come after it.
+    toggle_timer(False)
+    notepad()
+    words = card(45)
+    check("with the timer off the card still comes", words)
+    picture("card-timer-off")
+    click('[data-action="dismiss-distraction"]', timer=True)
+    check("and after it no timer stays", wait("nothing to stay", lambda: not seen(window(TIMER)), 3))
+    # On again while the distraction just dismissed is still in front: it stays dismissed.
+    bring(window(MAIN))
+    toggle_timer(True)
+    time.sleep(1.5)
+    check("turned on, what was closed stays closed", seen(window(TIMER)) and there(".overlay-actions", timer=True), text(timer=True).replace("\n", " / "))
+    work(); time.sleep(3)
+    # Off while a card is up.
+    notepad()
+    check("another card", card(45))
+    toggle_timer(False)
+    time.sleep(1)
+    picture("off-while-card-up")
+    log("turned off while a card is up: window in view", seen(window(TIMER)), "| page:", text(timer=True).replace("\n", " / ")[:200])
+    toggle_timer(True)
+    time.sleep(1.5)
+    picture("on-while-card-up")
+    log("and on again:", seen(window(TIMER)), "| page:", text(timer=True).replace("\n", " / ")[:200])
+    check("on again there is a timer or its card", seen(window(TIMER)))
+    if there('[data-action="dismiss-distraction"]', timer=True):
+        click('[data-action="dismiss-distraction"]', timer=True)
+        card_gone()
+    # Pressed quickly, on-off-on-off.
+    tab("settings")
+    click('.toggle-field:has(#status-window-enabled)', times=6, gap=0.09)
+    time.sleep(2)
+    want = now()["settings"]["status_window_enabled"]
+    check("after six quick presses the window does what the switch says", seen(window(TIMER)) == want and js("return document.querySelector('#status-window-enabled').checked") == want, want)
+    if not want:
+        toggle_timer(True)
+    nudged = current()["metrics"]["nudges"]
+    end = end_from("main")
+    report_of("Timer off and on", end - at, nudged)
+    # Off before a session, turned on during it.
+    toggle_timer(False)
+    begin("Began without a timer")
+    time.sleep(3)
+    check("off, a new session brings no timer", not seen(window(TIMER)))
+    toggle_timer(True)
+    check("turned on in the session, it comes", timer_up(4))
+    end_from("timer")
+    report_of("Began without a timer")
+
+
+@step
+def in_the_way():
+    """Windows that lie over the timer and the card, a full screen window, unpinned."""
+    begin("Things in the way")
+    check("the timer is up", timer_up())
+    pad = notepad()
+    u.ShowWindow(pad, 3)
+    time.sleep(1)
+    left, top, right, bottom = rect(window(TIMER))
+    check("the timer lies over a full size window", not uncovered((left + right) / 2, top + 60, window(TIMER)))
+    words = card(45)
+    check("the card lies over a full size window", words)
+    picture("card-over-full-size")
+    # The main window brought in front while the card is up, then the card pressed.
+    bring(window(MAIN))
+    time.sleep(1.5)
+    picture("main-in-front-of-card")
+    spot = place('[data-action="dismiss-distraction"]', timer=True)
+    log("with Supervisor itself in front the card is", "there" if spot else "gone", spot and uncovered(spot[0], spot[1], spot[3]))
+    if spot:
+        click('[data-action="dismiss-distraction"]', timer=True)
+        check("the card answers with Supervisor in front", card_gone())
+    # Unpinned, other windows cover it; pinned, it is over them again.
+    work()
+    time.sleep(2)
+    click('[data-action="toggle-overlay-more"]', timer=True)
+    click('[data-action="unpin-window"]', timer=True)
+    time.sleep(1)
+    check("unpinned", not on_top(window(TIMER)) and not now()["settings"]["status_window_on_top"])
+    notepad()
+    time.sleep(1)
+    left, top, right, bottom = rect(window(TIMER))
+    log("unpinned, over it lies:", uncovered((left + right) / 2, top + 60, window(TIMER)) or "nothing")
+    words = card(45)
+    spot = place('[data-action="dismiss-distraction"]', timer=True)
+    check("unpinned, the card still comes over the window in front", words and spot and not uncovered(spot[0], spot[1], spot[3]), spot and uncovered(spot[0], spot[1], spot[3]))
+    picture("unpinned-card")
+    if spot:
+        click('[data-action="dismiss-distraction"]', timer=True)
+        card_gone()
+    u.ShowWindow(pad, 9)
+    u.SetWindowPos(pad, None, 60, 560, 620, 420, 4)
+    work()
+    time.sleep(1)
+    if not there('[data-action="pin-window"]', timer=True):
+        click('[data-action="toggle-overlay-more"]', timer=True)
+    click('[data-action="pin-window"]', timer=True)
+    time.sleep(0.8)
+    check("pinned again", on_top(window(TIMER)))
+    # The main window out of the way, and the end of a session brings it back.
+    u.ShowWindow(window(MAIN), 6)
+    time.sleep(1)
+    click('[data-action="stop"]', timer=True)
+    check("ending from the timer brings the main window back", wait("the main window", lambda: seen(window(MAIN)), 5), front())
+    report_of("Things in the way")
+
+
+@step
+def second_copy():
+    """The app opened again while it runs: from the desk, in a session, minimised, twice at once, at the quit question."""
+    def again(where, copies=1):
+        before = [row for row in running() if "supervisor.exe" in row]
+        extra = [start() for _ in range(copies)]
+        ended = wait("the second copy to end", lambda: all(one.poll() is not None for one in extra), 15)
+        time.sleep(1)
+        after = [row for row in running() if "supervisor.exe" in row]
+        check(f"a second copy ends and the first stays: {where}", ended and before == after, f"{before} -> {after}")
+        check(f"and the window comes in front: {where}", front().startswith("supervisor.exe: Supervisor"), front())
+    notepad(); again("nothing running")
+    u.ShowWindow(window(MAIN), 6); time.sleep(0.6); again("minimised")
+    begin("One is enough")
+    before = current()
+    notepad(); again("in a session")
+    check("the session is the same one", current() and current()["id"] == before["id"])
+    u.ShowWindow(window(MAIN), 6); notepad(); again("in a session, three at once", 3)
+    key("alt", "f4")
+    wait("the question", lambda: there('[data-action="cancel-quit"]'), 4)
+    notepad(); again("at the quit question")
+    check("the quit question is still there", there('[data-action="cancel-quit"]'))
+    key("esc")
+    time.sleep(0.4)
+    check("one window of each", len([h for h in windows() if u.IsWindowVisible(h) and program(owner(h)).lower() == str(EXE).lower() and title(h) in (MAIN, TIMER)]) == 2)
+    end_from("main")
+    report_of("One is enough")
+
+
+def job_quit():
+    open_app()
+    skip_first_run()
+    strict()
+    add_app("Notepad")
+    work()
+    quit_in_session()
+    killed()
+    after_an_update()
+    whole_history("after the quit job")
+    delete_all()
+    quit_app("quit job")
+
+
+@step
+def quit_in_session():
+    """Quit in the middle: with the question, from the card, paused, and what the next start says."""
+    for turn, how in enumerate(["question", "enter", "paused", "card up", "--quit"]):
+        goal = f"Quit with {how}"
+        at = begin(goal)
+        timer_up()
+        if how == "card up":
+            notepad()
+            card(45)
+        else:
+            time.sleep(8)
+        if how == "paused":
+            click('[data-action="pause"]', timer=True)
+        end = time.time()
+        nudged = current()["metrics"]["nudges"]
+        page_errors(goal)
+        if how == "--quit":
+            start("--quit")
+        else:
+            bring(window(MAIN))
+            key("alt", "f4")
+            wait("the question", lambda: there('[data-action="confirm-quit"]'), 4)
+            end = time.time() if how != "paused" else end
+            if how == "enter":
+                log("focus is on:", js("return document.activeElement?.dataset?.action ?? document.activeElement?.tagName"))
+            click('[data-action="confirm-quit"]', times=2 if turn else 1)
+        left_over(goal)
+        new_log(goal)
+        open_app()
+        time.sleep(1.5)
+        picture("start-after-" + how.replace(" ", "-"))
+        log("the next start shows:", text().replace("\n", " / ")[:300])
+        check(f"the next start says nothing went wrong: {goal}", not there("#last-error") and not there(".notice-storage"), text("#last-error"))
+        check(f"no session runs after the start: {goal}", current() is None)
+        report_of(goal, end - at, nudged)
+
+
+@step
+def killed():
+    """The program stopped from outside (as by Task Manager or a power cut), then started."""
+    for turn in range(2):
+        goal = f"Killed {turn + 1}"
+        at = begin(goal)
+        time.sleep(22)
+        main = [int(row.split()[0]) for row in running() if "supervisor.exe" in row]
+        for pid in main:
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+        end = time.time()
+        left_over(goal)
+        open_app()
+        time.sleep(1.5)
+        picture("start-after-kill")
+        log("the next start shows:", text().replace("\n", " / ")[:300])
+        check(f"no session runs after the start: {goal}", current() is None)
+        newest = call("get_history")[0]
+        check(f"the killed session is in History: {goal}", newest["goal"] == goal, newest)
+        report = call("get_session_report", id=newest["id"])
+        check(f"and lost at most its last 16 seconds: {goal}", 0 <= (end - at) - report["duration_seconds"] <= 17, f"{report['duration_seconds']} of {end - at:.0f}")
+        report_of(goal)
+    new_log("after being killed")
+
+
+@step
+def after_an_update():
+    """The next version installed over it; the first start, and the one after, each with another window in front."""
+    quit_app("before the update")
+    install("1.1.1")
+    for turn in ("first", "second", "third"):
+        notepad()
+        time.sleep(0.5)
+        open_app()
+        time.sleep(2)
+        hwnd = window(MAIN)
+        left, top, right, bottom = rect(hwnd)
+        over = uncovered((left + right) / 2, (top + bottom) / 2, hwnd)
+        log(turn, "start after the update: version", js("return await inv('app_version')"), "| in front:", front(), "| over its middle:", over or "nothing")
+        picture(f"{turn}-start-after-update")
+        check(f"the {turn} start after an update is in view", seen(hwnd) and not over, over)
+        check(f"nothing is said on the {turn} start", not there("#last-error") and not there(".modal-panel"), text(".modal-panel")[:200])
+        check(f"settings and list are kept on the {turn} start", now()["settings"]["default_strictness"] == "strict" and any(rule["value"].lower() == "notepad" for rule in call("get_rules")))
+        if turn != "third":
+            quit_app(f"{turn} start after the update")
+
+
+@step
+def delete_all():
+    tab("settings")
+    click('[data-action="ask-delete-all"]')
+    time.sleep(0.6)
+    picture("delete-all")
+    log("it asks:", text(".confirm-panel").replace("\n", " / "))
+    click(".confirm-panel button.danger", times=2)
+    check("Delete all history empties it", wait("nothing", lambda: call("get_history") == [], 6))
+    begin("First after deleting")
+    time.sleep(4)
+    end = end_from("main")
+    report_of("First after deleting")
+
+
+def job_lines():
+    open_app()
+    skip_first_run()
+    rewording()
+    saved_wrong()
+    quit_app("lines", expect=["phrase", "unreadable"])
+
+
+def voice_page():
+    tab("settings")
+    if there('[data-action="back-settings"]'):
+        return
+    click('[data-action="open-voice-settings"]')
+    time.sleep(1)
+
+
+def edit_line(old, new, double=False):
+    spot = js("const row = [...document.querySelectorAll('[data-action=\"open-phrase-editor\"]')].map((b) => [b.dataset.phraseId, b.closest('.line-row').querySelector('.line-text').innerText]); return row")
+    ident = next((ident for ident, words in spot if old in words), None)
+    if not ident:
+        raise RuntimeError(f"no line {old!r} among {spot[:4]}")
+    click(f'[data-action="open-phrase-editor"][data-phrase-id="{ident}"]', times=2 if double else 1)
+    wait("the editor", lambda: there("#phrase-editor-text"), 4)
+    click("#phrase-editor-text")
+    key("ctrl", "a")
+    type_text(new)
+    return ident
+
+
+@step
+def rewording():
+    """Reworded and kept only, twice over, with a restart after each; then an own line; then deleted."""
+    voice_page()
+    picture("voice-page")
+    lines = js("return [...document.querySelectorAll('[data-action=\"open-phrase-editor\"]')].map((b) => b.closest('.line-row').querySelector('.line-text').innerText)")
+    log("lines on the page:", len(lines), lines[:5])
+    first = lines[0]
+    words = ["Enough of that, back to the page you were writing.", "“Quotes”, <b>tags</b> & an émigré’s ünïcode 🙂 line."]
+    old = first
+    for turn, new in enumerate(words):
+        ident = edit_line(old, new, double=bool(turn))
+        picture(f"line-editor-{turn + 1}")
+        click('[data-action="save-line"]', times=2)
+        time.sleep(1)
+        check(f"the popup closed after Save only ({turn + 1})", not there("#phrase-editor-text"), text(".feedback-toast"))
+        library = call("get_phrase_library")
+        kept = [line for line in library["phrase_overrides"] + library["custom_phrases"] if line["id"] == ident]
+        check(f"the new words are saved once ({turn + 1})", len(kept) == 1 and kept[0]["text"] == new, kept)
+        check(f"and on the page ({turn + 1})", new in text(), "")
+        quit_app(f"a line reworded ({turn + 1})")
+        open_app()
+        voice_page()
+        check(f"after a restart the line still has its new words ({turn + 1})", new in text(), text("#app")[:300] if new not in text() else "")
+        picture(f"line-after-restart-{turn + 1}")
+        old = new
+    # The words it has now go into a session: the card shows a line, and it is one of the voice's.
+    click('[data-action="add-line"]')
+    wait("the editor", lambda: there("#phrase-editor-text"), 4)
+    type_text("My own line, kept without a sound.")
+    click('[data-action="save-line"]')
+    time.sleep(1)
+    check("an own line is added", "My own line, kept without a sound." in text())
+    # Typed, then Escape: nothing kept.
+    ident = edit_line("My own line", "Never mind this.")
+    key("esc")
+    time.sleep(0.5)
+    check("Escape drops the change", "Never mind this." not in text() and not there("#phrase-editor-text"))
+    edit_line("My own line", "My own line, kept without a sound")
+    click('[data-action="delete-phrase"]', times=2)
+    time.sleep(0.6)
+    check("a double click on Delete only asks", there('[data-action="keep-phrase"]') or there("#phrase-editor-text"))
+    picture("line-delete-asks")
+    click('[data-action="delete-phrase"]', last=True)
+    time.sleep(0.8)
+    check("then it is gone", "My own line" not in text())
+
+
+@step
+def saved_wrong():
+    """Lines saved by something that broke them: said once, set aside, and editing works again."""
+    quit_app("before breaking the saved lines")
+    copy = stored()
+    keys = [row["key"] for row in copy.execute("SELECT key FROM setting")]
+    log("saved settings:", keys)
+    name = "voice.phrase_library"
+    live = sqlite3.connect(DATA / "sessions.db")
+    live.execute("UPDATE setting SET value = substr(value, 1, 20) WHERE key = ?", [name])
+    live.commit(); live.close()
+    open_app()
+    time.sleep(1)
+    said = text("#last-error")
+    picture("lines-unreadable")
+    check("a start with unreadable lines says so", said, said)
+    quit_app("lines unreadable", expect=["phrase", "couldn't be read", "unreadable", "set aside"])
+    open_app()
+    time.sleep(1)
+    check("the start after it says nothing", not there("#last-error"), text("#last-error"))
+    voice_page()
+    lines = js("return [...document.querySelectorAll('[data-action=\"open-phrase-editor\"]')].length")
+    check("and the lines can be edited again", lines and not js("return document.querySelector('[data-action=\"open-phrase-editor\"]').disabled"), lines)
+
+
+def history_off():
+    """The place where History is kept can't be opened: a folder has its name."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    (DATA / "sessions.db").mkdir()
+
+
+def pomodoro_round(number, rounds, seconds):
+    """Waits out a round and looks for its card."""
+    words = card(seconds, moment=True)
+    ok = words and f"Round {number} done" in words
+    check(f"Round {number} done shows", ok, (words or "nothing").replace("\n", " / "))
+    picture(f"round-{number}-done")
+    return ok
+
+
+def job_pomodoro():
+    """History off, as a user would do it: two rounds of 25 with a break of 5, then again."""
+    history_off()
+    open_app()
+    time.sleep(1)
+    picture("history-off")
+    check("the start says History is off", there(".notice-storage"), text(".notice-storage"))
+    if there('[data-action="first-run-skip"]'):
+        check("Getting started stays shut with History off", False)
+        click('[data-action="first-run-skip"]')
+    work()
+    for turn in range(2):
+        tab("session")
+        click('[data-action="open-preflight"]')
+        wait("the goal box", lambda: there("#preflight-goal"), 5)
+        key("ctrl", "a")
+        type_text(f"Two rounds, time {turn + 1}")
+        if not there('[data-action="pomodoro-rhythm"]'):
+            click('[data-mode="pomodoro"]')
+        for _ in range(9):
+            rounds = js("return +document.querySelector('.pomodoro-rounds b').innerText")
+            if rounds == 2:
+                break
+            click(f'[data-action="pomodoro-rounds"][data-step="{-1 if rounds > 2 else 1}"]')
+        picture("pomodoro-start")
+        click('[data-action="confirm-start-session"]')
+        at = time.time()
+        session = wait("the session", current, 8)
+        log("began:", session and [session["id"], session["duration_seconds"], session["pomodoro"]])
+        check("the timer is up", timer_up())
+        work()
+        alive = time.time() + 25 * 60 - 20
+        while time.time() < alive:
+            time.sleep(20)
+            move(random.randint(300, 500), random.randint(200, 400))
+        pomodoro_round(1, 2, 60)
+        log("after", round(time.time() - at), "s; focused per round", current()["pomodoro"]["rounds_focused_seconds"])
+        if turn == 0:
+            click('[data-action="dismiss-moment"]', timer=True, times=2)
+            check("Got it closes it", card_gone())
+        # On the second time the card is left alone until the break is over.
+        while current()["pomodoro"]["phase"] == "break" and time.time() < at + 32 * 60:
+            time.sleep(5)
+            move(random.randint(300, 500), random.randint(200, 400))
+        words = wait("Break over", lambda: "Break over" in text(timer=True) and text(timer=True), 20)
+        picture("break-over")
+        check("Break over shows", words, (words or "").replace("\n", " / "))
+        time.sleep(1)
+        click('[data-action="resume"]', timer=True, hold=1.5)
+        check("round 2 starts from the card", wait("round 2", lambda: current()["pomodoro"]["phase"] == "work" and current()["pomodoro"]["round"] == 2, 4))
+        if turn == 1:
+            time.sleep(60)
+            end_from("timer")
+            break
+        while current() and time.time() < at + 57 * 60:
+            time.sleep(5)
+            move(random.randint(300, 500), random.randint(200, 400))
+        check("the session ends by itself after round 2", current() is None, round(time.time() - at))
+        time.sleep(1.5)
+        picture("pomodoro-ended")
+        log("the page then:", text().replace("\n", " / ")[:400])
+        if there('[data-action="close-session-over"]'):
+            click('[data-action="close-session-over"]')
+            time.sleep(1)
+            picture("after-see-how-it-went")
+    quit_app("Pomodoro with History off", expect=["storage"])
+
+
+def job_rounds():
+    """Short rounds (5 minutes and 1, which the start screen doesn't offer), with History off and then on:
+    sessions right after each other, and Round 1 done each time."""
+    for off in (True, False):
+        if off:
+            history_off()
+        else:
+            (DATA / "sessions.db").rmdir()
+        open_app()
+        time.sleep(1)
+        if there('[data-action="first-run-skip"]'):
+            click('[data-action="first-run-skip"]')
+        work()
+        for turn in range(3):
+            goal = f"Short rounds {turn + 1}"
+            call("start_session", input={"source": "start screen", "goal": goal, "duration_minutes": 25, "strictness": "normal", "exceptions": [],
+                                         "pomodoro": {"work_minutes": 5, "break_minutes": 1, "rounds": 3}})
+            at = time.time()
+            check(f"the timer is up, History {'off' if off else 'on'}, {goal}", timer_up())
+            time.sleep(280)
+            pomodoro_round(1, 3, 40)
+            if turn == 0:
+                click('[data-action="dismiss-moment"]', timer=True)
+                card_gone()
+                check("Break over comes", wait("Break over", lambda: "Break over" in text(timer=True), 80))
+                click('[data-action="resume"]', timer=True, times=2)
+                time.sleep(2)
+                check("round 2 began, and a double press did not pause it", current()["status"] == "active" and current()["pomodoro"]["round"] == 2, [current()["status"], current()["pomodoro"]["round"]])
+            # The first ends in round 2, the second with its card up, the third with its card closed.
+            if turn == 2:
+                click('[data-action="dismiss-moment"]', timer=True)
+                card_gone()
+            bring(window(MAIN))
+            time.sleep(1.2)
+            picture("main-window-in-pomodoro")
+            end_from("main")
+            time.sleep(1.5)
+            if not off:
+                report_of(goal)
+            elif there('[data-action="close-session-over"]'):
+                click('[data-action="close-session-over"]')
+                time.sleep(0.5)
+        quit_app(f"short rounds, History {'off' if off else 'on'}", expect=["storage"] if off else ())
+
+
+def job_browser():
+    """A real browser at a real address on the list, and Getting started's practice with it."""
+    edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+    profile = str(OUT.parent / "edge-profile")
+    subprocess.Popen([edge, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--window-position=60,60",
+                      "--window-size=1000,760", "https://example.com"])
+    def is_edge(h):
+        return u.IsWindowVisible(h) and program(owner(h)).lower() == edge.lower() and "Edge" in title(h)
+    browser = wait("Edge", lambda: next((h for h in windows() if is_edge(h)), None), 40)
+    time.sleep(4)
+
+    def go(address):
+        bring(browser)
+        key("ctrl", "l")
+        type_text(address)
+        key("enter")
+        time.sleep(3)
+        left, top, right, bottom = rect(browser)
+        click_at(left + 14, bottom - 60)
+        log("the browser is at:", title(browser))
+
+    open_app()
+    getting_started(go, browser)
+    strict()
+    in_the_browser(go, browser)
+    whole_history("after the browser job")
+    quit_app("browser")
+
+
+@step
+def getting_started(go, browser):
+    wait("Getting started", lambda: there('[data-action="first-run-next"]'), 8)
+    click('[data-action="first-run-next"]', times=2)
+    time.sleep(0.6)
+    log("after two quick presses of Next:", text("#first-run-title"))
+    while not there('[data-action="first-run-practice"]'):
+        click('[data-action="first-run-next"]' if "distractions" in text("#first-run-title").lower() or "remind" in text("#first-run-title").lower() else '[data-action="first-run-back"]')
+        time.sleep(0.6)
+    picture("practice")
+    said = text(".first-run-copy")
+    log(said)
+    click('[data-action="first-run-practice"]', times=2)
+    wait("the practice", current, 5)
+    target = re.search(r"open (.+?) and leave", said).group(1)
+    address = next((rule["value"] for rule in call("get_rules") if rule["target"] == "website" and rule["value"].split(".")[0].lower() == target.lower().split(".")[0].replace(" ", "")), "youtube.com")
+    go(address)
+    words = card(50)
+    check("the practice's card came", words, (words or "").replace("\n", " / "))
+    picture("practice-card")
+    click('[data-action="dismiss-distraction"]', timer=True, hold=1.4)
+    check("it brings Getting started to its last step", wait("the last step", lambda: there('[data-action="first-run-close"]'), 8), text("#first-run-title"))
+    picture("practice-done")
+    if there('[data-action="first-run-close"]'):
+        click('[data-action="first-run-close"]')
+    time.sleep(1)
+    check("the practice is not in History", call("get_history") == [])
+
+
+@step
+def in_the_browser(go, browser):
+    go("example.com")
+    at = begin("Read the docs")
+    bring(browser)
+    time.sleep(6)
+    check("example.com is work", current()["focus"] and not current()["focus"]["distracting"], current()["focus"] and current()["focus"]["activity"])
+    click('[data-action="toggle-overlay-more"]', timer=True)
+    time.sleep(0.4)
+    picture("more-in-browser")
+    go("reddit.com")
+    words = card(50)
+    check("Reddit is caught", words and "eddit" in words, (words or "").replace("\n", " / "))
+    picture("reddit-card")
+    click('[data-action="dismiss-distraction"]', timer=True)
+    check("Back to my task closes it", card_gone())
+    go("youtube.com")
+    words = card(50)
+    check("YouTube right after it is caught too", words and "ouTube" in words, (words or "").replace("\n", " / "))
+    click('[data-action="allow-session"]', timer=True)
+    card_gone()
+    check("no card for YouTube once it is allowed", not wait("no card", lambda: there(".overlay-interrupt", timer=True), 38, quiet=True))
+    go("reddit.com")
+    check("Reddit still is", card(50))
+    # Allow it from the main window while its card is up, then count it again.
+    tab("session")
+    names = js("return [...document.querySelectorAll('.session-rule-chips .rule-chip')].map((c) => [c.innerText, c.getAttribute('aria-pressed')])")
+    log("the live card's chips:", names)
+    index = next((i for i, (name, _) in enumerate(names) if "eddit" in name), None)
+    if index is not None:
+        click(f'.session-rule-chips [data-rule-index="{index}"]', times=1)
+        time.sleep(1.2)
+        picture("allowed-while-card-up")
+        log("allowed in the main window while its card is up; the timer window shows:", text(timer=True).replace("\n", " / ")[:200])
+        click(f'.session-rule-chips [data-rule-index="{index}"]')
+    if there('[data-action="dismiss-distraction"]', timer=True):
+        click('[data-action="dismiss-distraction"]', timer=True)
+    # Marked from the timer: example.com becomes a distraction for good.
+    go("example.com")
+    time.sleep(2)
+    if not there('[data-action="mark-distracting"]', timer=True):
+        click('[data-action="toggle-overlay-more"]', timer=True)
+        time.sleep(0.4)
+    click('[data-action="mark-distracting"]', timer=True, times=2)
+    time.sleep(1)
+    check("Add to distractions adds it once", len([rule for rule in call("get_rules") if rule["value"] == "example.com"]) == 1, call("get_rules")[-3:])
+    nudged = current()["metrics"]["nudges"]
+    end = end_from("timer")
+    report_of("Read the docs", end - at)
+    begin("Edge closed under the card")
+    go("reddit.com")
+    check("a card", card(50))
+    u.PostMessageW(browser, 0x10, 0, 0)
+    time.sleep(3)
+    picture("browser-closed-under-card")
+    log("the browser closed under its card:", text(timer=True).replace("\n", " / ")[:200], "| in front:", front())
+    if there('[data-action="dismiss-distraction"]', timer=True):
+        click('[data-action="dismiss-distraction"]', timer=True)
+        check("the card still answers", card_gone())
+    end_from("main")
+    report_of("Edge closed under the card")
+
+
+try:
+    log("job", JOB, "on", shell("(Get-CimInstance Win32_OperatingSystem).Caption"))
+    big_screen()
+    install("1.1.0")
+    globals()[f"job_{JOB}"]()
+except Exception:
+    check(f"the job {JOB} ran to its end", False, traceback.format_exc()[-1500:])
+finally:
+    if (DATA / "log.txt").exists():
+        (OUT / "app-log.txt").write_bytes((DATA / "log.txt").read_bytes())
+    for process in started:
+        if process.poll() is None:
+            log("still running at the end, stopped by this script:", process.pid)
+            process.kill()
+    finish()
