@@ -1,0 +1,27 @@
+# Test only, never for main: the new page tests with the change, and on the page without it.
+name: timer-proof
+on:
+  push:
+    branches: [timer-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: The new tests on the page without the change, which have to fail
+        run: |
+          git checkout b6e7878 -- src
+          if node --experimental-strip-types --test --test-reporter=tap scripts/timer.test.mjs > old.txt; then echo "they pass without the change"; cat old.txt; exit 1; fi
+          grep -E "^ *(not ok|ok)|error:" old.txt
