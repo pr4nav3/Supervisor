@@ -224,16 +224,21 @@ impl VoiceWorker {
         // A running job holds `live`; then the flag is as good as it gets.
         if let Ok(mut live) = self.inner.live.try_lock() {
             if worker_is_dead(live.as_mut()) {
-                // Dropping the worker closes its job handle; no cancel may reach it after that.
-                if let Ok(mut slot) = self.inner.killer.lock() {
-                    *slot = None;
-                }
-                *live = None;
-                self.inner.loaded.store(false, Ordering::SeqCst);
+                self.forget_dead(&mut live);
                 return false;
             }
         }
         true
+    }
+
+    /// Its pid and its job handle may be reused by something unrelated once `live` is dropped:
+    /// no cancel may reach them after that, so the killer goes first.
+    fn forget_dead(&self, live: &mut Option<LiveWorker>) {
+        if let Ok(mut slot) = self.inner.killer.lock() {
+            *slot = None;
+        }
+        *live = None;
+        self.inner.loaded.store(false, Ordering::SeqCst);
     }
 
     /// Frees the model's RAM. A running job finishes first; only `cancel` interrupts one.
@@ -335,12 +340,7 @@ impl VoiceWorker {
             .lock()
             .map_err(|_| "The voice engine is busy. Try again.".to_string())?;
         if worker_is_dead(live.as_mut()) {
-            // Its pid and its job handle may be reused by something unrelated; never kill by them again.
-            if let Ok(mut slot) = self.inner.killer.lock() {
-                *slot = None;
-            }
-            *live = None;
-            self.inner.loaded.store(false, Ordering::SeqCst);
+            self.forget_dead(&mut live);
             let (worker, killer) = spawn_serve_worker(root)?;
             if let Ok(mut slot) = self.inner.killer.lock() {
                 *slot = Some(killer);
