@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp, RulesSaved,
+  AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp,
   SessionReport, SessionSummary,
 } from "../core/types";
-import { formatDuration, formatHours, formatSpan, monthLabel, roundOverMuted } from "../core/format";
-import { attr, composing, confirmModal, errorText, escapeHtml, modal, showFeedback, showProblem } from "../core/dom";
+import { formatDuration, formatHours, formatSpan, monthLabel, roundOverMuted, STREAK_DAY_SECONDS } from "../core/format";
+import { attr, composing, confirmModal, errorText, escapeHtml, modal, modalHead, showFeedback, showProblem } from "../core/dom";
 import {
   clearLastError, draft, history, knownHistoryIds, lastSessionId, setAppNames, setSiteNames,
   snapshot,
@@ -58,17 +58,17 @@ export function renderSession(current: CurrentSession | null): string {
   if (!current) {
     void ensureDayCard();
     const note = dailyNote();
-    const streak = { days: streakDays() };
+    const streak = streakDays();
     return `
       <section class="home-ready">
         <div class="home-grid">
           <article class="panel cal-card">
             <p class="eyebrow">Calendar · ${escapeHtml(monthLabel(new Date()))}</p>
             <div class="streak-line">
-              <strong>${streak.days}</strong>
+              <strong>${streak}</strong>
               <span>day streak</span>
             </div>
-            <p class="streak-rule">25 focused minutes a day keeps it going.</p>
+            <p class="streak-rule">${STREAK_DAY_SECONDS / 60} focused minutes a day keeps it going.</p>
             ${renderCalendar()}
           </article>
           <div class="home-side">
@@ -78,7 +78,7 @@ export function renderSession(current: CurrentSession | null): string {
               <blockquote>“${escapeHtml(note.text)}”</blockquote>
               <p class="quote-by">— ${escapeHtml(note.by)}</p>
             </article>
-            <div id="day-card-slot" class="slot">${renderDayCard(streak.days)}</div>
+            <div id="day-card-slot" class="slot">${renderDayCard()}</div>
           </div>
         </div>
         <button class="primary start-watch-button" type="button" data-action="open-preflight">Start focus session</button>
@@ -88,17 +88,18 @@ export function renderSession(current: CurrentSession | null): string {
   }
 
   const timer = liveTimer(current);
+  const { title, colour } = stateLook(current);
   const onBreak = isOnBreak(current);
   return `
     <section class="active-session-page">
       <div class="active-session-grid">
-        <section class="state-slab active-state-card ${stateClass(current)}">
+        <section class="state-slab active-state-card ${colour}">
           ${
             current.pomodoro
               ? `<div class="eyebrow-row"><p class="eyebrow">${escapeHtml(roundLabel(current.pomodoro))}</p>${renderRoundDots(current.pomodoro)}</div>`
               : `<p class="eyebrow">Current session</p>`
           }
-          <h2 aria-live="polite">${escapeHtml(stateTitle(current))}</h2>
+          <h2 aria-live="polite">${escapeHtml(title)}</h2>
           <div class="active-goal">
             <span>Session goal</span>
             <strong>${escapeHtml(current.goal)}</strong>
@@ -111,7 +112,7 @@ export function renderSession(current: CurrentSession | null): string {
         </section>
 
         <div class="session-side">
-        <section class="panel session-sofar">
+        <section class="panel">
           <p class="eyebrow">So far</p>
           <div class="sofar-tiles">${renderSoFarTiles(current)}</div>
         </section>
@@ -133,8 +134,8 @@ export function renderSession(current: CurrentSession | null): string {
 }
 
 /** A Pomodoro session between rounds: on its break, or waiting for the next round. */
-export function isOnBreak(current: CurrentSession | null): boolean {
-  return Boolean(current?.pomodoro && current.pomodoro.phase !== "work");
+export function isOnBreak(current: CurrentSession): boolean {
+  return Boolean(current.pomodoro && current.pomodoro.phase !== "work");
 }
 
 /** "Round 2", or after a round "After round 2". */
@@ -278,10 +279,10 @@ function renderSessionDistractions(exceptions: AppRule[]): string {
   // moves when a chip is allowed or counted again; an allowed chip past the six is named in the
   // line below, and its allowance ends with the session.
   const isAllowed = (group: Distraction) => groupAllowed(group, exceptions);
-  const shown = groups.map((group, index) => ({ group, index })).slice(0, 6);
+  const shown = groups.slice(0, 6);
   const hidden = groups.length - shown.length;
   const chips = shown
-    .map(({ group, index }) => allowChip(group, index, isAllowed(group), "toggle-session-exception", false))
+    .map((group, index) => allowChip(group, index, isAllowed(group), "toggle-session-exception", false))
     .concat(hidden > 0 ? [`<span class="session-rule-more" aria-label="${hidden} more">…</span>`] : [])
     .join("");
   const allowed = groups.filter(isAllowed).map((group) => group.name);
@@ -317,7 +318,7 @@ function renderSessionReview(review: { items: ReviewItem[]; saving: boolean }): 
       const main = item.renaming
         ? `<input class="review-name" data-review-name="${index}" maxlength="60" value="${attr(item.name)}" aria-label="New name for ${attr(item.label)}" />`
         : `<button class="review-toggle" type="button" data-review-toggle="${index}" aria-pressed="${item.distraction}">
-            <span>${escapeHtml(item.name)}${item.name !== item.label ? `<small class="review-was">was ${escapeHtml(item.label)}</small>` : ""}</span>
+            <span>${escapeHtml(item.name)}${item.name !== item.label ? `<small>was ${escapeHtml(item.label)}</small>` : ""}</span>
             <small>${escapeHtml(formatHours(item.seconds))}</small>
           </button>`;
       return `<div class="review-chip ${item.distraction ? "is-distraction" : ""}">${main}<button class="review-rename" type="button" data-review-rename="${index}">${item.renaming ? "Save" : "Rename"}</button></div>`;
@@ -353,21 +354,21 @@ async function saveSessionReview(): Promise<void> {
   review.saving = true;
   keepTypedName(review, document);
   try {
-    for (const item of review.items.filter((item) => item.name.trim() && item.name !== item.label)) {
+    for (const item of review.items.filter((item) => item.name !== item.label)) {
       if (item.kind === "website") {
         setSiteNames(await invoke<Record<string, string>>("set_site_name", { key: item.key, name: item.name }));
       } else {
         setAppNames(await invoke<Record<string, string>>("set_app_name", { key: item.key, name: item.name }));
       }
     }
-    const saved = await invoke<RulesSaved>("review_session", {
+    const saved = await invoke<AppRule[]>("review_session", {
       id: review.id,
       distractions: review.items
         .filter((item) => item.distraction)
         .map((item) => ({ target: item.kind === "website" ? "website" : "app", value: item.key })),
       work: review.items.filter((item) => !item.distraction).map((item) => item.key),
     });
-    setPermanentRules(saved.rules);
+    setPermanentRules(saved);
     sessionReview = null;
     setDayCardKey("");
     await refreshHistory();
@@ -431,13 +432,7 @@ export function bindSessionReview(root: ParentNode): void {
 
 function renderSessionRulesModal(): string {
   return modal("session-rules-panel", "session-rules-title", `
-        <div class="modal-head">
-          <div>
-            <p class="eyebrow">CURRENT SESSION</p>
-            <h2 id="session-rules-title">Edit distractions</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-session-rules">Done</button>
-        </div>
+        ${modalHead("modal-head", "session-rules-title", "CURRENT SESSION", "Edit distractions", "close-session-rules", "Done")}
         ${renderRuleManager("")}
       `);
 }
@@ -479,7 +474,7 @@ export function renderReviewLayer(): string {
   return sessionReview && sessionReview.id === sessionReport?.id ? renderSessionReview(sessionReview) : "";
 }
 
-export function paintReviewLayer(): void {
+function paintReviewLayer(): void {
   paintSlot("review-layer", renderReviewLayer());
 }
 
@@ -487,11 +482,7 @@ export function paintSessionRulesLayer(): void {
   paintSlot("session-rules-layer", sessionRulesOpen ? renderSessionRulesModal() : "");
 }
 
-export function statusChip(current: CurrentSession | null): string {
-  if (!current) {
-    return "";
-  }
-
+export function statusChip(current: CurrentSession): string {
   if (isOnBreak(current)) {
     return "BREAK";
   }
@@ -507,83 +498,30 @@ export function statusChip(current: CurrentSession | null): string {
   return current.focus?.interrupt ? "PAY ATTENTION" : "LIVE";
 }
 
-export function stateTitle(current: CurrentSession | null): string {
+/** What the session is doing, as its slab says it: the headline and the class that colours it. */
+export function stateLook(current: CurrentSession | null): { title: string; colour: string } {
   if (!current) {
-    return "Ready";
+    return { title: "Ready", colour: "state-ready" };
   }
-
   if (isOnBreak(current)) {
-    return current.pomodoro?.phase === "break_over" ? "Break over" : "Break";
+    return { title: current.pomodoro?.phase === "break_over" ? "Break over" : "Break", colour: "state-break" };
   }
-
   if (current.status === "paused") {
-    return "Paused";
+    return { title: "Paused", colour: "state-paused" };
   }
-
   if (current.camera.phone) {
-    return current.camera.phone_distracted ? "Phone or watch out" : "Phone or watch in view";
+    return current.camera.phone_distracted
+      ? { title: "Phone or watch out", colour: "state-distracted" }
+      : { title: "Phone or watch in view", colour: "state-suspicious" };
   }
-
   // Looking at Supervisor: the place the user came from keeps its clock held, and this time
   // is work, so the headline must not still say Distracted.
-  if (current.supervisor_in_front && current.focus?.state !== "idle") {
-    return "On task";
+  const state = current.focus?.state;
+  if (current.supervisor_in_front && state !== "idle") {
+    return { title: "On task", colour: "state-focused" };
   }
-  switch (current.focus?.state) {
-    case "focused":
-      return "On task";
-    case "suspicious":
-      return "Distraction open";
-    case "distracted":
-      return "Distracted";
-    case "idle":
-      return "Away";
-    default:
-      return "Watching";
-  }
-}
-
-export function stateCopy(current: CurrentSession | null): string {
-  if (!current) {
-    return "No session running.";
-  }
-
-  if (current.status === "paused") {
-    return "No judgment recorded.";
-  }
-
-  if (current.camera.phone_distracted) {
-    return "Put the phone or watch down.";
-  }
-
-  if (current.focus?.interrupt) {
-    return "You have been here long enough. Pay attention.";
-  }
-
-  return current.goal;
-}
-
-export function stateClass(current: CurrentSession | null): string {
-  if (!current) {
-    return "state-ready";
-  }
-
-  if (isOnBreak(current)) {
-    return "state-break";
-  }
-
-  if (current.status === "paused") {
-    return "state-paused";
-  }
-
-  if (current.camera.phone) {
-    return current.camera.phone_distracted ? "state-distracted" : "state-suspicious";
-  }
-
-  if (current.supervisor_in_front && current.focus?.state !== "idle") {
-    return "state-focused";
-  }
-  return `state-${current.focus?.state ?? "waiting"}`;
+  const titles: Record<string, string> = { focused: "On task", suspicious: "Distraction open", distracted: "Distracted", idle: "Away" };
+  return { title: titles[state ?? ""] ?? "Watching", colour: `state-${state ?? "waiting"}` };
 }
 
 export async function playNudge(current: CurrentSession | null): Promise<void> {

@@ -15,7 +15,7 @@ import { timelineSeconds } from "./report";
 import { trends, trendsLoaded } from "./trends";
 import { setWebcamEnabled } from "./webcam";
 import { STARTER_PROFILE_IDS, voiceBackend } from "./voice";
-import { fitShareStats, takeAnimation } from "./history";
+import { fitShareStats, takeAnimation, WEEKDAY_LABELS } from "./history";
 
 /** Later, one at a time on Home: the next thing worth knowing, once it's worth knowing. */
 interface HomeTip {
@@ -231,17 +231,15 @@ function dayFocusMap(): Map<string, number> {
  *  Today doesn't break it while there is still time to count. */
 export function streakDays(): number {
   const focus = dayFocusMap();
-  const today = dayKey(new Date());
-  const cursor = parseDayKey(today);
+  const cursor = parseDayKey(dayKey(new Date()));
+  const counts = () => (focus.get(dayKey(cursor)) ?? 0) >= STREAK_DAY_SECONDS;
+  const back = () => cursor.setDate(cursor.getDate() - 1);
+  if (!counts()) {
+    back();
+  }
   let days = 0;
-  for (let step = 0; step < 400; step += 1) {
-    const key = dayKey(cursor);
-    if ((focus.get(key) ?? 0) >= STREAK_DAY_SECONDS) {
-      days += 1;
-    } else if (!(step === 0 && key === today)) {
-      break;
-    }
-    cursor.setDate(cursor.getDate() - 1);
+  for (; counts(); back()) {
+    days += 1;
   }
   return days;
 }
@@ -254,7 +252,6 @@ export function renderCalendar(): string {
   const start = mondayOf(first);
   const last = new Date(today.getFullYear(), today.getMonth() + 1, 0);
   const cells = Math.ceil((daysBetween(start, last) + 1) / 7) * 7;
-  const letters = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const days: string[] = [];
   for (let index = 0; index < cells; index += 1) {
     const date = new Date(start);
@@ -278,7 +275,7 @@ export function renderCalendar(): string {
   }
   return `
     <div class="cal-grid ${!trendsLoaded ? "is-waiting" : takeAnimation("calendar") ? "is-animated" : ""}" role="group" aria-label="${attr(monthLabel(today))}, days with focus shaded">
-      ${letters.map((letter) => `<span class="cal-dow">${letter}</span>`).join("")}
+      ${WEEKDAY_LABELS.map((letter) => `<span class="cal-dow">${letter}</span>`).join("")}
       ${days.join("")}
     </div>
   `;
@@ -316,7 +313,7 @@ export async function ensureDayCard(): Promise<void> {
       reports.sort((a, b) => a.started_at.localeCompare(b.started_at));
       dayCard = { day, reports };
       // Only the card: a full rebuild here would cut the calendar's pop-in short.
-      if (paintSlot("day-card-slot", renderDayCard(streakDays()))) {
+      if (paintSlot("day-card-slot", renderDayCard())) {
         fitShareStats();
         fitQuote(); // the card's height sets the quote's room
       }
@@ -364,7 +361,6 @@ export function stripOffTask(state: string): boolean {
 
 interface DaySummary {
   day: string;
-  isToday: boolean;
   focusedSeconds: number;
   attentionSeconds: number;
   /** Sessions laid end to end: each segment's share of the strip and its spans and nudges. */
@@ -382,7 +378,6 @@ function summarizeDay(card: { day: string; reports: SessionReport[] }): DaySumma
   });
   return {
     day: card.day,
-    isToday: card.day === dayKey(new Date()),
     focusedSeconds: card.reports.reduce((sum, report) => sum + report.focused_seconds, 0),
     attentionSeconds: medianOf(card.reports.flatMap((report) => focusedStretches(report.spans))) ?? 0,
     segments,
@@ -398,9 +393,8 @@ function cardDayLabel(day: string): string {
 /** The day's strip as runs of on/off-task, cut into equal bins and each bin given the state
  *  that filled most of it. A few seconds in a tab can't paint a line, a real drift still shows,
  *  and the picture stays readable for any length of day. The stats stay exact. */
-const STRIP_BINS = 48;
-
-function stripRuns(segments: DaySummary["segments"], bins = STRIP_BINS): { on: boolean; left: number; width: number }[] {
+function stripRuns(segments: DaySummary["segments"]): { on: boolean; left: number; width: number }[] {
+  const bins = 48;
   const onSeconds = new Array<number>(bins).fill(0);
   const offSeconds = new Array<number>(bins).fill(0);
   for (const segment of segments) {
@@ -429,7 +423,7 @@ function stripRuns(segments: DaySummary["segments"], bins = STRIP_BINS): { on: b
   return runs;
 }
 
-export function renderDayCard(todayStreakDays: number): string {
+export function renderDayCard(): string {
   if (!dayCard) {
     if (history.length > 0) {
       return "";
@@ -446,7 +440,7 @@ export function renderDayCard(todayStreakDays: number): string {
           <span class="share-stats">
             <span><small>Focused</small><strong>—</strong></span>
             <span><small>Attention span</small><strong>—</strong></span>
-            <span><small>Streak</small><strong>${streakLabel(todayStreakDays)}</strong></span>
+            <span><small>Streak</small><strong>${streakLabel(streakDays())}</strong></span>
           </span>
         </div>
         <p class="share-hint">Finish a session and its card lands here</p>

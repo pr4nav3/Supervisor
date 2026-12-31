@@ -19,14 +19,6 @@ COBALT = (50, 103, 255, 255)
 CLEAR = (0, 0, 0, 0)
 
 
-def lerp(a: int, b: int, t: float) -> int:
-    return int(round(a + (b - a) * t))
-
-
-def mix(c0: tuple[int, int, int, int], c1: tuple[int, int, int, int], t: float) -> tuple[int, int, int, int]:
-    return tuple(lerp(a, b, t) for a, b in zip(c0, c1))  # type: ignore[return-value]
-
-
 SUPERSAMPLE = 8
 
 

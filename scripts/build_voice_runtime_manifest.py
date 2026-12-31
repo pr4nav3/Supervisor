@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 WORKER_API_VERSION = 1
 REQUIRED_TARGETS = {"macos-arm64", "windows-x64"}
+APP_SOURCE = Path(__file__).parents[1] / "src-tauri" / "src" / "voice_runtime.rs"
 
 
 def load_asset(path: Path) -> dict[str, Any]:
@@ -73,6 +74,15 @@ def build_manifest(version: str, asset_paths: Sequence[Path], partial: bool = Fa
     }
 
 
+def outdated_sizes(manifest: dict[str, Any], app_source: str) -> list[str]:
+    """The app names a download size before it reads this list, from numbers in its own source."""
+    return [
+        f"{runtime['target']} is now {runtime['bytes']:_} bytes: update ENGINE_ZIP_BYTES in {APP_SOURCE.name}"
+        for runtime in manifest["runtimes"]
+        if f"{runtime['bytes']:_}" not in app_source
+    ]
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Build a Supervisor voice-runtime release manifest."
@@ -89,12 +99,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         manifest = build_manifest(args.version, args.assets, args.partial)
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        temporary = args.output.with_suffix(args.output.suffix + ".tmp")
-        temporary.write_text(
+        args.output.write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
-        temporary.replace(args.output)
+        for line in outdated_sizes(manifest, APP_SOURCE.read_text(encoding="utf-8")):
+            print(f"warning: {line}")
     except (OSError, ValueError, KeyError) as e:
         raise SystemExit(f"error: {e}")
     print(args.output)

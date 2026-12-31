@@ -935,10 +935,6 @@ audio {
   margin-top: 12px;
 }
 
-.busy-backdrop {
-  z-index: 24;
-}
-
 .busy-panel {
   width: min(460px, 100%);
 }

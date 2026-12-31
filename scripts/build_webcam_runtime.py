@@ -31,8 +31,6 @@ STAGED = REPO / "build" / "webcam"
 def main() -> int:
     models = verify_models(WORKER_DIR / "models")
     build_root = REPO / "build" / "webcam_pyinstaller"
-    if build_root.exists():
-        shutil.rmtree(build_root)
     subprocess.check_call(
         [
             sys.executable,

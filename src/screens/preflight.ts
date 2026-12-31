@@ -1,13 +1,12 @@
 import type { AppRule, Strictness } from "../core/types";
-import { attr, composing, escapeHtml, modal, showProblem } from "../core/dom";
-import { clearLastError, draft, setActiveTab, setSettingsView, settings } from "../core/state";
+import { attr, composing, escapeHtml, modal, modalHead, showProblem } from "../core/dom";
+import { clearLastError, draft, setActiveTab, settings } from "../core/state";
 import { invokeSnapshot, paintSlot, render, runAction } from "../core/shell";
 import { renderAccessNotice } from "./firstRun";
-import { cloneRules, distractions, renderRuleEditor, ruleEditor, sameRule, savePendingRule, setRuleEditor } from "./rules";
+import { distractions, renderRuleEditor, ruleEditor, sameRule, savePendingRule, setRuleEditor } from "./rules";
 import { STRICTNESS_HELP, strictnessOptions } from "./settings";
 import {
-  refreshVoiceStatus, renderVoiceGapNotice, selectedVoice, setClipsVoiceId, updateSelectedVoice,
-  voiceOptions,
+  renderVoiceGapNotice, selectedVoice, setClipsVoiceId, updateSelectedVoice, voiceOptions,
 } from "./voice";
 import { animateOnArrival } from "./history";
 import { allowChip, groupAllowed } from "./session";
@@ -33,13 +32,7 @@ export function renderPreflightModal(): string {
   const allowedCount = groups.filter((group) => groupAllowed(group, preflightExceptions)).length;
   const progress = (draft.duration_minutes - 15) / 75;
   return modal("preflight-panel", "preflight-title", `
-        <div class="modal-head">
-          <div>
-            <p class="eyebrow">New session</p>
-            <h2 id="preflight-title">Start a focus session</h2>
-          </div>
-          <button class="small-button" type="button" data-action="close-preflight">Cancel</button>
-        </div>
+        ${modalHead("modal-head", "preflight-title", "New session", "Start a focus session", "close-preflight", "Cancel")}
 
         <div class="preflight-main">
           <label class="preflight-goal">
@@ -107,7 +100,7 @@ function renderPomodoroField(): string {
   // Eight long rounds run past midnight: "6:19 AM" alone reads as this morning.
   const done = end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (end.getDate() === new Date().getDate() ? "" : " tomorrow");
   return `
-    <section class="duration-field pomodoro-field">
+    <section class="duration-field">
       <div class="duration-head"><span>Work / break</span><span>Rounds</span></div>
       <div class="pomodoro-row">
         <div class="pomodoro-rhythms" role="group" aria-label="Work and break minutes">
@@ -171,7 +164,7 @@ export function bindPreflight(root: ParentNode): void {
 
   root.querySelector<HTMLInputElement>("#preflight-duration")?.addEventListener("input", (event) => {
     const slider = event.target as HTMLInputElement;
-    draft.duration_minutes = Number(slider.value || 25);
+    draft.duration_minutes = Number(slider.value);
     slider.style.setProperty("--range-p", String((draft.duration_minutes - 15) / 75));
     const output = root.querySelector("#preflight-duration-output");
     if (output) {
@@ -204,7 +197,7 @@ async function startSession(source: string): Promise<boolean> {
       goal: draft.goal,
       duration_minutes: draft.duration_minutes,
       strictness: draft.strictness,
-      exceptions: cloneRules(preflightExceptions),
+      exceptions: preflightExceptions,
       pomodoro:
         draft.mode === "pomodoro"
           ? {
@@ -222,7 +215,7 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
     if (action === "session-mode") {
       draft.mode = source?.dataset.mode === "pomodoro" ? "pomodoro" : "timer";
     } else if (action === "pomodoro-rhythm") {
-      draft.rhythm = Math.min(POMODORO_RHYTHMS.length - 1, Math.max(0, Number(source?.dataset.index ?? 0)));
+      draft.rhythm = Number(source?.dataset.index);
     } else {
       draft.rounds = Math.min(8, Math.max(1, draft.rounds + Number(source?.dataset.step ?? 0)));
     }
@@ -235,7 +228,7 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
     if (group) {
       // The chip's website and app are allowed, or counted again, together.
       const others = preflightExceptions.filter((exception) => !group.rules.some((rule) => sameRule(exception, rule)));
-      preflightExceptions = groupAllowed(group, preflightExceptions) ? others : [...others, ...group.rules.map((rule) => ({ ...rule }))];
+      preflightExceptions = groupAllowed(group, preflightExceptions) ? others : [...others, ...group.rules];
       paintPreflightLayer();
     }
     return;
@@ -245,7 +238,6 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
     preflightExceptions = [];
     // A strictness picked here is for that one session; each start screen begins at the default.
     draft.strictness = settings.default_strictness;
-    draft.duration_minutes = Math.min(90, Math.max(15, draft.duration_minutes));
     preflightBlocksOpen = false;
     preflightAdvancedOpen = false;
     preflightOpen = true;
@@ -286,13 +278,9 @@ export async function preflightAction(action: string, source?: HTMLElement): Pro
 
   if (action === "open-voice-from-start") {
     preflightOpen = false;
-    setRuleEditor(null);
     setClipsVoiceId(draft.voiceId);
     setActiveTab("settings");
-    setSettingsView("voice");
-    // Drawn from the status already read; it repaints in place when the fresh one answers.
-    render();
-    await refreshVoiceStatus();
+    await runAction("open-voice-settings");
     return;
   }
 }
