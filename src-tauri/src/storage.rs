@@ -1055,22 +1055,20 @@ impl SessionStorage {
 
     /// Activity keys the user answered "work" for after a session.
     pub fn known_work(&self) -> Result<Vec<String>, String> {
-        match self.setting(KNOWN_WORK_KEY)? {
-            Some(value) => serde_json::from_str(&value).map_err(|error| error.to_string()),
-            None => Ok(Vec::new()),
-        }
+        self.json_setting(KNOWN_WORK_KEY)
     }
 
     /// The answers to "were any of these a distraction?": this session's time on each named
     /// distraction becomes distracted time, and the rest is remembered as work.
     pub fn review_session(&self, session_id: u64, distractions: &[(String, String)], work: &[String]) -> Result<(), String> {
+        // Before the transaction: one that can't be read is set aside, which must not be undone.
+        let mut known = self.known_work()?;
         let tx = self.conn.unchecked_transaction().map_err(|error| error.to_string())?;
         for (kind, key) in distractions {
             tx.execute("UPDATE span SET state = 'distracted'
                         WHERE session_id = ?1 AND kind = ?2 AND activity_key = ?3 AND state = 'focused'",
                 params![session_id, kind, key]).map_err(|error| error.to_string())?;
         }
-        let mut known = self.known_work()?;
         for key in work {
             if !known.contains(key) {
                 known.push(key.clone());
@@ -1086,6 +1084,7 @@ impl SessionStorage {
     /// session only; the rules are untouched. Moved to work it is remembered as work, so the
     /// review never asks about it; moved to distraction it is forgotten as work.
     pub fn set_session_app_distraction(&self, session_id: u64, kind: &str, key: &str, distraction: bool) -> Result<(), String> {
+        let mut known = self.known_work()?;
         let tx = self.conn.unchecked_transaction().map_err(|error| error.to_string())?;
         let sql = if distraction {
             "UPDATE span SET state = 'distracted'
@@ -1095,7 +1094,6 @@ impl SessionStorage {
              WHERE session_id = ?1 AND kind = ?2 AND activity_key = ?3 AND state IN ('distracted', 'suspicious')"
         };
         tx.execute(sql, params![session_id, kind, key]).map_err(|error| error.to_string())?;
-        let mut known = self.known_work()?;
         known.retain(|item| item != key);
         if !distraction {
             known.push(key.to_string());
