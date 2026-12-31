@@ -326,11 +326,30 @@ fn media_access(kind: &objc2_av_foundation::AVMediaType, denied: &str) -> Result
     }
 }
 
-/// Whether `window` goes out of view when the app is hidden. Main thread only.
-pub fn hide_with_app(window: &tauri::WebviewWindow, hides: bool) {
-    if let Ok(pointer) = window.ns_window() {
-        let window: &objc2_app_kit::NSWindow = unsafe { &*pointer.cast() };
-        window.setCanHide(hides);
+/// Sets whether `window` goes out of view when the app is hidden. True when it is to be out of
+/// view now. Main thread only.
+pub fn hides_with_app(window: &tauri::WebviewWindow, hides: bool) -> bool {
+    let (Some(mtm), Ok(pointer)) = (objc2::MainThreadMarker::new(), window.ns_window()) else { return false };
+    let window: &objc2_app_kit::NSWindow = unsafe { &*pointer.cast() };
+    window.setCanHide(hides);
+    hides && objc2_app_kit::NSApplication::sharedApplication(mtm).isHidden()
+}
+
+/// Runs `back` each time the app comes back from being hidden, for the life of the app.
+pub fn when_unhidden(back: impl Fn() + 'static) {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    let heard = block2::RcBlock::new(move |_: *mut AnyObject| back());
+    let name = objc2_foundation::NSString::from_str("NSApplicationDidUnhideNotification");
+    unsafe {
+        let centre: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+        // The centre keeps what it gives back.
+        let _: *mut AnyObject = msg_send![
+            centre,
+            addObserverForName: &*name,
+            object: std::ptr::null_mut::<AnyObject>(),
+            queue: std::ptr::null_mut::<AnyObject>(),
+            usingBlock: &*heard
+        ];
     }
 }
 

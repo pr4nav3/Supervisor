@@ -1162,6 +1162,18 @@ fn status_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
                         // The keyboard's way to the card: Supervisor, then Cmd-`.
                         | NSWindowCollectionBehavior::ParticipatesInCycle,
                 );
+                // The timer that waited while Supervisor was hidden (`set_status_window_size`).
+                let window = window.clone();
+                macos::when_unhidden(move || {
+                    let wanted = {
+                        let state = window.app_handle().state::<AppState>();
+                        let sessions = sessions(&state);
+                        sessions.status_window_enabled() && sessions.has_current()
+                    };
+                    if wanted {
+                        let _ = window.show();
+                    }
+                });
             }
         })?;
     }
@@ -1618,15 +1630,19 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         drop(pending);
         // Put up afresh: a window that was already up when an app went to full screen can stay
         // behind on the desktop, and showing it again there doesn't move it.
-        // With Supervisor hidden (Cmd-H, or another app's Hide Others) a card shows by itself;
-        // the timer comes back with Supervisor.
+        // With Supervisor hidden (Cmd-H, or another app's Hide Others) a card shows by itself.
+        // The timer waits: showing it would bring the main window back too.
         #[cfg(target_os = "macos")]
-        {
+        let waits = {
             let _ = window.hide();
-            macos::hide_with_app(&window, !center);
-        }
+            macos::hides_with_app(&window, !center)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let waits = false;
         place_status_window(&window, size, center)?;
-        let _ = window.show();
+        if !waits {
+            let _ = window.show();
+        }
         Ok(0)
     }
 }
