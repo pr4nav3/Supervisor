@@ -1522,7 +1522,7 @@ impl SessionStorage {
         let sessions = self.summaries(
             "AND substr(started_at, 1, 10) >= ?1 AND substr(started_at, 1, 10) < ?2 ORDER BY started_at DESC",
             params![from, to],
-            |summary| local_day_in(&summary.started_at, &start, &end).is_some(),
+            |summary| local_day_in(&summary.started_at, &start, &end),
         )?;
         // Start times are UTC and sort as text, so the first one is the oldest day.
         let oldest: Option<String> = self
@@ -2204,13 +2204,9 @@ fn longest_stretch(sessions: &[RecapSession]) -> u64 {
     sessions.iter().map(|session| session.longest_stretch_seconds).max().unwrap_or(0)
 }
 
-fn local_day_in(started_at: &str, start: &str, end_exclusive: &str) -> Option<String> {
+fn local_day_in(started_at: &str, start: &str, end_exclusive: &str) -> bool {
     let day = local_day(started_at);
-    if day.as_str() >= start && day.as_str() < end_exclusive {
-        Some(day)
-    } else {
-        None
-    }
+    day.as_str() >= start && day.as_str() < end_exclusive
 }
 
 // ponytail: ±1 UTC day covers every real zone. Widen this if a zone ever exceeds 24 hours.
