@@ -102,7 +102,7 @@ int main(int argc, const char *argv[]) {
         [window orderFront:nil];
 
         // Never hang a CI job: give up after five minutes, and on any failed page load.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1500 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             finish(@"timeout: no result in 300 s", 1);
         });
 

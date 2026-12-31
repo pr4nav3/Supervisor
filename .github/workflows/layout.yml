@@ -1,0 +1,63 @@
+# Testing branch only, never for main: every screen resized, against the same screen opened at that
+# size, in WebKit on Linux, or on a Mac when the commit message says [mac].
+name: layout
+
+on:
+  push:
+    branches: [test-resize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: layout
+
+jobs:
+  linux:
+    if: ${{ !contains(github.event.head_commit.message, '[mac]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: |
+          mkdir -p "$RUNNER_TEMP/pw" "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm i playwright@1 >/dev/null && npx playwright install --with-deps webkit >/dev/null
+      - run: PW="$RUNNER_TEMP/pw" OUT="$RUNNER_TEMP/out" PLANTS=frozen RUN="node scripts/mac-ui-check/linux.mjs" sh scripts/mac-ui-check/resize.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  mac:
+    if: ${{ contains(github.event.head_commit.message, '[mac]') }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          clang -O -fobjc-arc -framework Cocoa -framework WebKit -o "$RUNNER_TEMP/webkit-eval" scripts/mac-ui-check/webkit-eval.m
+          OUT="$RUNNER_TEMP/out" PLANTS="old-rows" RUN="$RUNNER_TEMP/webkit-eval" sh scripts/mac-ui-check/resize.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
