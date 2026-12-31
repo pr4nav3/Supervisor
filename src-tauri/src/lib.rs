@@ -1638,7 +1638,18 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
         // back to the app the user came from.
         #[cfg(target_os = "macos")]
         if !center && window.is_focused().unwrap_or(false) {
+            // macOS looks for the next window of ours to have it and puts that one on top: the
+            // main window, over the app the user is in. So for that moment it can't.
+            let in_use = objc2::MainThreadMarker::new()
+                .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive());
+            let main = app.get_webview_window(MAIN_WINDOW_LABEL).filter(|_| !in_use);
+            if let Some(main) = &main {
+                let _ = main.set_focusable(false);
+            }
             let _ = window.hide();
+            if let Some(main) = &main {
+                let _ = main.set_focusable(true);
+            }
         }
         place_status_window(&app, size, center)?;
         let _ = window.show();
