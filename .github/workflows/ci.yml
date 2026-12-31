@@ -46,4 +46,13 @@ jobs:
         run: npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}'
       - name: Lay out every screen in WebKit (macOS)
         if: runner.os == 'macOS'
-        run: sh scripts/mac-ui-check/check.sh
+        run: |
+          mkdir -p "$RUNNER_TEMP/screens"
+          SNAP_DIR="$RUNNER_TEMP/screens" sh scripts/mac-ui-check/check.sh
+      - name: Keep the pictures of every screen (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
+          retention-days: 7
