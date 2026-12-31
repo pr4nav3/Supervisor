@@ -1,0 +1,34 @@
+# TESTING BRANCH ONLY, never for main. The new tests with the rule switched off (as main is) and
+# with it, on Windows alone: the Macs are scarce.
+name: own-lines
+on:
+  push:
+    branches: [test-own-lines]
+permissions:
+  contents: read
+jobs:
+  tests:
+    if: contains(github.event.head_commit.message, '[tests]')
+    strategy:
+      fail-fast: false
+      matrix:
+        commit: [7c3d18134d0c5005ad26d4ee7c1ca9489eb9caec, 5ce44b0119e8a12bf6aa6d9d80394cec82977cb8]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run check
+      - run: cargo test
+        working-directory: src-tauri
