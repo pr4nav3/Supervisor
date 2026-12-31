@@ -105,10 +105,10 @@ async fn start_session(
 }
 
 #[tauri::command]
-fn get_session_snapshot(state: State<'_, AppState>) -> Result<SessionSnapshot, String> {
+fn get_session_snapshot(state: State<'_, AppState>) -> SessionSnapshot {
     let sessions = sessions(&state);
     let now = state.started_at.elapsed();
-    Ok(sessions.snapshot(now))
+    sessions.snapshot(now)
 }
 
 #[tauri::command]
@@ -182,8 +182,8 @@ async fn allow_current_for_session(rule: Option<focus::AppRule>, state: State<'_
 }
 
 #[tauri::command]
-fn get_history(state: State<'_, AppState>) -> Result<Vec<SessionSummary>, String> {
-    Ok(sessions(&state).history())
+fn get_history(state: State<'_, AppState>) -> Vec<SessionSummary> {
+    sessions(&state).history()
 }
 
 #[tauri::command]
@@ -392,8 +392,8 @@ fn arch_line(build: &str, machine: &str) -> String {
 }
 
 #[tauri::command]
-fn get_rules(state: State<'_, AppState>) -> Result<Vec<focus::AppRule>, String> {
-    Ok(sessions(&state).rules())
+fn get_rules(state: State<'_, AppState>) -> Vec<focus::AppRule> {
+    sessions(&state).rules()
 }
 
 /// Turns what the user typed into a website or app rule, or says why it can't be one.
