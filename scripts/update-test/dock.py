@@ -3,6 +3,7 @@
     python3 dock.py Supervisor.app OUT_DIR granted dock_quit
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -91,7 +92,8 @@ def dock_quit(mac):
         told.update(osascript_quit(mac))
         seen(mac, "a quit event")
         return told
-    mac.check("a quit event during a session asks", asks, lambda: cancelled(mac))
+    if not mac.check("a quit event during a session asks", asks, lambda: cancelled(mac)) and os.environ.get("MUST_ASK"):
+        raise Failed("AppKit's own handler answered: nothing after this means anything")
     ready(mac)
 
     def kept():

@@ -39,6 +39,8 @@ jobs:
         working-directory: app
         run: cargo test --manifest-path src-tauri/Cargo.toml a_recording_nobody_saved
       - name: After
+        env:
+          MUST_ASK: 1
         run: |
           grep -n 'kAEQuitReason\|kAEQuitAll\|kAEReallyLogOut' "$(xcrun --show-sdk-path)"/System/Library/Frameworks/CoreServices.framework/Frameworks/AE.framework/Headers/AERegistry.h || true
           which=after
