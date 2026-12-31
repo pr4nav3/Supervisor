@@ -783,10 +783,7 @@ impl SessionStorage {
     /// and an app with the same name show as one chip. Only the chips read these: matching,
     /// reports and history never do.
     pub fn rule_names(&self) -> Result<HashMap<String, String>, String> {
-        Ok(self
-            .setting(RULE_NAMES_KEY)?
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default())
+        self.json_setting(RULE_NAMES_KEY)
     }
 
     pub fn set_rule_names(&self, names: HashMap<String, String>) -> Result<HashMap<String, String>, String> {
