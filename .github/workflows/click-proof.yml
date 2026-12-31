@@ -1,0 +1,43 @@
+# Test only, never for main: is a click lost when the page redraws under it, on main and with the fix.
+name: click-proof
+on:
+  push:
+    branches: [click-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: The new tests on main's page, which have to fail
+        run: |
+          git checkout 0c760ade86afef8e9296fb0567800c1f0b63b6e6 -- src
+          if node --experimental-strip-types --test scripts/main.test.mjs > old.txt; then echo "the tests pass on main's page"; cat old.txt; exit 1; fi
+          grep -E "^(not ok|ok)|error:" old.txt
+      - run: npm install --no-save playwright@1.56.1 && npx playwright install --with-deps webkit chromium
+      - name: Real presses on main's page
+        run: |
+          npx vite --host 127.0.0.1 --port 1420 --strictPort > vite.txt 2>&1 &
+          echo $! > vite.pid
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:1420/scripts/mac-ui-check/mock.html > /dev/null && break; sleep 1; done
+          node scripts/click-proof/proof.mjs lost
+      - name: Real presses with the fix
+        if: always()
+        run: |
+          kill "$(cat vite.pid)" || true
+          git checkout HEAD -- src
+          sleep 2
+          npx vite --host 127.0.0.1 --port 1420 --strictPort > vite2.txt 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:1420/scripts/mac-ui-check/mock.html > /dev/null && break; sleep 1; done
+          node scripts/click-proof/proof.mjs kept
