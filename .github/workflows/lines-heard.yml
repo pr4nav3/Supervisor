@@ -17,10 +17,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install faster-whisper "onnx-asr[cpu,hub]" && pip freeze
-      - run: python scripts/lines-heard/heard.py "$RUNNER_TEMP/out"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: heard
-          path: ${{ runner.temp }}/out/*.json
-          retention-days: 14
+      - run: git fetch --depth 1 origin refs/tags/v1.0:refs/tags/v1.0 && python scripts/lines-heard/closer.py
