@@ -1497,7 +1497,8 @@ impl SessionStorage {
 
     pub fn get_trends(&self) -> Result<TrendsData, String> {
         let sessions = self.recap_sessions(None, None)?;
-        let monday = this_monday();
+        let today = local_today();
+        let monday = monday_on_or_before(today);
         let oldest = monday.saturating_sub(time::Duration::days(((TREND_WEEK_COUNT - 1) * 7) as i64));
         let oldest_day = format_day(oldest);
         let has_earlier = sessions.iter().any(|session| session.day < oldest_day);
@@ -1507,7 +1508,7 @@ impl SessionStorage {
             daily_focus = daily_focus.split_off(daily_focus.len() - 400);
         }
 
-        let weeks = self.trend_periods(TrendUnit::Week, local_today(), Some(oldest))?;
+        let weeks = self.trend_periods(TrendUnit::Week, today, Some(oldest))?;
         Ok(TrendsData {
             daily_focus,
             weeks,
@@ -2158,10 +2159,6 @@ fn local_offset_at(instant: time::OffsetDateTime) -> time::UtcOffset {
 fn local_today() -> time::Date {
     let now = time::OffsetDateTime::now_utc();
     now.to_offset(local_offset_at(now)).date()
-}
-
-fn this_monday() -> time::Date {
-    monday_on_or_before(local_today())
 }
 
 fn calendar_day(instant: time::OffsetDateTime, offset: time::UtcOffset) -> String {
