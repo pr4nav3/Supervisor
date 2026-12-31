@@ -87,6 +87,16 @@ try:
     done = run(*(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script] if WINDOWS else ["sh", script]), env=environment, timeout=300)
     log(f"the install script took {time.time() - began:.0f} s\n", done.stdout[-700:], done.stderr[-500:])
     check("the install script finishes", done.returncode == 0, done.returncode)
+    if not WINDOWS:
+        try:
+            wait("the new app's page", answers, 45, 1)
+        except RuntimeError:
+            # `open` did not hand the hook on: started once more, with it.
+            log("the app the script opened has no hook; running:", running())
+            picture("opened-by-the-script")
+            run("pkill", "-TERM", "-f", str(INSTALLED) + "/Contents/MacOS/")
+            wait("the app to close", lambda: not running(), 30)
+            run("open", INSTALLED, "--env", f"SUPERVISOR_AUTOMATION={HOOK}")
     wait("the new app's page", answers, 60, 1)
     time.sleep(5)
     picture("after")
@@ -165,6 +175,11 @@ try:
         check("an uninstall leaves no file of the program", not files(INSTALLED), files(INSTALLED)[:10])
         check("nor an entry or a shortcut", not listed() and not shortcuts(), listed() + shortcuts())
         check("the sessions are left for a later install", len(stored("uninstalled")["sessions"]) == 2)
+    else:
+        run("pkill", "-TERM", "-f", str(INSTALLED) + "/Contents/MacOS/")
+        wait("the app to close", lambda: not running(), 30)
+        signed = run("codesign", "--verify", "--deep", "--strict", INSTALLED)
+        check("the installed app's signature is whole", signed.returncode == 0, signed.stderr.strip())
 except Exception as error:
     check("the test ran to its end", False, repr(error))
     picture("stopped")

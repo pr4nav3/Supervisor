@@ -325,6 +325,8 @@ def rounds(count):
     threading.Thread(target=ThreadingTCPServer(("127.0.0.1", 8779), Feed).serve_forever, daemon=True).start()
     serve(entry["signature"], package)
     ahead = 0
+    if not WINDOWS:
+        subprocess.run(["open", "-a", "TextEdit"])  # someone else to be behind
     for turn in range(1, count + 1):
         if WINDOWS:
             installer, = (built / "old").glob("*.exe")
@@ -345,7 +347,7 @@ def rounds(count):
         time.sleep(20)
         assert version() == "1.0.1" and running() and not first & running(), (version(), running())
         after = front()
-        in_front = "supervisor" in after.lower() and "Hosted" not in after
+        in_front = after.startswith("supervisor ") if WINDOWS else NAME in after
         ahead += in_front
         log(f"round {turn}: before the click {before!r}, 20 s after it {after!r}:", "in front" if in_front else "BEHIND")
         if turn <= 2 or not in_front:

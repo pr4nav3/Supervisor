@@ -65,6 +65,21 @@ jobs:
       - name: Install today's version over it
         if: steps.built.outputs.cache-primary-key
         run: python scripts/from-published/check_new.py "$RUNNER_TEMP/out" new-built
+      # Kept in this job because a Mac is hard to get: the clicked update of update-test, counted.
+      - name: Build the updater's two versions
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[and rounds]') }}
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+          BUNDLE: ${{ runner.os == 'Windows' && 'nsis' || 'app' }}
+        run: |
+          rm -rf build/webcam
+          [ -d node_modules ] || npm ci
+          python scripts/update-test/build.py $BUNDLE update-built
+      - name: Ten clicked updates
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[and rounds]') }}
+        env:
+          ROUNDS: "10"
+        run: python scripts/update-test/drive.py update-built "$RUNNER_TEMP/out/rounds"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
