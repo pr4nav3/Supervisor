@@ -553,6 +553,48 @@ def first_moments(mac):
     subprocess.run(["open", str(mac.app)], check=True, timeout=30)
 
 
+def starts(mac):
+    """Where the time goes at each start, for the build that says so (mac-timed): by turns with and
+    without the page's 50 ms timer, so both are measured on one Mac under the same load."""
+    machine = {"runner": os.environ.get("RUNNER_NAME"), "about": subprocess.run(
+        ["sysctl", "-n", "kern.hostname", "hw.model", "hw.ncpu", "hw.memsize", "kern.boottime", "kern.osproductversion"],
+        capture_output=True, text=True).stdout.split("\n")}
+
+    def load():
+        busy = subprocess.run(["ps", "-Aceo", "pcpu,comm", "-r"], capture_output=True, text=True).stdout.splitlines()[1:]
+        return {"one minute": round(os.getloadavg()[0], 1), "cpu % now": round(sum(float(line.split()[0]) for line in busy)),
+                "busiest": [" ".join(line.split()) for line in busy[:4]]}
+
+    def one(turn):
+        timer = turn % 2 == 1
+        mac.js(f"localStorage.setItem('no launch timer', '{'' if timer else 1}')")
+        time.sleep(3)  # WebKit writes it to disk a little later
+        mac.stop()
+        time.sleep(3)
+        before = load()
+        mac.start()
+        time.sleep(4)  # past the 3 s fallback
+        if (mac.js("return localStorage.getItem('no launch timer')") == "") != timer:
+            raise RuntimeError("not tested: the switch for the timer did not last until this start")
+        clock = {"page began": mac.js("return performance.timeOrigin")}
+        for name, at in mac.js("return performance.getEntriesByType('mark').map((mark) => [mark.name, performance.timeOrigin + mark.startTime])"):
+            clock.setdefault(name, at)
+        for at, name in re.findall(r"^probe \d+ at (\d+) (.+)$", mac.stderr.read_text(errors="replace"), re.M):
+            if name.startswith(("main ", "shown ", "the app is", "get_")):
+                clock.setdefault(name, int(at))
+        times = dict(sorted(((name, round(at - mac.opened * 1000)) for name, at in clock.items()), key=lambda one: one[1]))
+        row = {"start": turn, "50 ms timer": timer, "ms after open": times, "load before": before, "load after": load()}
+        mac.log("start", json.dumps(row))
+        missing = [name for name in ("snapshot in", "trends in", "voice status in", "drawn", "main window_painted") if name not in times]
+        shown = [name for name in times if name.startswith("shown ")]
+        if missing or len(shown) != 1 or ("timer came" in times) != timer:
+            raise Failed(f"the times are not all there, missing {missing}, shown {shown}: {row}")
+        return row
+    mac.note("the machine these starts are from", machine)
+    for turn in range(1, 13):
+        mac.check(f"the times of start {turn} of 12 were read", lambda: one(turn))
+
+
 def permission(mac):
     wanted = "granted" if mac.granted else "missing"
     mac.check(f"the app says Accessibility is {wanted}", lambda: equal(
@@ -1702,7 +1744,7 @@ def quits_clean(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "first_moments": first_moments, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
+    "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "card_grows": card_grows,
     "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "safari_at_once": safari_at_once, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,

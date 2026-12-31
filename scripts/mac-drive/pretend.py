@@ -132,7 +132,7 @@ class Fake(drive.Mac):
     def pid(self): return 7 if self.running else None
     def picture(self,p): return None
     def start(self):
-        self.running=True; self.row=self.pending if 'lategrant' in self.f and hasattr(self,'pending') else self.row; self.shown_after=1.0; self.opened=clock[0]; self.stderr=self.out/'e.txt'; self.stderr.write_text('did not draw in time' if 'slowlaunch' in self.f or 'coldmac' in self.f else '')
+        self.running=True; self.row=self.pending if 'lategrant' in self.f and hasattr(self,'pending') else self.row; self.shown_after=1.0; self.opened=clock[0]; self.stderr=self.out/'e.txt'; self.stderr.write_text('did not draw in time' if 'slowlaunch' in self.f or 'coldmac' in self.f else f'probe 5 at {int(clock[0]*1000)+600} main window_painted\nprobe 6 at {int(clock[0]*1000)+601} shown because the page asked\n')
         if self.cur: self.end('abandoned')
         self.quitask=False; self.hidden=False
     def first_frames(self,app,folder,act,seconds=8):
@@ -187,7 +187,9 @@ class Fake(drive.Mac):
         if 'splice(0)' in body: return ([[True,228]]*3 if 'flash' in self.f else [])+[[True,312 if 'nosize' in self.f else 420]]*30 if self.carded() else []
         if 'visibilitychange' in body: return
         if '.overlay-shell' in body and 'textContent' in body: return 'On task'
-        if "'mark'" in body: return [['snapshot in',int(clock[0]*1000)]]
+        if 'localStorage.setItem' in body: self.notimer="'1'" in body; return
+        if 'localStorage.getItem' in body: return '1' if self.notimer and 'switchlost' not in self.f else ''
+        if "'mark'" in body: return [[n,int(self.opened*1000)+500] for n in ['snapshot in','trends in','voice status in']+([] if 'notimes' in self.f else ['drawn'])+([] if getattr(self,'notimer',False) and 'timeranyway' not in self.f else ['timer came'])]
         if 'timeOrigin' in body: return clock[0]*1000
         if 'getEntriesByType' in body: return dict(page_ready_ms=3034 if 'coldmac' in self.f else 300,first_paint_ms=400)
         if 'driveFrames' in body: return
@@ -246,7 +248,7 @@ def kill(pid,sig):
     m=M[0]; m.running=False
     if sig==6 and 'silentcrash' not in m.f: (drive.CRASHES/f'supervisor-{clock[0]}.ips').write_text('')
     if sig==15: m.end('stopped')
-drive.os=types.SimpleNamespace(kill=kill)
+drive.os=types.SimpleNamespace(kill=kill,environ={},getloadavg=lambda:(1.0,1.0,1.0))
 def setg(v):
     def f(app,p):
         if 'stuckgrant' not in M[0].f and 'lategrant' not in M[0].f: M[0].row=v
@@ -289,6 +291,9 @@ for f,want in (('lategrant','failed'),('lategrant+sysgrant','broken')):
 
 for f,want in (('blankfirst','never empty'),('allbusy','reads as blank')):
     code,res=go(True,f); red=[r['check'] for r in res if r['verdict'] in('failed','broken')]; ok=code==1 and len(red)==1 and want in red[0]; bad+=not ok; print('ok ' if ok else 'BAD',f,red)
+
+for f,want,verdict in (('notimes',12,'failed'),('timeranyway',6,'failed'),('switchlost',6,'broken')):
+    code,res=go(True,f); c=[r['verdict'] for r in res if 'the times of start' in r['check']]; ok=code==1 and len(c)==12 and c.count(verdict)==want; bad+=not ok; print('ok ' if ok else 'BAD',f,c)
 
 code,res=go(True,'coldmac'); c=[(r['verdict'],r['check']) for r in res if ('once its page' in r['check'] or 'second launch' in r['check']) and 'call by call' not in r['check']]; ok=len(c)==2 and all(v=='noted' and 'not tested' in n for v,n in c); bad+=not ok; print('ok ' if ok else 'BAD','coldmac',c)
 
