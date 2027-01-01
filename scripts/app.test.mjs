@@ -1031,6 +1031,35 @@ test("the Session done card stays away when its sound comes late and the user ha
   }
 });
 
+test("a session begun with the camera still out has its own 30 s before the notice", () => {
+  const { webcam_enabled } = state.settings;
+  state.settings.webcam_enabled = true;
+  mock.timers.enable({ apis: ["Date"], now: 0 });
+  // History off: every session's id is 0.
+  const down = (elapsed_seconds, change) => {
+    mock.timers.tick(1000);
+    return webcam.cameraDown({ id: 0, status: "active", elapsed_seconds, camera: { live: false }, ...change });
+  };
+  /** The second in which the notice comes. */
+  const comes = (from = 0) => {
+    for (let second = from; second < from + 90; second += 1) if (down(second)) return second;
+  };
+  try {
+    down(0, { camera: { live: true } });
+    assert.equal(comes(), 31);
+    assert.ok([30, 31].includes(comes()), "the next session, the camera out throughout");
+    // As before: a pause and a picture each start the 30 s again.
+    down(40, { status: "paused" });
+    assert.equal(comes(40), 71);
+    down(72, { camera: { live: true } });
+    assert.equal(comes(73), 104);
+  } finally {
+    mock.timers.reset();
+    webcam.cameraDown({ status: "paused" });
+    state.settings.webcam_enabled = webcam_enabled;
+  }
+});
+
 test("See how it went never opens another session's report", async () => {
   const asked = [];
   backend.get_session_report = ({ id }) => (asked.push(id), { ...row(id), spans: [], events: [], apps: [] });

@@ -33,7 +33,8 @@ export function cameraDown(current: CurrentSession): boolean {
     return false;
   }
   cameraDownSince ||= Date.now();
-  return Date.now() - cameraDownSince > 30_000;
+  // The clock can still be the last session's; the camera can't be out longer than this one has run.
+  return current.elapsed_seconds >= 30 && Date.now() - cameraDownSince > 30_000;
 }
 
 export function renderWebcamSettings(): string {
