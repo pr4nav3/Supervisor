@@ -2,7 +2,7 @@
 
 Shipped inside the app. It reports whether a phone is in frame and whether the user is present.
 
-The phone detector is YOLO26s fine-tuned on desk-webcam pictures (`models/phone_detector.onnx`; how, and how it compares with the stock model, in `train/README.md`), plus YuNet for faces. A second, smaller model, the phone check (`models/phone_check.onnx`: DINOv2 ViT-S/14 fine-tuned in `train/`, fp16), looks closer at the two likeliest phones the detector finds in a frame: a square crop around each box, one crop at a time. A frame has a phone when the detector's score and the check's together clear the threshold (`run_tracker.py`); there is no detector-alone rule any more. Frames where the detector sees no likely phone skip the check. `RESULTS.md` is the bakeoff that chose the detector's size.
+The phone detector is YOLO26s fine-tuned on desk-webcam pictures (`models/phone_detector.onnx`; how, and how it compares with the stock model, in `train/README.md`), plus YuNet for faces. A frame has a phone when the detector is at least 0.36 sure of one (`run_tracker.py`). `RESULTS.md` is the bakeoff that chose the detector's size.
 
 ## Dev setup
 
@@ -18,14 +18,9 @@ On macOS the venv path is `.venv-webcam/bin/python`. macOS 14 or newer.
 
 `download_models.py` only checks the pinned files. It downloads YuNet if that file is missing.
 
-`models/phone_detector.onnx` (38 MB) and `models/phone_check.onnx` (43 MB) are **not in git**: `.gitignore` ignores `webcam_worker/models/`. A fresh checkout must get both before the worker will start; without either it stops with an error that names the file. Either:
+`models/phone_detector.onnx` (38 MB) is **not in git**: `.gitignore` ignores `webcam_worker/models/`. A fresh checkout must get it before the worker will start; without it the worker stops with an error that names the file. **Open: where to download it from is not decided.** Until then, export it from the trained checkpoint with `train/train.py export` (the checkpoint is not in git either; see `train/README.md`).
 
-- copy them from the `models/` folder of an installed Supervisor (next to the frozen webcam worker), or
-- export them from the trained checkpoints, the detector with `train/train.py export` and the phone check with `train/verifier.py` (the checkpoints are not in git either; see `train/README.md`).
-
-Either way, `download_models.py` must then pass: it pins the one sha256 of each export that was judged and shipped (detector `129b3232…`, phone check `43c85dcd…`, Windows, 2026-12-23). An export with other tool versions gives different bytes and is rejected; change a pin only after the unit tests and both self-tests pass with the new file.
-
-The phone check comes from Meta's DINOv2 under the Apache License 2.0; `LICENSE-DINOv2` is that licence, and the installer puts a copy next to the model.
+`download_models.py` must then pass: it pins the one sha256 of the export that was judged and shipped (`d62da80a…`, Windows, 2026-11-22). An export with other tool versions gives different bytes and is rejected; change a pin only after the unit tests and both self-tests pass with the new file.
 
 ## Freeze it into the installer
 
