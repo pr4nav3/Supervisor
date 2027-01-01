@@ -50,9 +50,12 @@ def create_session(onnx_path: Path, device: str, threads: int) -> ort.InferenceS
     # DirectML cannot use memory patterns or parallel execution.
     opts.enable_mem_pattern = False
     opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    session = ort.InferenceSession(
-        model, sess_options=opts, providers=[(name, options), "CPUExecutionProvider"]
-    )
+    try:
+        session = ort.InferenceSession(
+            model, sess_options=opts, providers=[(name, options), "CPUExecutionProvider"]
+        )
+    except Exception as exc:
+        raise RuntimeError(f"GPU mode: {name} could not start on this computer: {exc}") from exc
     if session.get_providers()[0] != name:
         raise RuntimeError(f"GPU mode: {name} could not start on this computer (no usable GPU?)")
     return session
