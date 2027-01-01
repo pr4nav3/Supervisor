@@ -2237,13 +2237,21 @@ def webcam_page():
     click('[data-action="open-webcam-settings"]')
 
 
+def gpu_refusals():
+    """Starts on the graphics card that failed so far: each leaves its error in log.txt. The worker itself can be gone within a tenth of a second."""
+    told = (DATA / "log.txt").read_text(encoding="utf-8", errors="replace") if (DATA / "log.txt").exists() else ""
+    return sum(("DmlExecutionProvider" in line or "DmlGraphFusionHelper" in line) and not line.startswith("Camera tracking") for line in told.splitlines())
+
+
 def gpu_off_and_on(name):
     for want in (False, True):
+        before, at = gpu_refusals(), time.time()
         click(".toggle-field:has(#webcam-gpu)")
+        tried = want and wait("a new try on the graphics card", lambda: gpu_refusals() > before and round(time.time() - at, 1), 8)
         check(f"Run on GPU {'on' if want else 'off'} by hand", wait("the setting", lambda: now()["settings"]["webcam_gpu"] == want, 4))
         rows = watch(f"{name}, GPU {'on again' if want else 'off'}", 45 if want else 12)
         if want:
-            check(f"{name}: switched on again, the graphics card is tried anew", any(row[2] == "gpu" for row in rows), rows)
+            check(f"{name}: switched on again, the graphics card is tried anew", tried or any(row[2] == "gpu" for row in rows), f"failed tries {before} -> {gpu_refusals()}, the first new one {tried} s after the press; {rows}")
 
 
 def stays(name, rows):
