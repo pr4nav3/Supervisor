@@ -220,7 +220,7 @@ async function init(): Promise<void> {
       await refreshSnapshotNow();
       void playSessionOver();
     });
-    // Quit (the tray, the main window's X or Cmd-Q) with a session running: ask first.
+    // Quit (the tray, the Dock, the main window's X or Cmd-Q) with a session running: ask first.
     await listen("quit-requested", () => {
       setQuitConfirmOpen(true);
       paintModalLayer();
