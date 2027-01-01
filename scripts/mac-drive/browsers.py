@@ -465,7 +465,7 @@ def round_about(mac):
     other = {"target": "app", "value": "Other"}
 
     def forward(name):
-        bundle = mac.stage_app if name == "Neutral" else mac.other_app
+        bundle = {"Neutral": mac.stage_app, "Other": mac.other_app}.get(name, f"/System/Applications/{name}.app")
         subprocess.run(["open", str(bundle)], check=True, timeout=30)
 
     def switched(first, then):
@@ -495,6 +495,32 @@ def round_about(mac):
             return f"{words} {after:.1f} s after the switch"
         return test
 
+    def three_in_turn():
+        """Another one every 10 s: the wait of 30 s ends as the fourth look begins."""
+        names = ["Neutral", "Other", "Calculator"]
+        forward("Calculator")
+        subprocess.run(["open", str(mac.other_app), "--args", "stage", "Other window", "900"], check=True, timeout=30)
+        drive.open_stage(mac)
+        mac.start_session(drive.STAGE, other, {"target": "app", "value": "Calculator"})
+        forward("Neutral")
+        mac.wait("Neutral counted", lambda: mac.focus().get("distracting"), 10)
+        began, turns = time.time() - (mac.focus().get("seconds_on_current_window") or 0), 1
+        while not (words := mac.text(".interrupt-alert h2", "overlay")):
+            if time.time() > began + 100:
+                raise Failed("no reminder in 100 s")
+            if time.time() > began + 10 * turns:
+                forward(names[turns % 3])
+                turns += 1
+            time.sleep(0.05)
+        after = time.time() - began
+        mac.step("the first reminder of three in turn")
+        if after > 36:
+            raise Failed(f"the first reminder came after {after:.1f} s: {words!r}")
+        return f"{words} after {after:.1f} s"
+
+    for turn in range(2):
+        mac.check(f"three distractions in turn, another every 10 s: the first reminder in time, {turn + 1}", three_in_turn, mac.end_session)
+        drive.close("Neutral", "Other", "Calculator")
     for turn in range(3):
         for first, then in (("Neutral", "Other"), ("Other", "Neutral")):
             mac.check(f"a switch from {first} to {then} just before the reminder keeps it, {turn + 1}", switched(first, then), mac.end_session)
