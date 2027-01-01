@@ -693,8 +693,8 @@ function stopDownloadPolling(): void {
   downloadPollId = undefined;
 }
 
-/** The toast shows over an open popup; the notice stays for whoever left it downloading. */
-function downloadFailed(reason: string): void {
+/** The toast shows over an open popup, wherever the page is scrolled; the notice stays at the top. */
+function voiceFailed(reason: string): void {
   setVoiceError(reason);
   showProblem(reason);
 }
@@ -731,7 +731,7 @@ async function pollDownload(): Promise<void> {
       await refreshVoiceStatus(false);
       // A check that never reached the server is said in the popup already.
       if (!download.check_failed) {
-        downloadFailed(download.message);
+        voiceFailed(download.message);
       }
       render();
       return;
@@ -739,7 +739,7 @@ async function pollDownload(): Promise<void> {
   } catch (error) {
     stopDownloadPolling();
     voiceBusy = null;
-    downloadFailed(errorText(error));
+    voiceFailed(errorText(error));
     render();
     return;
   }
@@ -831,7 +831,7 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
     await task();
     voiceError = "";
   } catch (error) {
-    setVoiceError(errorText(error));
+    voiceFailed(errorText(error));
   } finally {
     voiceBusy = null;
     if (redrawAfter) {
