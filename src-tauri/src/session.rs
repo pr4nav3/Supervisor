@@ -617,6 +617,7 @@ impl SessionManager {
             self.unfinished.push(ended);
             self.unfinished_tried_at = now;
         }
+        self.forget_failure_once_saved();
         self.refresh_history();
     }
 
@@ -637,7 +638,17 @@ impl SessionManager {
         let before = self.unfinished.len();
         self.unfinished.retain_mut(|ended| !ended.save(storage));
         if self.unfinished.len() < before {
+            self.forget_failure_once_saved();
             self.refresh_history();
+        }
+    }
+
+    /// The notice says this session may be missing from History. Once every session that ended
+    /// is saved, and the running one has nothing waiting, none is.
+    fn forget_failure_once_saved(&self) {
+        let waiting = self.current.as_ref().is_some_and(|session| session.row == 0 || !session.unsaved.is_empty());
+        if let Some(storage) = self.storage.as_ref().filter(|_| self.unfinished.is_empty() && !waiting) {
+            storage.clear_failure();
         }
     }
 
@@ -4009,6 +4020,16 @@ mod tests {
         for (from, to) in [(100, 400), (0, 60), (1400, 1510), (0, 1510)] {
             assert_eq!(saved(&session_with_a_full_disk(from, to)), whole, "full from {from} to {to}");
         }
+    }
+
+    #[test]
+    fn the_failed_save_notice_goes_once_the_session_is_saved_in_full() {
+        let notice = |manager: &SessionManager| manager.snapshot(seconds(1530)).storage_notice;
+        // Room again during the session, and only after its end.
+        for to in [400, 1510] {
+            assert_eq!(notice(&session_with_a_full_disk(0, to)), None, "full until {to}");
+        }
+        assert!(notice(&session_with_a_full_disk(0, 9999)).is_some(), "still full");
     }
 
     #[test]
