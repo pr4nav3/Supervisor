@@ -164,26 +164,24 @@ static NSDictionary *pressNamed(pid_t pid, NSString *name) {
     return @{@"windows": @([windows count]), @"buttons": names, @"roles": roles};
 }
 
-// The menu that came up beside that point: its items, and PRESS pressed if it is one of them.
+// The menu open there: its items, and PRESS pressed if it is one of them.
 static NSDictionary *menuAt(pid_t pid, CGPoint at, NSString *press) {
     AXUIElementRef app = AXUIElementCreateApplication(pid);
     AXUIElementSetMessagingTimeout(app, 2);
-    for (int way = 1; way >= -1; way -= 2) {
-        AXUIElementRef found = NULL;
-        AXUIElementCopyElementAtPosition(app, at.x + 20, at.y + way * 16, &found);
-        id element = CFBridgingRelease(found);
-        for (int up = 0; element && up < 3; up++) {
-            if ([attribute((__bridge AXUIElementRef)element, kAXRoleAttribute, nil) isEqual:@"AXMenu"]) {
-                NSMutableArray *items = [NSMutableArray array];
-                for (id item in attribute((__bridge AXUIElementRef)element, kAXChildrenAttribute, nil)) {
-                    NSString *title = attribute((__bridge AXUIElementRef)item, kAXTitleAttribute, nil);
-                    if ([title isKindOfClass:NSString.class] && title.length) [items addObject:title];
-                    if (press && [title isEqual:press]) AXUIElementPerformAction((__bridge AXUIElementRef)item, kAXPressAction);
-                }
-                return @{@"items": items};
+    AXUIElementRef found = NULL;
+    AXUIElementCopyElementAtPosition(app, at.x, at.y, &found);
+    id element = CFBridgingRelease(found);
+    for (int up = 0; element && up < 3; up++) {
+        if ([attribute((__bridge AXUIElementRef)element, kAXRoleAttribute, nil) isEqual:@"AXMenu"]) {
+            NSMutableArray *items = [NSMutableArray array];
+            for (id item in attribute((__bridge AXUIElementRef)element, kAXChildrenAttribute, nil)) {
+                NSString *title = attribute((__bridge AXUIElementRef)item, kAXTitleAttribute, nil);
+                if ([title isKindOfClass:NSString.class] && title.length) [items addObject:title];
+                if (press && [title isEqual:press]) AXUIElementPerformAction((__bridge AXUIElementRef)item, kAXPressAction);
             }
-            element = attribute((__bridge AXUIElementRef)element, kAXParentAttribute, nil);
+            return @{@"items": items};
         }
+        element = attribute((__bridge AXUIElementRef)element, kAXParentAttribute, nil);
     }
     return @{};
 }
