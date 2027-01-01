@@ -77,6 +77,7 @@ const firstRun = await import("../src/screens/firstRun.ts");
 const shell = await import("../src/core/shell.ts");
 const state = await import("../src/core/state.ts");
 const dom = await import("../src/core/dom.ts");
+const trends = await import("../src/screens/trends.ts");
 const rules = await import("../src/screens/rules.ts");
 const lines = await import("../src/screens/lines.ts");
 const settle = () => new Promise((done) => setImmediate(() => setImmediate(done)));
@@ -123,6 +124,46 @@ async function reading(current) {
   await settle();
 }
 const does = (type, event = {}) => heard[type].forEach((listener) => listener({ target: { closest: () => null }, ...event }));
+
+test("a session saved minutes after its end is counted on Home, and opens no report", async () => {
+  const before = { ...backend }, was = held.history;
+  const { setItem } = localStorage;
+  const stored = {};
+  localStorage.setItem = (key, value) => { stored[key] = value; };
+  state.setActiveTab("session");
+  const today = () => dom.app.innerHTML.match(/cal-day is-today"[^>]*aria-label="([^"]*)"/)?.[1];
+  const idle = (storage_notice) => () => ({ current: null, settings, storage_notice });
+  try {
+    backend.get_session_snapshot = idle({ kind: "failed", reason: "the disk is full" });
+    await main.refreshSnapshotNow();
+    await settle();
+    assert.match(dom.app.innerHTML, /notice-storage/);
+    assert.match(today(), /no focus/);
+
+    held.history = [past(900), ...was];
+    backend.get_session_snapshot = idle(null);
+    backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [{ date: dayKey(new Date()), focus_seconds: 1500 }] });
+    await pushes["session-saved-late"]({ event: "session-saved-late", id: 0, payload: [900] });
+    await settle();
+    assert.doesNotMatch(dom.app.innerHTML, /notice-storage/);
+    assert.match(today(), /25m focused/);
+    await main.refreshSnapshotNow();
+    await settle();
+    assert.equal(state.activeTab, "session", "its report opened");
+    assert.equal(stored["review.lastOffered"], "900", "its report would open at the next launch");
+  } finally {
+    Object.assign(backend, before);
+    localStorage.setItem = setItem;
+    held.history = was;
+    await Promise.all([shell.refreshHistory(), trends.refreshTrends()]);
+  }
+});
+
+test("a page loaded again tells the timer window Quit asks nothing now", async () => {
+  const told = [];
+  await launch({ "plugin:event|emit": ({ event, payload }) => void told.push([event, payload]) });
+  assert.deepEqual(told.filter(([event]) => event === "quit-question"), [["quit-question", false]]);
+});
 
 test("a button held while a reading changes the page is still there for its click", async () => {
   state.setActiveTab("session");
@@ -566,12 +607,6 @@ test("Escape on the Quit question answers it, not the popup underneath", async (
   session.setQuitConfirmOpen(false);
 });
 
-test("a page loaded again tells the timer window Quit asks nothing now", async () => {
-  const told = [];
-  await launch({ "plugin:event|emit": ({ event, payload }) => void told.push([event, payload]) });
-  assert.deepEqual(told.filter(([event]) => event === "quit-question"), [["quit-question", false]]);
-});
-
 test("the timer window hears whether Quit's question is in front", async () => {
   const session = await import("../src/screens/session.ts");
   const told = [];
@@ -591,38 +626,6 @@ test("the timer window hears whether Quit's question is in front", async () => {
   } finally {
     backend["plugin:event|emit"] = before;
     session.setQuitConfirmOpen(false);
-  }
-});
-
-test("a session saved minutes after its end is counted on Home, and opens no report", async () => {
-  const before = { ...backend };
-  const { setItem } = localStorage;
-  const stored = {};
-  localStorage.setItem = (key, value) => { stored[key] = value; };
-  state.setActiveTab("session");
-  const today = () => dom.app.innerHTML.match(/cal-day is-today"[^>]*aria-label="([^"]*)"/)?.[1];
-  const idle = (storage_notice) => () => ({ current: null, settings, storage_notice });
-  try {
-    backend.get_session_snapshot = idle({ kind: "failed", reason: "the disk is full" });
-    await main.refreshSnapshotNow();
-    await settle();
-    assert.match(dom.app.innerHTML, /notice-storage/);
-    assert.match(today(), /no focus/);
-
-    held.history = [past(95), ...held.history];
-    backend.get_session_snapshot = idle(null);
-    backend.get_trends = () => ({ weeks: [], has_earlier: false, daily_focus: [{ date: dayKey(new Date()), focus_seconds: 1500 }] });
-    await pushes["session-saved-late"]({ event: "session-saved-late", id: 0, payload: [95] });
-    await settle();
-    assert.doesNotMatch(dom.app.innerHTML, /notice-storage/);
-    assert.match(today(), /25m focused/);
-    await main.refreshSnapshotNow();
-    await settle();
-    assert.equal(state.activeTab, "session", "its report opened");
-    assert.equal(stored["review.lastOffered"], "95", "its report would open at the next launch");
-  } finally {
-    Object.assign(backend, before);
-    localStorage.setItem = setItem;
   }
 });
 
