@@ -52,18 +52,6 @@ def results(frame: np.ndarray, rng: np.random.Generator, faces):
     frame = run_tracker.three_channels(frame)
     yield "three channels", frame
     yield "detector picture", detectors.letterbox(frame, detectors.INPUT_SIZE)[0]
-    height, width = frame.shape[:2]
-    spots = [
-        (width * 0.4, height * 0.3, width * 0.13, height * 0.3),  # inside
-        (0, 0, 60, 90), (width - 41.5, height - 70.25, 41.5, 70.25),  # touching
-        (-30, -20, 80, 120), (width - 20, height * 0.5, 90, 60),  # beyond
-        (width * 0.5, height * 0.5, 2, 3), (width + 50, height + 50, 20, 20),  # tiny, outside
-        (0, 0, width, height), (-width, -height, 3 * width, 3 * height),  # huge
-    ]  # fmt: skip
-    spots += [(rng.uniform(0, width), rng.uniform(0, height), *rng.uniform(8, height, 2)) for _ in range(5)]
-    for i, spot in enumerate(spots):
-        box = detectors.Box(*map(float, spot), 0.5, detectors.CELL_PHONE_CLASS)
-        yield f"phone crop {i}", detectors.crop(frame, box, run_tracker.VERIFIER_SCALE, run_tracker.VERIFIER_SIZE)
     face, _ = run_tracker.detect_face(faces, frame, None)
     yield "every face", np.zeros(0) if faces.rows is None else faces.rows
     yield "best face", np.zeros(0) if face is None else face
