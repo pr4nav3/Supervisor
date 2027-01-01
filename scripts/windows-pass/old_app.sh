@@ -4,7 +4,7 @@ set -eu
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "only on GitHub's machines"; exit 1; }
 git -c core.autocrlf=false worktree add -q old-tree 07a1ae2
 cd old-tree
-for what in '#\[cfg(debug_assertions)\]\n(fn start_automation)' '#\[cfg(debug_assertions)\]\n( +start_automation\()'; do
+for what in '#\[cfg\(debug_assertions\)\]\n(fn start_automation)' '#\[cfg\(debug_assertions\)\]\n( +start_automation\()'; do
   perl -0pi -e "s/$what/\$1/ or die 'not found'" src-tauri/src/lib.rs
 done
 perl -0pi -e 's/    if !cfg!\(debug_assertions\) \{\n        return Err\("automation is off"\.to_string\(\)\);\n    \}\n// or die "not found"' src-tauri/src/lib.rs
