@@ -2,7 +2,7 @@
 
   python same_answers.py OLD_WORKER NEW_WORKER DETECTOR.onnx FACE.onnx PICTURE_FOLDER...
 
-Each version runs its own main() with a camera that shows the pictures in order, so the boxes, the
+Each version runs its own main() with a camera that shows each picture three times, in order, so the boxes, the
 face pass and the switch-on rule are all its own. On the processor with two threads, one version
 after the other, one picture in memory at a time. No camera, no window, no network, nothing saved.
 Ends with 1 if an answer differs, or if the pictures had no phone or no person to compare.
@@ -38,7 +38,7 @@ def one_side(worker, detector, face, folders, out):
 
     class Camera:
         def __init__(self, *_):
-            self.left = iter(pictures)
+            self.left = (p for p in pictures for _ in range(3))  # three looks switch a phone on
 
         def read(self):
             for path in self.left:
