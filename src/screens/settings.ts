@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SessionSettings, Strictness } from "../core/types";
 import { errorText, escapeHtml, label, showFeedback, showProblem, toggle } from "../core/dom";
 import {
-  draft, lastError, setLastError, setSettings, setSettingsView, settings, settingsView, theme,
+  draft, lastProblem, setLastError, setSettings, setSettingsView, settings, settingsView, theme,
 } from "../core/state";
 import { invokeSnapshot, render } from "../core/shell";
 import { renderWebcamSettings, stopWebcamPreview } from "./webcam";
@@ -84,7 +84,7 @@ async function openProblemForm(): Promise<void> {
     `Voice engine: ${voiceBackend ? (voiceBackend.runtime.installed && voiceBackend.model.installed ? "installed" : "not installed") : "not checked"}`,
     `Webcam: ${settings.webcam_enabled ? "on" : "off"}`,
     `Theme: ${theme}`,
-    `Last error shown: ${lastError.replace(/[A-Za-z]:\\\S+|\/Users\/\S+/g, "<path>") || "none"}`,
+    `Last error notice: ${lastProblem.replace(/[A-Za-z]:\\\S+|\/Users\/\S+/g, "<path>") || "none"}`,
   ].join("\n");
   const url = `${PROBLEM_FORM}?usp=pp_url&${PROBLEM_FORM_DETAILS_FIELD}=${encodeURIComponent(details)}`;
   try {

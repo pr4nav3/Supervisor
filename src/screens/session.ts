@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import type {
   AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp,
   SessionReport, SessionSummary,
@@ -22,13 +23,13 @@ import {
 } from "./rules";
 import { preflightOpen, renderPreflightModal } from "./preflight";
 import { lastNudgeVoice, nudgeAudio, playLine, readyClips, selectedNudgeClip, selectedVoice } from "./voice";
-import { openHistoryReport, paintModalLayer, sessionReport } from "./history";
+import { FOCUSED_HINT, openHistoryReport, paintModalLayer, sessionReport } from "./history";
 import {
   dailyNote, ensureDayCard, focusedStretches, renderCalendar, renderDayCard, renderHomeTip,
   setDayCardKey, streakDays, stripOffTask, stripOnTask,
 } from "./home";
 
-/** Quit (the tray, the main window's X or Cmd-Q) was picked while a session runs. */
+/** Quit (the tray, the Dock, the main window's X or Cmd-Q) was picked while a session runs. */
 export let quitConfirmOpen = false;
 export function setQuitConfirmOpen(value: boolean): void {
   quitConfirmOpen = value;
@@ -274,7 +275,7 @@ function renderSoFarTiles(current: CurrentSession): string {
   const tile = (label: string, value: string, title: string) =>
     `<div class="sofar-tile" title="${attr(title)}"><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`;
   return [
-    tile("Focused", formatSpan(current.metrics.focused_seconds), "Time on work: not on a distraction, your phone or watch, or away"),
+    tile("Focused", formatSpan(current.metrics.focused_seconds), FOCUSED_HINT),
     tile("Longest", formatSpan(longest), "Longest unbroken run of work"),
     tile("Reminders", String(current.metrics.nudges), "Times Supervisor spoke up"),
   ].join("");
@@ -648,6 +649,7 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   }
   if (action === "cancel-quit") {
     clearLastError();
+    void emit("quit-question", false);
     quitConfirmOpen = false;
     paintModalLayer();
     return;

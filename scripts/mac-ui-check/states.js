@@ -41,14 +41,24 @@ const overlapsIn = (d) => {
   }
   return [...new Set(overlaps)];
 };
-const narrowVoice = async (d, step) => {
+const narrow = async (d, by, step, open) => {
   const w = d.defaultView, { style } = w.frameElement, frame = () => new Promise((r) => w.requestAnimationFrame(r));
-  style.width = `${W + 80}px`; await sleep(300);
-  tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(300);
-  for (let to = W + 80 - step; to >= W; to -= step) { style.width = `${to}px`; await frame(); }
+  style.width = `${W + by}px`; await sleep(300);
+  await open(); await sleep(300);
+  for (let to = W + by - step; to >= W; to -= step) { style.width = `${to}px`; await frame(); }
   await frame();
   const over = overlapsIn(d);
   if (over.length) throw new Error(`as the window gets narrower ${over.join(", ")}`);
+};
+const narrowVoice = (d, step) => narrow(d, 80, step, async () => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); });
+// The row of voices grows by its scrollbar, and the page with it: the cards keep their height, with
+// their buttons inside, and the next block stays as far below.
+const cardsHold = (d, when) => {
+  const at = (el) => el.getBoundingClientRect(), row = d.querySelector(".voice-roster-panel .voice-list");
+  for (const foot of row.querySelectorAll(".voice-card-foot")) if (at(foot).bottom > at(foot.closest(".voice-card")).bottom - 10) throw new Error(`a voice card's buttons cross its edge ${when}`);
+  const gap = at(d.querySelector(".voice-tiles")).top - at(d.querySelector(".voice-roster-panel")).bottom;
+  if (Math.abs(gap - 14) > 1) throw new Error(`${Math.round(gap)}px under the voices ${when}`);
+  return at(row.querySelector(".voice-card")).height;
 };
 const STATES = [
   ["home", M, (d) => { if (!d.querySelector(".home-grid")) throw new Error("another page came up instead of Home"); }],
@@ -89,6 +99,8 @@ const STATES = [
   // Opened in a wider window, which is then made narrower: in one go, and in small steps as a dragged edge does it. Looked at at once, and again with every other state's checks.
   ["voice-offline-narrowed", M, (d) => narrowVoice(d, 80)],
   ["voice-offline-dragged", M, (d) => narrowVoice(d, 10)],
+  // The same on Settings: each card keeps as much room under its button as beside it.
+  ["settings-narrowed", M + "?done=1", async (d) => { await narrow(d, 280, 10, async () => tab(d, "settings")); for (const b of d.querySelectorAll(".settings-feature-card .voice-summary > button")) { const room = b.closest(".settings-feature-card").getBoundingClientRect().bottom - b.getBoundingClientRect().bottom; if (room < 18) throw new Error(`${Math.round(room)}px left under "${b.textContent.trim()}" as the window gets narrower`); } }],
   ["webcam", M + "?done=1", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-webcam-settings"]'); }],
   ["history", M + "?big=1", (d) => tab(d, "history")],
   ["history-picker", M + "?big=1", async (d) => { tab(d, "history"); await sleep(600); click(d, '[data-action="toggle-week-picker"]'); }],
@@ -122,7 +134,18 @@ const STATES = [
   ["overlay-interrupt-voice-dark", M + "?view=overlay&live=1&drift=1&voice=1&speak_ms=60000&dark=1", () => sleep(1500), 420, 600],
   ["overlay-corner-dark", M + "?view=overlay&live=1&dark=1", null, 228, 400],
   ["settings-dark", M + "?done=1&dark=1", (d) => tab(d, "settings")],
-  ["voice-hello", M + "?done=1", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800); d.querySelector(".voice-card:has(.voice-card-line)").classList.add("is-speaking"); }],
+  // Derek's hello widens his card and brings the row's scrollbar; five voices bring it from the start.
+  ["voice-hello", M + "?done=1", async (d) => {
+    // The mock has no real sound: nothing to decode, and playing it just starts.
+    d.defaultView.OfflineAudioContext = undefined; d.defaultView.HTMLMediaElement.prototype.play = async () => {};
+    tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800);
+    const derek = d.querySelector(".voice-card:has(.voice-card-line)"), press = async (on) => { click(d, ".voice-card:has(.voice-card-line) .voice-play"); for (let i = 0; derek.classList.contains("is-speaking") !== on; i++) { if (i === 50) throw new Error("the hello doesn't follow its button"); await sleep(100); } await sleep(200); };
+    const before = cardsHold(d, "with four voices");
+    await press(true); cardsHold(d, "during a hello");
+    await press(false); if (Math.abs(cardsHold(d, "after a hello") - before) > 1) throw new Error("the voice cards change height after a hello");
+    await press(true);
+  }],
+  ["voice-five", M + "?done=1&dad=1", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800); cardsHold(d, "with five voices"); }],
   ["first-run-voice-hello", M + "?empty=1&done=1", async (d) => { click(d, '[data-action="onboard-show"]'); await sleep(800); d.querySelector(".first-run-voices .voice-card:has(.voice-card-line)").classList.add("is-speaking"); }],
   // A recorded voice with its back to work lines only: the notice that it stays silent elsewhere.
   ["voice-gaps", M + "?done=1&tone=mom&clips=mom_see_from_here,mom_why_is_it_open,mom_come_over_there,mom_five_minutes_hour,mom_grounded,mom_counting_to_three", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800); click(d, '[data-action="select-voice"][aria-label="Select Mum"]'); await sleep(800); if (!d.querySelector(".notice-voice-gap")) throw new Error("no voice gap notice"); }],

@@ -955,6 +955,8 @@ pub fn run() {
             if let Some(main) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 size_page_exactly(&main);
                 show_animation(&main, false);
+                #[cfg(windows)]
+                no_empty_menu(&main);
                 // A hidden webview draws nothing, so shown at its first paint it could stay black
                 // for half a second. Shown cloaked, it draws out of sight until the first show,
                 // and has no taskbar button until then either.
@@ -979,6 +981,11 @@ pub fn run() {
             setup_tray(app)?;
             #[cfg(target_os = "macos")]
             take_over_quit_menu(app)?;
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                macos::on_quit_event(move || quit(&handle));
+            }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(MAIN_WINDOW_SHOW_FALLBACK);
@@ -1106,6 +1113,7 @@ pub fn run() {
                 state.voice_worker.cancel();
                 state.voice_worker.release();
                 webcam::stop_preview(&state.webcam);
+                voice::drop_unsaved_recording(&state.voice_recording);
             }
             _ => {}
         });
@@ -1445,6 +1453,10 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 fn hide_status_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        #[cfg(windows)]
+        catch_second_click(&window);
+        #[cfg(target_os = "macos")]
+        macos::catch_second_click(&window);
         let _ = window.hide();
     }
 }
@@ -1535,7 +1547,7 @@ fn close_window(app: &AppHandle, label: &str) {
     }
 }
 
-/// The tray's and the menu's Quit: the main window's close.
+/// The tray's, the menu's and the Dock's Quit: the main window's close.
 fn quit(app: &AppHandle) {
     close_window(app, MAIN_WINDOW_LABEL);
 }
@@ -1585,6 +1597,11 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     // A grow cut short leaves the page taller than its window; this request sizes both.
     if matches!(previous, Some((_, Some(_)))) {
         let _ = window.as_ref().set_size(tauri::LogicalSize::new(size.0, size.1));
+    }
+    // The card goes, to the corner or out of sight.
+    #[cfg(target_os = "macos")]
+    if !center && STATUS_WINDOW_CENTRED.load(Ordering::SeqCst) {
+        macos::catch_second_click(&window);
     }
     // A card (centred) shows whether or not the session timer is on: with the timer off the
     // window is hidden the rest of the time, so it comes out for the card and goes back after.
@@ -1658,6 +1675,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
 async fn cloak_status_window(window: tauri::WebviewWindow) {
     #[cfg(windows)]
     if window.is_visible().unwrap_or(false) {
+        catch_second_click(&window);
         let request = next_status_request();
         *STATUS_WINDOW_PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((request, None));
         cloak(&window, true);
@@ -1722,6 +1740,89 @@ fn cloak(window: &tauri::WebviewWindow, on: bool) {
                 &value as *const i32 as *const _,
                 std::mem::size_of::<i32>() as u32,
             );
+        }
+    }
+}
+
+/// A card goes at the first click on its button, and the second click of a double click pressed
+/// what was behind it: Pause or Mute in the main window, a link in the browser. So as the timer
+/// window leaves from under the pointer, an unseen square stays there and takes that click, for
+/// as long as Windows counts two clicks as one double click.
+#[cfg(windows)]
+fn catch_second_click(window: &tauri::WebviewWindow) {
+    use windows::core::w;
+    use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+    use windows::Win32::System::SystemServices::SS_NOTIFY;
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetCursorPos, GetWindowRect, SetLayeredWindowAttributes, SetTimer, ShowWindow,
+        LWA_ALPHA, SW_SHOWNA, WINDOW_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    };
+    const REACH: i32 = 20;
+
+    unsafe extern "system" fn over(square: HWND, _: u32, _: usize, _: u32) {
+        let _ = unsafe { DestroyWindow(square) };
+    }
+    let (mut at, mut frame) = (POINT::default(), RECT::default());
+    let Ok(hwnd) = window.hwnd() else { return };
+    let known = unsafe { GetCursorPos(&mut at).is_ok() && GetWindowRect(hwnd, &mut frame).is_ok() };
+    let inside = (frame.left..frame.right).contains(&at.x) && (frame.top..frame.bottom).contains(&at.y);
+    if !known || !inside || !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    // A window answers on the thread that made it, and only the main one listens.
+    let _ = window.run_on_main_thread(move || unsafe {
+        let Ok(square) = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            w!("Static"),
+            None,
+            // Without SS_NOTIFY a static lets clicks through.
+            WS_POPUP | WINDOW_STYLE(SS_NOTIFY.0),
+            at.x - REACH,
+            at.y - REACH,
+            2 * REACH,
+            2 * REACH,
+            None,
+            None,
+            None,
+            None,
+        ) else {
+            return;
+        };
+        // All but invisible: at 0 it might not be given clicks.
+        let _ = SetLayeredWindowAttributes(square, COLORREF(0), 1, LWA_ALPHA);
+        let _ = ShowWindow(square, SW_SHOWNA);
+        SetTimer(Some(square), 1, GetDoubleClickTime(), Some(over));
+    });
+}
+
+/// Alt or F10 pressed alone goes to a window's menu bar. The main window has none, but Windows
+/// waited in the empty menu all the same and the app with it: the timer, the reminders and a
+/// round's end stood still until the next key or click. Alt+Space does open the window's menu,
+/// but the page's own process asks for it and waits for the answer, and the app stood still for
+/// as long: so it is asked again from here, and the page's is answered at once.
+#[cfg(windows)]
+fn no_empty_menu(window: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{InSendMessage, PostMessageW, SC_KEYMENU, WM_SYSCOMMAND};
+
+    unsafe extern "system" fn messages(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        // The low four bits are Windows' own; `l` is the letter pressed with Alt, 0 for none.
+        if message == WM_SYSCOMMAND && w.0 & 0xFFF0 == SC_KEYMENU as usize {
+            if l.0 == 0 {
+                return LRESULT(0);
+            }
+            if unsafe { InSendMessage() }.as_bool() {
+                let _ = unsafe { PostMessageW(Some(hwnd), message, w, l) };
+                return LRESULT(0);
+            }
+        }
+        unsafe { DefSubclassProc(hwnd, message, w, l) }
+    }
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            let _ = SetWindowSubclass(hwnd, Some(messages), 1, 0);
         }
     }
 }

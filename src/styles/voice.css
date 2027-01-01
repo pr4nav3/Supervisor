@@ -623,6 +623,12 @@ button.personality-more:active {
   padding: 2px 4px 4px 2px;
 }
 
+/* Set by fitVoiceRow when the cards are wider than the row. A bar WebKit brings in by itself (auto)
+   is not counted in the row's height, and the cards' buttons crossed their edge. */
+.voice-list.is-scrolling {
+  overflow-x: scroll;
+}
+
 .voice-card {
   display: flex;
   flex: 0 0 auto;

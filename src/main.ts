@@ -1,6 +1,6 @@
 import "./styles.css";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import type {
   AppRule, CurrentSession, NudgeVoice, PhraseLibraryState, SessionSnapshot,
   SessionSummary, StorageNotice, Strictness, Tab, WebcamFrame,
@@ -25,7 +25,7 @@ import {
 } from "./screens/webcam";
 import {
   distractionDismissedFor, distractionIsActive, distractionLatchKey, overlayAction, overlayMayDraw,
-  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement, windowWanted,
+  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, setQuitAsked, syncOverlayPlacement, windowWanted,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -47,7 +47,7 @@ import {
 } from "./screens/lines";
 import {
   announceNudge, bindVoicePreview, bindVoiceWaveforms, dismissDownloadModal, ensureSelectedVoice,
-  fitVoiceCardNames, modelDeleteOpen, normalizeStoredVoiceId, nudgeAudio, paintPlayingClip, recordedVoice,
+  fitVoiceCardNames, fitVoiceRow, modelDeleteOpen, normalizeStoredVoiceId, nudgeAudio, paintPlayingClip, recordedVoice,
   recordingOpen, refreshVoiceDownload, refreshVoiceStatus, renderVoiceDialogs, stopClip, voiceAction,
   voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload, voiceError, voiceInfoId,
 } from "./screens/voice";
@@ -90,6 +90,8 @@ let paintedViewKey = "";
 
 /** What couldn't be read at launch, as the banner names it. */
 const unread: string[] = [];
+/** Those of them that were damaged: set aside, so a restart goes on without them (json_setting in storage.rs). */
+const damaged: string[] = [];
 
 /** Takes one launch read in. One that failed leaves the others alone. */
 function take<T>(read: PromiseSettledResult<T>, what: string, set: (value: T) => void): void {
@@ -97,7 +99,7 @@ function take<T>(read: PromiseSettledResult<T>, what: string, set: (value: T) =>
     set(read.value);
   } else {
     console.error(read.reason);
-    unread.push(what);
+    (String(read.reason).startsWith("Something Supervisor had saved was damaged") ? damaged : unread).push(what);
   }
 }
 
@@ -220,11 +222,20 @@ async function init(): Promise<void> {
       await refreshSnapshotNow();
       void playSessionOver();
     });
-    // Quit (the tray, the main window's X or Cmd-Q) with a session running: ask first.
+    // Quit (the tray, the Dock, the main window's X or Cmd-Q) with a session running: ask first.
     await listen("quit-requested", () => {
       setQuitConfirmOpen(true);
       paintModalLayer();
     });
+    // The timer window holds its cards back for the question, but not while it is left open behind
+    // another window.
+    for (const [name, inFront] of [["focus", true], ["blur", false]] as const) {
+      window.addEventListener(name, () => {
+        if (quitConfirmOpen) {
+          void emit("quit-question", inFront);
+        }
+      });
+    }
     // The card's orb: stop the line, or hear it again.
     await listen<string>("nudge-control", (event) => {
       if (!nudgeAudio) {
@@ -252,6 +263,14 @@ async function init(): Promise<void> {
       return refreshSnapshotNow();
     });
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
+    await listen("quit-requested", () => {
+      setQuitAsked(true);
+      render();
+    });
+    await listen<boolean>("quit-question", (event) => {
+      setQuitAsked(event.payload);
+      render();
+    });
   }
   await refreshSnapshot();
   historyHydrated = true;
@@ -261,8 +280,12 @@ async function init(): Promise<void> {
 
   if (appView === "main") {
     // With history off, the storage notice already says why.
-    if (unread.length && snapshot?.storage_notice?.kind !== "off") {
-      setLastError(`Supervisor couldn't read ${new Intl.ListFormat("en").format(unread)}. Restart it to try again.`);
+    if (unread.length + damaged.length && snapshot?.storage_notice?.kind !== "off") {
+      const list = (items: string[]) => new Intl.ListFormat("en").format(items);
+      setLastError([
+        unread.length ? `Supervisor couldn't read ${list(unread)}. Restart it to try again.` : "",
+        damaged.length ? `Damaged and set aside: ${list(damaged)}. Supervisor starts without them next time.` : "",
+      ].filter(Boolean).join(" "));
     }
     // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
     // with its data. That is the first frame worth showing.
@@ -325,6 +348,7 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
     practiceIds.delete(next.current.id);
     forgetLiveReport();
   }
+  const wasUnsaved = snapshot?.current?.id === 0;
   setSnapshot(next);
   if (next.current) {
     setLastSessionId(next.current.id);
@@ -361,6 +385,10 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
     // The status window never shows reports; a new session already running has moved on.
     knownHistoryIds.add(newest);
     return false;
+  }
+  // Nothing could be saved when it started, so it ran as 0; it has its row now.
+  if (wasUnsaved) {
+    setLastSessionId(newest);
   }
   // Not while a dialog or editor is open: a recording or clip job would vanish behind History.
   if (!editorIsOpen()) {
@@ -715,7 +743,7 @@ function renderStorageNotice(notice: StorageNotice | null): string {
     notice.kind === "reset"
       ? `Supervisor's history file was damaged, so it started a fresh one. ${KEPT_SESSIONS[notice.sessions]} ${notice.kept ? "Your settings, rules, lines and personalities were kept." : "Your settings, rules, lines and personalities could not be recovered."} The old file is kept at ${notice.moved_to}.`
       : notice.kind === "off"
-        ? `History isn't being saved right now because ${notice.reason}. Sessions still run; they just won't be kept.`
+        ? `History isn't being saved right now because ${notice.reason}. Sessions still run, but on the starter settings and distractions, and nothing is kept.`
         : `Saving to history failed because ${notice.reason}. The timer keeps running, but this session may be missing from History.`;
   return `<section class="notice notice-storage"><span>${escapeHtml(text)}</span><button class="small-button" type="button" data-action="dismiss-storage-notice">Dismiss</button></section>`;
 }
@@ -723,6 +751,7 @@ window.addEventListener("resize", () =>
   requestAnimationFrame(() => {
     fitShareStats();
     fitQuote();
+    fitVoiceRow();
   }),
 );
 

@@ -468,6 +468,101 @@ fn panel_class() -> &'static objc2::runtime::AnyClass {
     })
 }
 
+/// A card goes at the first click on its button, and the second click of a double click pressed
+/// the app behind it. So as the timer window leaves from under the pointer, an unseen square stays
+/// there and takes that click, for as long as macOS counts two clicks as one double click.
+/// Call it before the window goes. A session can end on any thread, and windows are only made on
+/// the main one, which hides the window after this, in turn.
+pub fn catch_second_click(window: &tauri::WebviewWindow) {
+    let card = window.clone();
+    let _ = window.run_on_main_thread(move || second_click_square(&card));
+}
+
+fn second_click_square(window: &tauri::WebviewWindow) {
+    use objc2::{class, msg_send, runtime::{AnyObject, Bool}, sel};
+    use objc2_app_kit::NSWindowStyleMask;
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    const REACH: f64 = 20.0;
+    const BUFFERED: usize = 2; // NSBackingStoreBuffered
+
+    let Ok(card) = window.ns_window() else { return };
+    let card = card.cast::<AnyObject>();
+    unsafe {
+        let shown: Bool = msg_send![card, isVisible];
+        let at: CGPoint = msg_send![class!(NSEvent), mouseLocation];
+        let frame: CGRect = msg_send![card, frame];
+        let inside = (frame.origin.x..frame.origin.x + frame.size.width).contains(&at.x)
+            && (frame.origin.y..frame.origin.y + frame.size.height).contains(&at.y);
+        if !shown.as_bool() || !inside {
+            return;
+        }
+        let around = CGRect::new(CGPoint::new(at.x - REACH, at.y - REACH), CGSize::new(2.0 * REACH, 2.0 * REACH));
+        // Without a title bar it can never have the keyboard, and as such a panel it leaves the
+        // app in front alone.
+        let square: *mut AnyObject = msg_send![class!(NSPanel), alloc];
+        let square: *mut AnyObject = msg_send![square, initWithContentRect: around, styleMask: NSWindowStyleMask::NonactivatingPanel, backing: BUFFERED, defer: Bool::NO];
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let level: isize = msg_send![card, level];
+        let spaces: usize = msg_send![card, collectionBehavior];
+        let _: () = msg_send![square, setOpaque: Bool::NO];
+        let _: () = msg_send![square, setBackgroundColor: clear];
+        let _: () = msg_send![square, setHasShadow: Bool::NO];
+        let _: () = msg_send![square, setHidesOnDeactivate: Bool::NO];
+        // Said outright: otherwise clicks go through where a window is clear.
+        let _: () = msg_send![square, setIgnoresMouseEvents: Bool::NO];
+        let _: () = msg_send![square, setLevel: level];
+        let _: () = msg_send![square, setCollectionBehavior: spaces];
+        let _: () = msg_send![square, orderFrontRegardless];
+        // Closing it also lets go of it.
+        let _: () = msg_send![square, setReleasedWhenClosed: Bool::YES];
+        let time: f64 = msg_send![class!(NSEvent), doubleClickInterval];
+        let nothing: *mut AnyObject = std::ptr::null_mut();
+        let _: () = msg_send![square, performSelector: sel!(close), withObject: nothing, afterDelay: time];
+    }
+}
+
+/// The Dock's Quit, or another app asking this one to, arrives as one Apple event. AppKit would end
+/// the app at once; from here on `asked` hears of it instead. A log out, restart or shutdown sends
+/// the same event with its reason, and must never wait for an answer: that ends the app as before.
+/// Whoever sent it is told "received" as soon as this returns, whatever the person then chooses.
+/// Call it once, after launch, when AppKit has put its own handler in.
+pub fn on_quit_event(asked: impl Fn() + Send + Sync + 'static) {
+    use objc2::{class, msg_send, runtime::{AnyObject, ClassBuilder, Sel}, sel};
+
+    // Fixed codes in Apple's AERegistry.h: kCoreEventClass, kAEQuitApplication, kAEQuitReason.
+    const CORE: u32 = u32::from_be_bytes(*b"aevt");
+    const QUIT: u32 = u32::from_be_bytes(*b"quit");
+    const REASON: u32 = u32::from_be_bytes(*b"why?");
+    static ASKED: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+    extern "C-unwind" fn quit_event(_: &AnyObject, _: Sel, event: &AnyObject, _reply: *mut AnyObject) {
+        unsafe {
+            let attribute: *mut AnyObject = msg_send![event, attributeDescriptorForKeyword: REASON];
+            let parameter: *mut AnyObject = msg_send![event, paramDescriptorForKeyword: REASON];
+            if attribute.is_null() && parameter.is_null() {
+                if let Some(asked) = ASKED.get() {
+                    asked();
+                }
+                return;
+            }
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, terminate: std::ptr::null_mut::<AnyObject>()];
+        }
+    }
+
+    if ASKED.set(Box::new(asked)).is_err() {
+        return;
+    }
+    let mut class = ClassBuilder::new(c"SupervisorQuitEvent", class!(NSObject)).expect("made once");
+    unsafe {
+        class.add_method(sel!(quitEvent:withReply:), quit_event as extern "C-unwind" fn(_, _, _, _));
+        // Never released: the manager does not keep what it calls.
+        let handler: *mut AnyObject = msg_send![class.register(), new];
+        let manager: *mut AnyObject = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+        let _: () = msg_send![manager, setEventHandler: handler, andSelector: sel!(quitEvent:withReply:), forEventClass: CORE, andEventID: QUIT];
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

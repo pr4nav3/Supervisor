@@ -27,6 +27,11 @@
   gap: 12px;
 }
 
+/* A long text wraps; Dismiss keeps its size. */
+.notice-storage button {
+  flex: none;
+}
+
 .notice-access {
   flex-direction: column;
   align-items: flex-start;

@@ -1,5 +1,6 @@
 // The main window's own life, on main.ts itself: a session ending, the first run's practice,
 // midnight. The page and the backend are stand-ins (load-screens.mjs).
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
@@ -40,6 +41,7 @@ Object.assign(backend, {
   stop_webcam_preview: () => null,
   list_cameras: () => [],
   "plugin:event|listen": () => 0,
+  "plugin:event|emit": () => null,
   window_painted: () => { asksToShow += 1; },
 });
 let asksToShow = 0;
@@ -175,6 +177,22 @@ test("the reading after a reminder, which changes nothing on the page, leaves it
     backend.get_session_snapshot = snapshotNow;
     await main.refreshSnapshotNow();
   }
+});
+
+test("a session saved only after its start is known by the row it got when it ends", async () => {
+  const report = history.sessionReport;
+  // Id 0: at its start nothing could be saved. By its end it has a row like any other.
+  for (const [row, known] of [[80, 80], [null, 0]]) {
+    await reading(running(0));
+    backend.get_session_snapshot = snapshotNow;
+    if (row) {
+      held.history = [past(row), ...held.history];
+    }
+    await main.refreshSnapshotNow();
+    await settle();
+    assert.equal(state.lastSessionId, known);
+  }
+  history.setSessionReport(report);
 });
 
 test("the first session after the practice opens its report, though it has the practice's id", async () => {
@@ -410,6 +428,14 @@ test("a launch read that fails doesn't hide what the others brought", async () =
   assert.deepEqual([rules.permanentRules, state.siteNames["youtube.com"], accessChecks], [[youtube], "YouTube", 1]);
   assert.match(page, /id="last-error"[^>]*>Supervisor couldn&#039;t read your lines and your names for apps\. Restart it to try again\.</);
 
+  // Damaged lines are set aside: no restart brings them back, and the banner doesn't say one will.
+  const text = readFileSync(new URL("../src-tauri/src/storage.rs", import.meta.url), "utf8").match(/"(Something Supervisor had saved[^"]+)"/)[1];
+  assert.match(
+    await launch({ get_phrase_library: fail(text), get_app_names: fail("disk I/O error") }),
+    />Supervisor couldn&#039;t read your names for apps\. Restart it to try again\. Damaged and set aside: your lines\. Supervisor starts without them next time\.</,
+  );
+  accessChecks = 1;
+
   // With history off everything read from it fails, and the storage notice alone says so.
   const off = fail("History is off: Supervisor could not open its storage.");
   const noHistory = await launch({
@@ -531,6 +557,28 @@ test("Escape on the Quit question answers it, not the popup underneath", async (
   assert.ok(layer.indexOf("quit-confirm-title") > layer.indexOf("app-edit-title"));
   history.setAppEdit(null);
   session.setQuitConfirmOpen(false);
+});
+
+test("the timer window hears whether Quit's question is in front", async () => {
+  const session = await import("../src/screens/session.ts");
+  const told = [];
+  const before = backend["plugin:event|emit"];
+  backend["plugin:event|emit"] = ({ event, payload }) => void (event === "quit-question" && told.push(payload));
+  try {
+    does("blur");
+    does("focus");
+    assert.deepEqual(told, [], "no question, nothing to say");
+    session.setQuitConfirmOpen(true);
+    does("blur");
+    assert.equal(told.at(-1), false);
+    does("focus");
+    assert.equal(told.at(-1), true);
+    await session.sessionAction("cancel-quit");
+    assert.equal(told.at(-1), false);
+  } finally {
+    backend["plugin:event|emit"] = before;
+    session.setQuitConfirmOpen(false);
+  }
 });
 
 test("a form left open on a Settings page doesn't outlive the page", async () => {
