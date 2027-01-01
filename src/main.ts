@@ -90,6 +90,8 @@ let paintedViewKey = "";
 
 /** What couldn't be read at launch, as the banner names it. */
 const unread: string[] = [];
+/** Those of them that were damaged: set aside, so a restart goes on without them (json_setting in storage.rs). */
+const damaged: string[] = [];
 
 /** Takes one launch read in. One that failed leaves the others alone. */
 function take<T>(read: PromiseSettledResult<T>, what: string, set: (value: T) => void): void {
@@ -97,7 +99,7 @@ function take<T>(read: PromiseSettledResult<T>, what: string, set: (value: T) =>
     set(read.value);
   } else {
     console.error(read.reason);
-    unread.push(what);
+    (String(read.reason).startsWith("Something Supervisor had saved was damaged") ? damaged : unread).push(what);
   }
 }
 
@@ -265,8 +267,12 @@ async function init(): Promise<void> {
 
   if (appView === "main") {
     // With history off, the storage notice already says why.
-    if (unread.length && snapshot?.storage_notice?.kind !== "off") {
-      setLastError(`Supervisor couldn't read ${new Intl.ListFormat("en").format(unread)}. Restart it to try again.`);
+    if (unread.length + damaged.length && snapshot?.storage_notice?.kind !== "off") {
+      const list = (items: string[]) => new Intl.ListFormat("en").format(items);
+      setLastError([
+        unread.length ? `Supervisor couldn't read ${list(unread)}. Restart it to try again.` : "",
+        damaged.length ? `Damaged and set aside: ${list(damaged)}. Supervisor starts without them next time.` : "",
+      ].filter(Boolean).join(" "));
     }
     // One rebuild once the focus days and the voice list are both in, so the calendar is drawn
     // with its data. That is the first frame worth showing.
@@ -724,7 +730,7 @@ function renderStorageNotice(notice: StorageNotice | null): string {
     notice.kind === "reset"
       ? `Supervisor's history file was damaged, so it started a fresh one. ${KEPT_SESSIONS[notice.sessions]} ${notice.kept ? "Your settings, rules, lines and personalities were kept." : "Your settings, rules, lines and personalities could not be recovered."} The old file is kept at ${notice.moved_to}.`
       : notice.kind === "off"
-        ? `History isn't being saved right now because ${notice.reason}. Sessions still run; they just won't be kept.`
+        ? `History isn't being saved right now because ${notice.reason}. Sessions still run, but on the starter settings and distractions, and nothing is kept.`
         : `Saving to history failed because ${notice.reason}. The timer keeps running, but this session may be missing from History.`;
   return `<section class="notice notice-storage"><span>${escapeHtml(text)}</span><button class="small-button" type="button" data-action="dismiss-storage-notice">Dismiss</button></section>`;
 }

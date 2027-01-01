@@ -1625,3 +1625,136 @@ test("a second click where Delete was lands on Keep it", async () => {
   assert.equal(fromRight("keep"), place);
   rules.setRuleEditor(null);
 });
+
+test("a voice without Phone down lines is said to play a back to work line then, as it does", async () => {
+  await voicePage();
+  const clips = (...moments) =>
+    lines.phraseBank
+      .filter((phrase) => phrase.tone === "stern" && moments.includes(phrase.moment ?? "nudge"))
+      .map((phrase, index) => ({ clip_id: `${index}`, phrase_id: phrase.id, text: phrase.text, path: `${phrase.id}.wav` }));
+  const notice = async (...moments) => {
+    const mom = { profile_id: "mom", display_name: "Mom", profile_dir: "", reference_path: "r.wav", tone: "stern", clips: clips(...moments) };
+    backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [mom] });
+    await voice.refreshVoiceStatus(false);
+    const own = voice.availableVoices().find((option) => option.name === "Mom");
+    state.draft.voiceId = own.id;
+    try {
+      return [voice.renderVoiceGapNotice(own, "start").match(/<span>(.*?)<\/span>/)?.[1], voice.selectedNudgeClip(1, true) !== null];
+    } finally {
+      state.draft.voiceId = "starter-female";
+    }
+  };
+  assert.deepEqual(await notice("nudge", "roundover", "sessionover"), ["Mom has no lines for Phone down, so Mom says a back to work line then. Generate them to hear those instead.", true]);
+  assert.deepEqual(await notice("nudge", "phone", "sessionover"), ["Mom has no lines for Take a break, so Mom stays silent at those moments. Generate them to hear Mom there.", true]);
+  assert.match((await notice("nudge"))[0], /says a back to work line for Phone down and stays silent at the rest\./);
+  assert.deepEqual(await notice("nudge", "phone", "roundover", "sessionover"), [undefined, true]);
+});
+
+test("the Voice page says when memory can't be read, and when no closing of apps will help", async () => {
+  const before = state.settingsView;
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  const popups = async (system, installed = true) => {
+    backend.get_voice_backend_status = () => ({ model: { installed, required_bytes: 2e9 }, runtime: { installed }, system, profiles: [] });
+    await voice.refreshVoiceStatus(false);
+    const open = async (name) => {
+      await voice.voiceAction(`open-${name}`);
+      const html = voice.renderVoiceDialogs();
+      await voice.voiceAction(`close-${name}`);
+      return html;
+    };
+    return { engine: await open("model-info"), memory: await open("memory-info"), stop: voice.clipGenerateLockTitle(voice.availableVoices()[1]) };
+  };
+  const unread = await popups({ has_enough_ram: null, available_ram_bytes: null, too_small: false });
+  assert.match(unread.memory, /Free memory unknown/);
+  assert.match(unread.memory, /couldn.+t be measured/);
+  assert.doesNotMatch(unread.memory, /Plenty|Enough/);
+  const small = /takes a computer with 8 GB of memory/;
+  const little = await popups({ has_enough_ram: false, available_ram_bytes: 3e9, total_ram_bytes: 4e9, too_small: true }, false);
+  assert.match(little.engine, small, "said before the download");
+  assert.match(little.memory, small);
+  assert.match(little.stop, small);
+  assert.doesNotMatch(little.memory, /Close other apps/);
+  const enough = await popups({ has_enough_ram: true, available_ram_bytes: 9e9, total_ram_bytes: 16e9, too_small: false }, false);
+  assert.match(enough.memory, /Enough memory/);
+  assert.doesNotMatch(enough.engine, small);
+  state.setSettingsView(before);
+});
+
+test("Home's webcam tip says the webcam is on only when it is", async () => {
+  const kept = [];
+  localStorage.setItem = (key) => kept.push(key);
+  state.settings.webcam_enabled = false;
+  try {
+    dom.showFeedback("");
+    backend.update_settings = () => {
+      throw "That couldn't be saved because the disk is full.";
+    };
+    await home.homeAction("tip-webcam");
+    assert.deepEqual([toast(), kept], [{ text: "That couldn't be saved because the disk is full.", problem: true }, []]);
+    backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+    await home.homeAction("tip-webcam");
+    assert.deepEqual([toast(), kept], [{ text: "Webcam on. Change it in Settings › Webcam", problem: false }, ["tip.webcam"]]);
+  } finally {
+    localStorage.setItem = () => {};
+    state.settings.webcam_enabled = false;
+  }
+});
+
+test("Report a problem names the last error notice, a voice error too, after it is gone", async () => {
+  let url = "";
+  Object.assign(backend, { system_line: () => "Windows", open_problem_form: (sent) => (url = sent.url) });
+  const said = async () => {
+    await settingsPage.settingsAction("report-problem");
+    return decodeURIComponent(url).match(/Last error notice: (.*)/)[1];
+  };
+  backend.get_voice_backend_status = () => {
+    throw "The voices could not be read from C:\\Users\\someone\\voices.";
+  };
+  await voice.refreshVoiceStatus(false);
+  assert.equal(await said(), "The voices could not be read from <path>");
+  await voicePage(); // read again: the notice goes
+  assert.equal(voice.voiceError, "");
+  assert.equal(await said(), "The voices could not be read from <path>");
+  state.setLastError("The week could not be read.");
+  state.clearLastError();
+  assert.equal(await said(), "The week could not be read.");
+});
+
+/** The voice engine's popup for an engine and a computer like these: which of its buttons can be pressed. */
+async function enginePopup({ installed = false, on_disk = installed, too_small = false }) {
+  const before = state.settingsView;
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  voice.dismissDownloadModal(); // no download left over from another test
+  backend.get_voice_backend_status = () => ({ model: { installed, on_disk, required_bytes: 2e9 }, runtime: { installed }, system: { has_enough_ram: !too_small, too_small }, profiles: [] });
+  await voice.refreshVoiceStatus(false);
+  await voice.voiceAction("open-model-info");
+  const html = voice.renderVoiceDialogs();
+  await voice.voiceAction("close-model-info");
+  state.setSettingsView(before);
+  const usable = (action) => {
+    const button = html.match(new RegExp(`<button[^>]*data-action="${action}"[^>]*>`))?.[0];
+    return button ? !/ disabled/.test(button) : null;
+  };
+  return { delete: usable("ask-delete-model"), download: usable("download-model-pack") };
+}
+
+test("the parts a canceled download leaves can be deleted", async () => {
+  assert.deepEqual(await enginePopup({}), { delete: null, download: true }, "nothing there, nothing to delete");
+  assert.deepEqual(await enginePopup({ on_disk: true }), { delete: true, download: true });
+  assert.deepEqual(await enginePopup({ installed: true }), { delete: true, download: true });
+});
+
+test("a computer with too little memory isn't sent to download the voice engine", async () => {
+  assert.deepEqual(await enginePopup({ too_small: true }), { delete: null, download: false });
+  assert.deepEqual(await enginePopup({ too_small: true, on_disk: true }), { delete: true, download: false });
+  assert.deepEqual(await enginePopup({ too_small: true, installed: true }), { delete: true, download: true }, "an engine that is there can be checked and deleted");
+  await enginePopup({ too_small: true });
+  dom.showFeedback("");
+  await voice.voiceAction("record-voice");
+  assert.deepEqual([toast().text, voice.recordingOpen], ["Generating lines takes a computer with 8 GB of memory.", false]);
+  await enginePopup({});
+  await voice.voiceAction("record-voice");
+  assert.equal(toast().text, "Download the voice engine first");
+});

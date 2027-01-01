@@ -1214,6 +1214,7 @@ def quit_under_a_card():
         key("esc")
         time.sleep(0.6)
         check(f"cancelled, the session goes on: {way}", current() and not there('[data-action="confirm-quit"]'))
+        check(f"and its card, still not answered, is there again: {way}", card(4))
         if there('[data-action="dismiss-distraction"]', timer=True):
             click('[data-action="dismiss-distraction"]', timer=True)
         check(f"the timer is back in its corner: {way}", seen(window(TIMER)) and there(".overlay-actions", timer=True))
@@ -1269,6 +1270,7 @@ def quit_under_a_round():
     spot = place('[data-action="confirm-quit"]')
     check("the question can be seen under Round 1 done", spot and not uncovered(spot[0], spot[1], spot[3]), spot and uncovered(spot[0], spot[1], spot[3]))
     key("esc")
+    check("cancelled, Round 1 done is there again", card(4, moment=True))
     check("Break over still comes", wait("Break over", lambda: "Break over" in text(timer=True), 90))
     click('[data-action="resume"]', timer=True)
     time.sleep(1)
@@ -1284,6 +1286,55 @@ def job_cards():
     quit_under_a_card()
     allowed_in_the_main_window()
     quit_app("cards")
+
+
+def question_seen():
+    spot = place('[data-action="confirm-quit"]')
+    return bool(spot) and not uncovered(spot[0], spot[1], spot[3])
+
+
+@step
+def round_ends_under_the_question():
+    """Quit asked first, and the round ends while the question is open."""
+    call("start_session", input={"source": "start screen", "goal": "The question stays", "duration_minutes": 25, "strictness": "normal", "exceptions": [],
+                                 "pomodoro": {"work_minutes": 5, "break_minutes": 5, "rounds": 2}})
+    at = time.time()
+    work()
+    time.sleep(280)
+    bring(window(MAIN))
+    key("alt", "f4")
+    time.sleep(1.5)
+    check("the question is asked before the round ends", question_seen() and current()["pomodoro"]["phase"] == "work", current()["pomodoro"]["phase"])
+    wait("the round's end", lambda: current()["pomodoro"]["phase"] == "break", 40)
+    time.sleep(4)
+    picture("round-over-question-open")
+    check("the round ended under the open question, which can still be seen", question_seen(), rect(window(TIMER)))
+    work()
+    check("left open behind another window, it holds no card back", card(5, moment=True))
+    time.sleep(1)
+    picture("question-left-behind")
+    bring(window(MAIN))
+    time.sleep(1.5)
+    picture("question-in-front-again")
+    check("back at the question, it can be seen again", question_seen(), rect(window(TIMER)))
+    key("esc")
+    check("cancelled, Round 1 done comes", card(5, moment=True))
+    time.sleep(1)
+    picture("round-over-after-cancel")
+    log("the card says:", text(timer=True).replace("\n", " / "))
+    click('[data-action="dismiss-moment"]', timer=True)
+    check("Got it closes it", card_gone())
+    end_from("main")
+
+
+def job_qopen():
+    open_app()
+    skip_first_run()
+    round_ends_under_the_question()
+    time.sleep(1)
+    if there('[data-action="close-session-over"]'):
+        click('[data-action="close-session-over"]')
+    quit_app("the question stays")
 
 
 def job_qround():

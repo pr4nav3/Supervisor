@@ -90,14 +90,14 @@ export function renderAccessNotice(short = false): string {
 }
 
 /** A browser whose address bar can't be read (Vivaldi, Arc on Windows) counts as work, so a
- *  website on the list is never caught there: the user has to know why. */
+ *  website on the list is caught there only when the window's title names it: the user has to know why. */
 export function renderUnreadableBrowserNotice(browser: string | null): string {
   if (!browser) {
     return "";
   }
   return `
     <section class="notice notice-access">
-      <span>Supervisor can't read the address bar in ${escapeHtml(browser)}, so its websites count as work and nothing on your list is caught there. Chrome, Edge, Brave and Firefox can be read.</span>
+      <span>Supervisor can't read the address bar in ${escapeHtml(browser)}, so most of its websites count as work and aren't caught there. Chrome, Edge, Brave and Firefox can be read.</span>
     </section>
   `;
 }
@@ -218,14 +218,14 @@ function renderFirstRunBody(step: FirstRunStep, back: string): string {
   if (step === "access") {
     const missing = accessibilityMissing();
     return `
-      <p class="first-run-copy">That's how it tells YouTube from Google Docs. Supervisor reads only the address of the window in front, only while a session runs, never the page, and nothing leaves this Mac.</p>
+      <p class="first-run-copy">That's how it tells YouTube from Google Docs. Supervisor reads the app, title and address of the window in front, only while a session runs, never the page, and nothing leaves this Mac.</p>
       <section class="panel first-run-block">
         <div class="setting-row">
           <span>Accessibility</span>
           ${missing ? `<button type="button" data-action="onboard-accessibility">Open System Settings</button>` : `<span class="first-run-ok">Allowed</span>`}
         </div>
       </section>
-      <p class="first-run-where">${missing ? `${escapeHtml(accessibilityHowTo())} Then come back here. Without it, Supervisor can't tell one website from another.` : "macOS remembers this. You won't be asked again."}</p>
+      <p class="first-run-where">${missing ? `${escapeHtml(accessibilityHowTo())} Then come back here. Without it, Supervisor can't tell one website from another.` : "macOS remembers this. If it ever needs allowing again, Supervisor tells you."}</p>
       <div class="first-run-actions">${back}<button class="primary" type="button" data-action="first-run-next">Next</button></div>
     `;
   }
