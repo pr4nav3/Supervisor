@@ -285,6 +285,40 @@ test("a new line never picks up the audio of a deleted one", async () => {
   assert.equal(voice.clipForPhrase(voice.clipsVoice(), added), null, "the old line's audio plays under the new words");
 });
 
+test("deleting a line or a personality deletes its audio too", async () => {
+  lines.setCustomPhrases([]);
+  await voicePage();
+  const deleted = mock.fn(({ lineIds }) => {
+    const [profile] = backend.get_voice_backend_status().profiles;
+    return [{ ...profile, clips: profile.clips.filter((clip) => !lineIds.includes(clip.phrase_id)) }];
+  });
+  backend.delete_lines_audio = deleted;
+  const own = await addLine("Eyes on the page.");
+  const other = await addLine("Back to it.");
+  await voicePage([own, other].map(({ id }) => ({ clip_id: `01_${id}`, phrase_id: id, path: `01_${id}.wav` })));
+  const remove = async (id) => {
+    lines.setPhraseEditor({ phraseId: id, tone: "stern", moment: "nudge", text: "x", confirmDelete: true });
+    await lines.linesAction("delete-phrase", { dataset: { phraseId: id } });
+  };
+  await remove(own.id);
+  assert.deepEqual(deleted.mock.calls.map((call) => call.arguments[0].lineIds), [[own.id]]);
+  assert.deepEqual(voice.voiceBackend.profiles[0].clips.map((clip) => clip.phrase_id), [other.id]);
+
+  // A personality takes all its lines' audio, and no other's.
+  lines.setCustomPhraseSets(["Coach"]);
+  lines.setCustomPhrases([other, { ...own, id: "custom_a", tone: "Coach" }, { ...own, id: "custom_b", tone: "Coach" }]);
+  await lines.linesAction("delete-tone", { dataset: { tone: "Coach" } });
+  assert.deepEqual(deleted.mock.calls.at(-1).arguments[0].lineIds, ["custom_a", "custom_b"]);
+
+  // Audio that can't be removed is said; the line is deleted all the same.
+  backend.delete_lines_audio = () => Promise.reject("Some of the deleted audio could not be removed.");
+  await remove(other.id);
+  assert.equal(voice.voiceError, "Some of the deleted audio could not be removed.");
+  assert.ok(!lines.effectivePhrases().some((phrase) => phrase.id === other.id));
+  voice.setVoiceError("");
+  backend.delete_lines_audio = () => [];
+});
+
 test("the camera preview comes back on the processor when the GPU can't run the models", async () => {
   const calls = [];
   backend.start_webcam_preview = () => void calls.push("start");
