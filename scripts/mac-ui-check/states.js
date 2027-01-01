@@ -41,15 +41,16 @@ const overlapsIn = (d) => {
   }
   return [...new Set(overlaps)];
 };
-const narrowVoice = async (d, step) => {
+const narrow = async (d, by, step, open) => {
   const w = d.defaultView, { style } = w.frameElement, frame = () => new Promise((r) => w.requestAnimationFrame(r));
-  style.width = `${W + 80}px`; await sleep(300);
-  tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(300);
-  for (let to = W + 80 - step; to >= W; to -= step) { style.width = `${to}px`; await frame(); }
+  style.width = `${W + by}px`; await sleep(300);
+  await open(); await sleep(300);
+  for (let to = W + by - step; to >= W; to -= step) { style.width = `${to}px`; await frame(); }
   await frame();
   const over = overlapsIn(d);
   if (over.length) throw new Error(`as the window gets narrower ${over.join(", ")}`);
 };
+const narrowVoice = (d, step) => narrow(d, 80, step, async () => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); });
 const STATES = [
   ["home", M, (d) => { if (!d.querySelector(".home-grid")) throw new Error("another page came up instead of Home"); }],
   ["home-mac", M + "?mac=1", null],
@@ -89,6 +90,8 @@ const STATES = [
   // Opened in a wider window, which is then made narrower: in one go, and in small steps as a dragged edge does it. Looked at at once, and again with every other state's checks.
   ["voice-offline-narrowed", M, (d) => narrowVoice(d, 80)],
   ["voice-offline-dragged", M, (d) => narrowVoice(d, 10)],
+  // The same on Settings: each card keeps as much room under its button as beside it.
+  ["settings-narrowed", M + "?done=1", async (d) => { await narrow(d, 280, 10, async () => tab(d, "settings")); for (const b of d.querySelectorAll(".settings-feature-card .voice-summary > button")) { const room = b.closest(".settings-feature-card").getBoundingClientRect().bottom - b.getBoundingClientRect().bottom; if (room < 18) throw new Error(`${Math.round(room)}px left under "${b.textContent.trim()}" as the window gets narrower`); } }],
   ["webcam", M + "?done=1", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-webcam-settings"]'); }],
   ["history", M + "?big=1", (d) => tab(d, "history")],
   ["history-picker", M + "?big=1", async (d) => { tab(d, "history"); await sleep(600); click(d, '[data-action="toggle-week-picker"]'); }],
