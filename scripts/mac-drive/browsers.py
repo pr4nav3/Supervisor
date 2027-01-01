@@ -99,7 +99,7 @@ def probe(mac, browser):
     pid = mac.look("front")["pid"]
     mac.note(f"what reading {browser} gives", {
         "the app's own reader": file.read_text(encoding="utf-8").splitlines()[-45:] if file.exists() else None,
-        "a plain reader": mac.look("read", pid), "trusted": mac.look("trusted")})
+        "a plain reader": mac.look("read", pid), "the same of the main window": mac.look("read", pid, "main"), "trusted": mac.look("trusted")})
 
 
 def told_check(mac, name, browser, site, act):
@@ -239,6 +239,7 @@ def own_warning(mac):
     time.sleep(12)
     mac.note("under Chrome's own warning", {
         "told": mac.focus().get("activity"), "a plain reader": mac.look("read", mac.look("front")["pid"]),
+        "the same of the main window": mac.look("read", mac.look("front")["pid"], "main"),
         "windows": [(w["title"], w["w"], w["h"]) for w in mac.windows() if w["app"] == browser]})
     mac.look("key", 53)  # Escape, which puts the warning away
     time.sleep(8)
@@ -249,6 +250,13 @@ def own_warning(mac):
 
 def notice(mac):
     """Without the permission: what the timer and the main window say with each browser in front."""
+    if mac.granted:
+        mac.stop()
+        drive.grant.revoke(str(mac.app), "Accessibility")
+        mac.start()
+        mac.skip_first_run()
+        mac.check("the permission is gone", lambda: equal(
+            mac.call("get_capture_access")["permissions"]["accessibility"], "missing", "the permission"))
     for browser in ["Safari", *here()]:
         if browser != "Safari" and not opened(mac, browser):
             mac.note(f"{browser} not tested, it never opened a window", None)
@@ -265,6 +273,10 @@ def notice(mac):
             "the Accessibility notice", lambda: "Accessibility" in (mac.text(".notice-access") or "") and mac.text(".notice-access"), 10))
         mac.end_session()
         shut(browser)
+    if mac.granted:
+        mac.stop()
+        drive.grant.grant(str(mac.app), "Accessibility")
+        mac.start()
 
 
 def pulls(mac):

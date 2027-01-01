@@ -39,8 +39,6 @@ jobs:
     strategy:
       matrix:
         include:
-          # main
-          - { app: main, commit: 0600edc135e85fb2a3f08442fbcbc249cedb9255 }
           # main, and each read of a browser's address says what its calls answered
           - { app: told, commit: b4f0f247d5d3a6fbaf83075d458f6b6b26814a97 }
     runs-on: macos-26
@@ -88,9 +86,7 @@ jobs:
       matrix:
         include:
           # Google Chrome and the other browsers a hosted Mac has, and a window pulled by its title bar.
-          - { os: macos-15, app: main, accessibility: granted, scenarios: chrome_only own_warning pulls }
-          - { os: macos-26, app: told, accessibility: granted, scenarios: browsers own_warning pulls }
-          - { os: macos-15, app: main, accessibility: missing, scenarios: notice }
+          - { os: macos-15, app: told, accessibility: granted, scenarios: chrome_only pulls notice not_chrome own_warning }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150

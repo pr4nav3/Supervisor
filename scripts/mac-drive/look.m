@@ -6,7 +6,7 @@
 //   look screens              displays, usable areas, asleep or not
 //   look trusted              what this process may do (Accessibility, screen, posting events)
 //   look trusted-out FILE [prompt]   the same into a file, for a copy bundled as an app
-//   look read PID             role, title and address of that app's focused window
+//   look read PID [main]      role, title and address of that app's focused window, or of its main one
 //   look key CODE [cmd] [ctrl] [alt] [shift]
 //   look click X Y | look move X Y
 //   look frames APP FOLDER SECONDS   the first moments of that app's big window, as fast as they can be pictured
@@ -106,18 +106,21 @@ static NSDictionary *trusted(BOOL prompt) {
 }
 
 // Breadth-first to the first web area, as the app does, with the errors kept.
-static NSDictionary *readWindow(pid_t pid) {
+static NSDictionary *readWindow(pid_t pid, CFStringRef which) {
     AXUIElementRef app = AXUIElementCreateApplication(pid);
     AXUIElementSetMessagingTimeout(app, 2);
     AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
     AXError error = 0;
-    id window = attribute(app, kAXFocusedWindowAttribute, &error);
-    if (!window) return @{@"error": @(error), @"at": @"AXFocusedWindow"};
+    id window = attribute(app, which, &error);
+    if (!window) return @{@"error": @(error), @"at": (__bridge NSString *)which};
+    double began = NSDate.date.timeIntervalSince1970;
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     out[@"title"] = attribute((__bridge AXUIElementRef)window, kAXTitleAttribute, nil) ?: @"";
     out[@"fullscreen"] = attribute((__bridge AXUIElementRef)window, CFSTR("AXFullScreen"), nil) ?: @NO;
     NSMutableArray *queue = [NSMutableArray arrayWithObject:window];
     for (int seen = 0; queue.count && seen < 800; seen++) {
+        out[@"seen"] = @(seen + 1);
+        out[@"ms"] = @(round((NSDate.date.timeIntervalSince1970 - began) * 1000));
         AXUIElementRef element = (__bridge AXUIElementRef)queue.firstObject;
         id kept = queue.firstObject;
         [queue removeObjectAtIndex:0];
@@ -419,7 +422,7 @@ int main(int argc, const char **argv) {
             }
             NSDictionary *answer = @{@"accessibility": @(AXIsProcessTrusted() ? YES : NO), @"seconds": @(second)};
             [[NSJSONSerialization dataWithJSONObject:answer options:NSJSONWritingSortedKeys error:nil] writeToFile:args[2] atomically:YES];
-        } else if ([job isEqual:@"read"] && argc > 2) say(readWindow(args[2].intValue));
+        } else if ([job isEqual:@"read"] && argc > 2) say(readWindow(args[2].intValue, [args containsObject:@"main"] ? kAXMainWindowAttribute : kAXFocusedWindowAttribute));
         else if ([job isEqual:@"press"] && argc > 3) say(pressNamed(args[2].intValue, args[3]));
         else if ([job isEqual:@"key"] && argc > 2) {
             CGEventFlags flags = 0;
