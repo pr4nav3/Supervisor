@@ -1,0 +1,438 @@
+/* Two controls side by side, each with its explanation under it. */
+.defaults-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+  margin-top: 14px;
+}
+
+.field-help {
+  display: block;
+  margin-top: 4px;
+  color: var(--sv-muted);
+  font-size: var(--sv-type-4);
+  line-height: 1.3;
+}
+
+.default-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 64px;
+  padding: 10px 14px;
+  border: var(--border);
+  border-radius: 6px;
+  background: var(--sv-soft-white);
+}
+
+.default-control > strong {
+  font-size: var(--sv-type-2);
+  font-weight: 650;
+}
+
+/* The page's cream, so the dropdown reads apart from its row. */
+.default-control > select {
+  width: 148px;
+  flex: 0 0 auto;
+  background-color: var(--sv-canvas);
+}
+
+.explain {
+  color: var(--sv-ink);
+  font-size: var(--sv-type-3);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* max-content rows: WebKit keeps an auto row's old height when the window gets narrower. */
+.settings-feature-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: max-content;
+  gap: 14px;
+}
+
+.settings-feature-card {
+  display: flex;
+  min-height: 172px;
+  flex-direction: column;
+  padding: 18px;
+}
+
+.settings-feature-card .voice-summary {
+  flex: 1 1 auto;
+}
+
+.settings-feature-card .voice-summary button {
+  align-self: end;
+  width: 100%;
+  margin-top: auto;
+}
+
+.settings-about-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.settings-about-grid .settings-feature-card {
+  min-height: 150px;
+}
+
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.7fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  min-height: 52px;
+  border-top: 1px solid rgba(16, 16, 16, 0.22);
+}
+
+.setting-row:first-of-type {
+  border-top: 0;
+}
+
+.setting-row span,
+.setting-row strong {
+  overflow-wrap: anywhere;
+}
+
+.setting-row span {
+  color: var(--sv-ink);
+}
+
+.setting-row strong {
+  font-family: var(--font-mono);
+  font-size: var(--sv-type-4);
+  font-weight: 500;
+}
+
+.toggle-row {
+  cursor: pointer;
+}
+
+.toggle-field {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+}
+
+.toggle-input {
+  position: absolute;
+  width: 1px;
+  min-height: 1px;
+  opacity: 0;
+}
+
+.toggle-track {
+  position: relative;
+  display: inline-block;
+  width: 48px;
+  height: 28px;
+  border: var(--border);
+  border-radius: var(--radius-control);
+  background: var(--sv-soft-white);
+  box-shadow: var(--shadow-control);
+}
+
+.toggle-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border: var(--border);
+  border-radius: 3px;
+  background: var(--sv-coral);
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.toggle-input:checked + .toggle-track {
+  background: var(--sv-green);
+}
+
+.toggle-input:checked + .toggle-track .toggle-knob {
+  transform: translateX(20px);
+  background: var(--sv-ink);
+}
+
+.toggle-input:focus-visible + .toggle-track {
+  outline: 2px solid var(--sv-ink);
+  outline-offset: 2px;
+}
+
+.voice-summary {
+  /* A column, not a grid: WebKit sizes a grid's auto rows here against the window instead of
+     the card, and in a tall window the text and button spread down the whole page. */
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.voice-summary strong,
+.voice-card strong,
+.rule-toolbar strong {
+  font-size: var(--sv-type-2);
+  font-weight: 650;
+}
+
+.voice-card span {
+  color: var(--sv-ink);
+  font-family: var(--font-mono);
+  font-size: var(--sv-type-4);
+  text-transform: uppercase;
+}
+
+.rule-manager {
+  display: grid;
+  gap: 10px;
+}
+
+.permanent-rule-manager .rule-toolbar {
+  align-items: start;
+}
+
+/* The text block gives way before the buttons wrap under it. */
+.permanent-rule-manager .rule-toolbar > div:first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.permanent-rule-manager .rule-toolbar .eyebrow {
+  margin-bottom: 4px;
+}
+
+.add-rule-button {
+  min-width: 116px;
+}
+
+.rule-group {
+  display: grid;
+  min-height: 68px;
+  overflow: hidden;
+  border: 1px solid rgba(16, 16, 16, 0.4);
+  border-radius: var(--radius-control);
+  padding: 10px 12px;
+  background: var(--sv-soft-white);
+}
+
+/* A distraction allowed for the session about to start. */
+.rule-chip.is-allowed {
+  background: var(--sv-soft-white);
+  color: var(--sv-ink);
+  text-decoration: line-through;
+}
+
+.preflight-rule-manager .explain {
+  margin: 0 0 10px;
+}
+
+.session-allowed {
+  margin: 8px 0 0;
+  color: var(--sv-muted);
+  font-size: var(--sv-type-4);
+}
+
+.rule-chip,
+.add-target-button {
+  min-height: 36px;
+  padding: 0 11px;
+}
+
+.rule-chip-distracting {
+  background: var(--sv-coral);
+}
+
+.add-target-button {
+  border-style: dashed;
+  background: var(--sv-soft-white);
+  box-shadow: none;
+}
+
+.rule-toolbar,
+.modal-head,
+.subpage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rule-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.rule-editor-actions,
+.modal-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* The add and edit form: a name, then one row for the website and one for the app. Each row's
+   button turns the part on (coral, like the chips) or off. */
+.rule-editor {
+  display: grid;
+  gap: 12px;
+  border: var(--border);
+  border-radius: var(--radius-card);
+  padding: 12px;
+  background: var(--sv-soft-white);
+}
+
+.rule-name-field,
+.rule-parts,
+.rule-part-body {
+  display: grid;
+  gap: 6px;
+}
+
+.rule-parts {
+  gap: 12px;
+}
+
+.rule-part {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.rule-part-pick {
+  width: 100%;
+  min-height: 42px;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 0 12px;
+}
+
+.rule-part-pick.is-on {
+  background: var(--sv-coral);
+  color: var(--sv-colored-ink);
+}
+
+.rule-part-hint {
+  color: var(--sv-muted);
+  font-size: var(--sv-type-4);
+  line-height: 1.35;
+}
+
+.rule-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+
+.rule-part-pick .rule-icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* After a chip's name: a globe for its website, a window for its app. The chip is a line of text
+   (so a long name can end in an ellipsis), so the icons sit inline after it. */
+.rule-chip-kinds {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 7px;
+  vertical-align: -1px;
+  opacity: 0.85;
+}
+
+.phrase-editor {
+  display: grid;
+  gap: 12px;
+}
+
+.phrase-editor select {
+  width: 100%;
+  min-height: 40px;
+}
+
+.phrase-editor textarea {
+  width: 100%;
+  min-height: 92px;
+  padding: 10px 12px;
+  font-family: var(--font-sans);
+  font-size: var(--sv-type-2);
+  line-height: 1.35;
+  resize: none;
+}
+
+.rule-editor .rule-editor-actions {
+  justify-self: end;
+}
+
+.rule-editor-ask {
+  align-self: center;
+  font-weight: 650;
+}
+
+.rule-editor-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.rule-editor-error::before {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+  border: 1px solid var(--sv-border);
+  border-radius: 3px;
+  background: var(--sv-coral);
+  content: "";
+}
+
+button.recap-app-row,
+.week-hero-stat,
+button.share-door,
+.report-stat {
+  min-height: 0;
+  height: auto;
+  font: inherit;
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+}
+
+/* A row that opens its popup: plain in the list until the mouse is on it, then it lifts into a
+   small card, like the report's stat tiles. The border is always there, unseen, so nothing shifts. */
+button.recap-app-row {
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border: var(--border);
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    transform 120ms ease-out,
+    box-shadow 120ms ease-out;
+}
+
+button.recap-app-row:hover,
+button.recap-app-row:focus-visible {
+  border-color: var(--sv-border);
+  background: var(--sv-panel);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--sv-shadow-color);
+}
+
+button.recap-app-row:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--sv-shadow-color);
+}
+
+
+/* Regular buttons here; Voice's Customize and Webcam's Open keep their larger size. */
+.settings-about-grid .settings-feature-card .voice-summary button {
+  font-size: var(--sv-type-4);
+}

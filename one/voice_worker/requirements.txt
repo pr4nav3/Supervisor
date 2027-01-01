@@ -1,0 +1,4 @@
+# Runtime only: what the frozen voice engine needs.
+chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2
+# 1.2.0 does not start once frozen on Windows: "DLL load failed while importing soxr_ext".
+soxr==1.1.0

@@ -1,0 +1,77 @@
+[package]
+name = "supervisor"
+version = "1.0.0"
+description = "Local desktop focus companion"
+authors = ["Supervisor contributors"]
+edition = "2021"
+
+[lib]
+name = "supervisor_app_lib"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+cpal = "0.15"
+hound = "3.5"
+psl = "2"
+# system-proxy: without it, default-features = false drops the OS proxy settings and corporate networks fail.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots", "system-proxy"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+tauri-plugin-single-instance = "~2.4"
+# Without its zip reader: updates are an installer .exe on Windows and a .tar.gz on a Mac.
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
+time = { version = "0.3", features = ["formatting", "parsing", "local-offset"] }
+url = "2"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# Windows reads the foreground window through Win32 instead (activity_win32.rs).
+[target.'cfg(not(windows))'.dependencies]
+active-win-pos-rs = "0.11"
+
+# Keep in step with the version Tauri uses, so the crate is compiled once, not twice.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+  "ApplicationModel",
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Media_MediaFoundation",
+  "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_System_Com",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_ProcessStatus",
+  "Win32_System_SystemInformation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Power",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Shell",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+  "Wdk_System_Threading",
+  "Foundation",
+  "UI_ViewManagement",
+] }
+
+# Apple's frameworks through the objc2 bindings Tauri itself uses (same versions, compiled once).
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+libc = "0.2"
+mach2 = "0.4"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSEvent", "NSImage", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFURL"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent", "CGEventSource", "CGEventTypes", "CGGeometry", "CGRemoteOperation", "CGSession", "CGWindow"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebView", "WKSnapshotConfiguration"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSString", "NSPathUtilities", "NSProcessInfo", "NSURL", "NSValue"] }
