@@ -41,7 +41,7 @@ jobs:
         include:
           # main, and each read of a browser's address says what its calls answered
           - { app: told, commit: b4f0f247d5d3a6fbaf83075d458f6b6b26814a97 }
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps: &build
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
