@@ -2082,6 +2082,9 @@ def question_stays(mac):
                 at = place()
                 known = {"s after the other app": round(time.time() - since, 2), "ours active": mac.look("active", mac.pid())["active"],
                          "has the keyboard": [page for page in ("main", "overlay") if mac.js("return document.hasFocus()", page)]}
+                there = next((w["app"] for w in mac.windows() if w["x"] < at[0] < w["x"] + w["w"] and w["y"] < at[1] < w["y"] + w["h"]), None)
+                if there != name:
+                    raise RuntimeError(f"not tested: {there}'s window lay there, not {name}'s: {[[w['app'], w['x'], w['y'], w['w'], w['h']] for w in mac.windows()]}")
                 mac.look("click", *at)
                 until, seen = time.time() + 4, []
                 while time.time() < until:
