@@ -3,8 +3,13 @@
 
 from __future__ import annotations
 
+import importlib
 import math
+import os
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import cv2
@@ -12,6 +17,30 @@ import numpy as np
 
 import detectors
 from detectors import CELL_PHONE_CLASS, PERSON_CLASS, Box, PhoneVerifier, crop, nms_per_class
+
+
+STAND_IN_ORT = """
+import os
+order = [("imported with", os.environ.get("ORT_DISABLE_TELEMETRY"))]
+def disable_telemetry_events(): order.append("usage reports off")
+def InferenceSession(*args, **kwargs): order.append("session")
+class SessionOptions: pass
+"""
+
+
+class TelemetryTests(unittest.TestCase):
+    def test_usage_reports_are_off_before_onnxruntime_is_imported_and_before_any_session(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "onnxruntime.py").write_text(STAND_IN_ORT)
+            model = Path(folder) / "model.onnx"
+            model.write_bytes(b"")
+            with mock.patch.dict(sys.modules), mock.patch.dict(os.environ), mock.patch("sys.path", [folder, *sys.path]):
+                os.environ.pop("ORT_DISABLE_TELEMETRY", None)
+                for name in [n for n in sys.modules if n.split(".")[0] in ("detectors", "onnxruntime")]:
+                    del sys.modules[name]
+                importlib.import_module("detectors").create_session(model, "cpu", 1)
+                order = sys.modules["onnxruntime"].order
+        self.assertEqual(order, [("imported with", "1"), "usage reports off", "session"])
 
 
 class NmsTests(unittest.TestCase):
