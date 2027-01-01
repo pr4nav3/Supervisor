@@ -5,6 +5,7 @@ import { cardLineComing, formatHours } from "../core/format";
 import { afterPointer, app, attr, errorText, escapeHtml, showFeedback, toggle } from "../core/dom";
 import { setLastError, settings, snapshot } from "../core/state";
 import { bindEvents, invokeSnapshot, render } from "../core/shell";
+import { sameRule } from "./rules";
 import { CAMERA_DOWN_COPY, cameraDown } from "./webcam";
 import {
   breakOverLine, isOnBreak, liveTimer, renderRoundDots, resumeLabel, stateLook,
@@ -394,6 +395,12 @@ function updateDistractionLatch(current: CurrentSession | null): void {
   if (current.metrics.nudges > dismissedAtNudges) {
     distractionDismissedFor = "";
   }
+  // Allowed in the main window while its card is up: with Supervisor in front nothing new is
+  // judged, and the last reading still says distracted.
+  const latched = distractionLatchRule;
+  if (latched && current.exceptions.some((rule) => sameRule(rule, latched))) {
+    closeCard();
+  }
   const key = distractionIdentity(current);
   if (current.camera.phone) {
     // Shown past the strictness grace; a dismissal lasts until the next reminder or the phone is put down.
@@ -403,6 +410,7 @@ function updateDistractionLatch(current: CurrentSession | null): void {
       }
       distractionLatchKey = key;
       distractionLatchLabel = "Your phone or watch";
+      distractionLatchRule = null;
     }
     return;
   }
