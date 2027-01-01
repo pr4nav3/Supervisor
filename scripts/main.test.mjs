@@ -128,6 +128,36 @@ async function reading(current) {
 }
 const does = (type, event = {}) => heard[type].forEach((listener) => listener({ target: { closest: () => null }, ...event }));
 
+test("the browser's reload keys do nothing, and its menu comes only for copy and paste", () => {
+  const stopped = (type, event) => {
+    let it = false;
+    does(type, { preventDefault: () => { it = true; }, ...event });
+    return it;
+  };
+  const ctrl = { ctrlKey: true }, r = { key: "r", keyCode: 82 };
+  for (const reload of [{ key: "F5" }, { key: "F5", ...ctrl }, { ...r, ...ctrl }, { ...r, ...ctrl, shiftKey: true }, { ...r, key: "к", ...ctrl }, { ...r, metaKey: true }, { key: "BrowserRefresh" }]) {
+    assert.equal(stopped("keydown", reload), true, JSON.stringify(reload));
+  }
+  for (const other of [r, { ...r, ...ctrl, altKey: true }, { key: "c", keyCode: 67, ...ctrl }, { key: "v", keyCode: 86, ...ctrl }, { key: "Tab" }, { key: "Enter" }]) {
+    assert.equal(stopped("keydown", other), false, JSON.stringify(other));
+  }
+
+  const { getSelection } = globalThis;
+  const line = { left: 10, right: 50, top: 10, bottom: 20 };
+  const menu = (field, x, type) => {
+    globalThis.getSelection = () => ({ type, getRangeAt: () => ({ getClientRects: () => [line] }) });
+    return !stopped("contextmenu", { target: { matches: () => field }, clientX: x, clientY: 15 });
+  };
+  try {
+    assert.equal(menu(false, 30, "None"), false, "empty space");
+    assert.equal(menu(true, 30, "Caret"), true, "a field");
+    assert.equal(menu(false, 30, "Range"), true, "selected text");
+    assert.equal(menu(false, 70, "Range"), false, "beside the selected text");
+  } finally {
+    globalThis.getSelection = getSelection;
+  }
+});
+
 test("a session saved minutes after its end is counted on Home, and opens no report", async () => {
   const before = { ...backend }, was = held.history;
   const { setItem } = localStorage;
