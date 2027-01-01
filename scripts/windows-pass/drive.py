@@ -1252,7 +1252,17 @@ def allowed_in_the_main_window():
         time.sleep(2)
     notepad()
     check("counted again, it has its card again", card(100))
+    log("the card lies at", rect(window(TIMER)))
+    tab_at = place('[data-tab="session"]')
     click('[data-action="dismiss-distraction"]', timer=True)
+    since, last = time.time(), None
+    while time.time() < since + 3:
+        hwnd = window(TIMER)
+        is_now = (rect(hwnd), "unseen" if cloaked(hwnd) else "seen", uncovered(tab_at[0], tab_at[1], tab_at[3]) or "nothing over the Session tab")
+        if is_now != last:
+            log(f"{time.time() - since:.2f} s after Back to my task:", *is_now)
+            last = is_now
+        time.sleep(0.01)
     card_gone()
     time.sleep(0.5)
     end_from("main")
@@ -1347,21 +1357,21 @@ def next_at_once():
         # Session done is clicked away beside its card; the report gives way to the Session page;
         # then Start focus session, then Start.
         pressed = []
-        while time.time() < ended + 15 and not there('[data-action="confirm-start-session"]'):
-            if there(".session-over-card"):
-                left, top, _, bottom = rect(window(MAIN))
-                click_at(left + 40, bottom - 40)
-                pressed.append(f"beside Session done {time.time() - ended:.1f}")
-            elif there('[data-action="open-preflight"]'):
-                spot = place('[data-action="open-preflight"]')
-                click_at(spot[0], spot[1])
-                pressed.append(f"Start focus session {time.time() - ended:.1f}")
-            elif there('[data-action="ask-delete-session"]'):
-                spot = place('[data-tab="session"]')
-                click_at(spot[0], spot[1])
-                pressed.append(f"Session {time.time() - ended:.1f}")
-            time.sleep(0.03)
-        click('[data-action="confirm-start-session"]')
+        # One question to the page per press: what is on top of it to press next.
+        while time.time() < ended + 15:
+            spot = js("""const top = ['.session-over-backdrop', '[data-action="confirm-start-session"]', '[data-action="ask-delete-session"]', '[data-action="open-preflight"]']
+                .find((name) => document.querySelector(name));
+              if (!top) return null;
+              const name = { '.session-over-backdrop': 'beside Session done', '[data-action="confirm-start-session"]': 'Start', '[data-action="ask-delete-session"]': 'Session', '[data-action="open-preflight"]': 'Start focus session' }[top];
+              const r = document.querySelector(name === 'Session' ? '[data-tab="session"]' : top).getBoundingClientRect();
+              return [name, name.startsWith('beside') ? 40 : r.x + r.width / 2, name.startsWith('beside') ? innerHeight - 40 : r.y + r.height / 2];""")
+            if spot:
+                corner = w.POINT(0, 0)
+                u.ClientToScreen(window(MAIN), ctypes.byref(corner))
+                click_at(corner.x + spot[1], corner.y + spot[2], gap=0.02)
+                pressed.append(f"{spot[0]} {time.time() - ended:.1f}")
+                if spot[0] == "Start":
+                    break
         began = time.time()
         log(f"{name}: {began - ended:.1f} s from the press on End to the press on Start; before it:", ", ".join(pressed))
         check(f"within about two seconds: {name}", began - ended < 2.6, round(began - ended, 2))
