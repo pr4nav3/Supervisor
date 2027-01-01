@@ -2567,6 +2567,60 @@ def job_audionew(): audio()
 def job_audioold(): audio()
 
 
+# --- once of 18 a second session did not begin: what the page heard of the hand ---------------
+TRACE = """if (!window.__trace) { window.__trace = []; const now = () => Math.round(performance.now());
+ const say = (...a) => window.__trace.push([now(), ...a]);
+ const who = (e) => e?.dataset?.action || e?.id || e?.className || e?.tagName || String(e);
+ for (const kind of ['pointerdown', 'click', 'keydown', 'focusin', 'blur', 'focus']) addEventListener(kind, (e) => say(kind, e.key ?? '', who(e.target)), true);
+ let card = false, start = false;
+ new MutationObserver(() => { const c = !!document.querySelector('.session-over-card'), s = !!document.querySelector('#preflight-goal');
+  if (c !== card) say(c ? 'CARD UP' : 'CARD GONE'); if (s !== start) say(s ? 'START SCREEN UP' : 'START SCREEN GONE'); card = c; start = s; }).observe(document.body, { childList: true, subtree: true });
+ const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { say('play asked'); const p = play.call(this); p.then(() => say('play began'), (e) => say('play failed ' + e.name)); return p; }; }
+ window.__trace.length = 0; return true"""
+
+
+@step
+def again(rounds):
+    missed, late = 0, 0
+    for turn in range(rounds):
+        js(TRACE)
+        goal = f"Round {turn + 1} of them"
+        at = begin(goal)
+        began = (current() or {}).get("goal") == goal
+        time.sleep(1)
+        story = js("return window.__trace")
+        if not began:
+            missed += 1
+            picture(f"missed-{turn + 1}")
+            log("the page heard:", json.dumps(story))
+            log("the page says:", text("body")[:600].replace("\n", " / "))
+            key("esc")
+            continue
+        time.sleep(4)
+        js(TRACE)
+        end_from("main")
+        time.sleep(random.choice([0.3, 0.8, 1.5]))
+        first = there('[data-action="close-session-over"]')
+        if not first:
+            late += 1
+            log("no Session done card yet when the next was asked for:", json.dumps(js("return window.__trace"))[-900:])
+    log("rounds", rounds, "| did not begin:", missed, "| the card was not up yet:", late)
+    check("every session began", not missed, missed)
+
+
+def job_again():
+    shutil.rmtree(FOLDER / "webcam")
+    shutil.copytree(BUILT.parent / "workers" / "branch", FOLDER / "webcam")
+    open_app()
+    skip_first_run()
+    call("update_settings", update={"webcam_enabled": True})
+    again(30)
+    quit_app("again", expect=(".*",))
+
+
+job_againb = job_againc = job_againd = job_again
+
+
 try:
     log("job", JOB, "on", shell("(Get-CimInstance Win32_OperatingSystem).Caption"))
     big_screen()
