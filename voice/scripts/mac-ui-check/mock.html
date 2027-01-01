@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <script>
+      // As index.html: the theme before the first paint.
+      document.documentElement.dataset.theme =
+        localStorage.getItem("supervisor-theme") ||
+        (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    </script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Supervisor (mock)</title>
+    <script>
+    (() => {
+      const q = new URLSearchParams(location.search);
+      const empty = q.get("empty") === "1";
+      const listeners = {};
+      // ?live=1: the running session's saved spans; ?elapsed= moves it along (default 700 s).
+      const liveElapsed = Number(q.get("elapsed") || 700);
+      // Work, a pause (cut out of the session's time, so it only ends a stretch), work, a distraction, work, away, and what is on now.
+      const liveSpans = () => [[0,250,"focused"],[250,150,"focused",true],[400,70,"distracted"],[470,120,"focused"],[590,40,"idle"],[630,70,q.get("drift") === "1" ? "distracted" : "focused"]].filter(([o]) => o < liveElapsed).map(([o,len,state,after_pause = false]) => ({started_offset_seconds:o, seconds:Math.min(len, liveElapsed-o), kind:"app", activity_key:"x", label:"x", state, after_pause}));
+      const liveSeconds = state => liveSpans().filter(s => s.state === state).reduce((sum, s) => sum + s.seconds, 0);
+      const liveReport = () => ({...report(hist[0]), id: 1, spans: liveSpans()});
+      const fire = (event, payload) => (listeners[event] || []).forEach(id => window[`_${id}`]?.({event, id: 0, payload}));
+      window.__fire = fire; // for the states: an event from the app's own side, such as Quit
+      const pad = n => String(n).padStart(2, "0");
+      const key = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+      // A day key is local; new Date("2026-11-16") would be UTC midnight, the evening before west of Greenwich.
+      const day = k => new Date(k + "T00:00:00");
+      const today = new Date(); today.setHours(0,0,0,0);
+      const monday = new Date(today); monday.setDate(today.getDate() - ((today.getDay()+6)%7));
+      const addDays = (d,n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x; };
+      // 6 weeks of plausible data
+      const weeks = []; const daily = [];
+      const big = q.get("big") === "1";
+      const seed = big ? [30, 30, 30, 30, 30, 30] : [1.2, 2.4, 3.1, 2.0, 4.2, 1.6]; // hours per week
+      for (let w = 5; w >= 0; w--) {
+        const start = addDays(monday, -7*w);
+        const hours = w === 0 ? 2.4 : seed[5-w];
+        const perDay = big ? [0.2,0.2,0.2,0.2,0.2,0,0] : [0.3,0.25,0.15,0.15,0.15,0,0];
+        let total = 0, count = 0;
+        for (let d = 0; d < 7; d++) {
+          const day = addDays(start, d);
+          if (day > today) break;
+          const fs = Math.round(hours*3600*perDay[d]);
+          if (fs > 0) { total += fs; count += 1; daily.push({date:key(day), focus_seconds:fs}); }
+        }
+        weeks.push({start:key(start), session_count:count, focus_seconds:total, median_stretch_seconds: 60*(9+w*2), recovery_median_seconds: 40+w*12});
+      }
+      const thisWeek = weeks[weeks.length-1];
+      const sessions = [];
+      let id = 100;
+      for (const d of daily) {
+        const started = new Date(d.date+"T10:30:00");
+        const dur = Math.max(900, Math.round(d.focus_seconds/0.72));
+        const seg = (at, secs, state) => ({started_offset_seconds: Math.round(dur*at), seconds: Math.round(dur*secs), state});
+        sessions.push({id: id++, goal: ["Finish lab 3 writeup","Read chapter 7","Supervisor UI pass","Grind leetcode","Thesis intro"][id%5], started_at: started.toISOString(), duration_seconds: dur, focus_seconds: d.focus_seconds, nudges: 2, top_hints:["VS Code","youtube.com"],
+          segments: [seg(0,0.22,"focused"), seg(0.22,0.07,"distracted"), seg(0.29,0.25,"focused"), seg(0.54,0.06,"idle"), seg(0.60,0.05,"distracted"), seg(0.65,0.31,"focused")]});
+      }
+      sessions.sort((a,b)=> b.started_at.localeCompare(a.started_at));
+      if (q.get("first") === "1") { const mk = key(monday); for (let i = sessions.length - 1; i >= 0; i--) if (sessions[i].started_at.slice(0,10) < mk) sessions.splice(i, 1); for (let i = daily.length - 1; i >= 0; i--) if (daily[i].date < mk) daily.splice(i, 1); weeks.splice(0, weeks.length - 1); }
+      if (q.get("long") === "1" && sessions[0]) sessions[0].goal = "Finish the entire Supervisor history redesign and the weekly card before the demo on Friday";
+      if (q.get("two") === "1" && sessions[0]) { const d = new Date(sessions[0].started_at); d.setHours(14, 5, 0, 0); sessions.unshift({...sessions[0], id: 999, goal: "Thesis intro", started_at: d.toISOString(), duration_seconds: 2700, focus_seconds: 1900, nudges: 1}); }
+      if (q.get("back")) { const t = new Date(); t.setHours(0,0,0,0); t.setDate(t.getDate() - Number(q.get("back")) + 1); for (let i = sessions.length - 1; i >= 0; i--) if (new Date(sessions[i].started_at) >= t) sessions.splice(i, 1); }
+      if (q.get("nottoday") === "1") { const t = new Date(); t.setHours(0,0,0,0); for (let i = sessions.length - 1; i >= 0; i--) if (new Date(sessions[i].started_at) >= t) sessions.splice(i, 1); }
+      const report = s => ({ id:s.id, goal:s.goal, strictness:"normal", started_at:s.started_at, ended_reason:"completed", duration_seconds:s.duration_seconds, focus_percent:72, focused_seconds:s.focus_seconds, distracted_seconds:Math.round(s.duration_seconds*0.12), idle_seconds:Math.round(s.duration_seconds*0.06), phone_seconds:0, nudge_count:2, longest_stretch_seconds:1140, median_stretch_seconds:540,
+        // ?legend=all: every state the legend can name, and an unrecorded gap.
+        // ?legend=slivers: a 50-minute session with a handful of 4 to 15 second quick looks.
+        spans: q.get("legend") === "slivers" ? [[0,410,"focused","VS Code"],[410,6,"distracted","Discord"],[416,520,"focused","VS Code"],[936,12,"distracted","YouTube"],[948,8,"focused","VS Code"],[956,10,"phone","Phone or watch"],[966,290,"focused","Google Docs"],[1256,9,"distracted","Discord"],[1265,390,"focused","VS Code"],[1655,260,"distracted","YouTube"],[1915,240,"idle","Away"],[2155,480,"focused","Notes"],[2635,4,"distracted","Discord"],[2639,250,"focused","VS Code"],[2889,11,"distracted","YouTube"],[2900,100,"focused","VS Code"]].map(([o,sec,state,label])=>({started_offset_seconds:o,seconds:sec,kind:"app",activity_key:label,label,state})) : q.get("legend") === "all" ? [{started_offset_seconds:0,seconds:600,kind:"app",activity_key:"code",label:"VS Code",state:"focused"},{started_offset_seconds:600,seconds:180,kind:"website",activity_key:"youtube.com",label:"YouTube",state:"distracted"},{started_offset_seconds:780,seconds:120,kind:"phone",activity_key:"phone",label:"Phone or watch",state:"phone"},{started_offset_seconds:900,seconds:200,kind:"idle",activity_key:"idle",label:"Away",state:"idle"},{started_offset_seconds:1200,seconds:s.duration_seconds-1200,kind:"app",activity_key:"code",label:"VS Code",state:"focused"}] : big ? [{started_offset_seconds:0,seconds:s.duration_seconds,kind:"app",activity_key:"code",label:"VS Code",state:"focused"}] : [{started_offset_seconds:0,seconds:600,kind:"app",activity_key:"code",label:"VS Code",state:"focused"},{started_offset_seconds:600,seconds:180,kind:"website",activity_key:"youtube.com",label:"YouTube",state:"distracted"},{started_offset_seconds:780,seconds:900,kind:"app",activity_key:"code",label:"VS Code",state:"focused"},{started_offset_seconds:1680,seconds:120,kind:"website",activity_key:"docs.google.com",label:"Google Docs",state:"focused"},{started_offset_seconds:1800,seconds:s.duration_seconds-1800,kind:"app",activity_key:"code",label:"VS Code",state:"focused"}],
+        apps:[{group:"Work",kind:"app",key:"code",label:"VS Code",seconds:s.focus_seconds},{group:"Distractions",kind:"website",key:"youtube.com",label:"YouTube",seconds:Math.round(s.duration_seconds*0.12)},{group:"Work",kind:"website",key:"docs.google.com",label:"Google Docs",seconds:Math.round(s.duration_seconds*0.1)}],
+        events:[{at_offset_seconds:660,kind:"nudge",detail:null},{at_offset_seconds:720,kind:"nudge",detail:null}, ...(q.get("pomo") ? [{at_offset_seconds:0,kind:"pomodoro",detail:"25/5x4"},{at_offset_seconds:1500,kind:"round_over",detail:"1"}] : [])] });
+      const settings = {default_strictness:"normal", voice_profile:"starter-female", status_window_enabled:true, status_window_on_top:true, webcam_gpu:false, webcam_enabled: q.get("webcam") === "1", webcam_camera:0};
+      // ?starter=1: a fresh install's list (focus.rs starter_rules).
+      const rules = q.get("starter") === "1"
+        ? ["youtube.com","netflix.com","twitch.tv","disneyplus.com","primevideo.com","tiktok.com","instagram.com","reddit.com","x.com","facebook.com"].map((value, i) => ({id:i+1,target:"website",value,source:"starter"}))
+        : [{id:1,target:"app",value:"Slack",source:"user"},{id:2,target:"website",value:"youtube.com",source:"starter"}];
+      if (q.get("many") === "1") rules.push(...["netflix.com","tiktok.com","instagram.com","reddit.com","twitter.com","news.ycombinator.com","twitch.tv","discord.com"].map((v,i)=>({id:10+i,target:"website",value:v,source:"starter"})), {id:50,target:"app",value:"Steam",source:"user"});
+      const hist = empty ? [] : sessions;
+      const trendsData = empty ? {daily_focus:[],weeks:[]} : {daily_focus:daily, weeks};
+      const weekRecap = start => { const ws = weeks.find(w=>w.start===start) || thisWeek; const buckets = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((l,i)=>{const d=daily.find(x=>x.date===key(addDays(day(start),i))); return {label:l, focus_seconds:d?d.focus_seconds:0};}); return {start, end:key(addDays(day(start),6)), focus_seconds:ws.focus_seconds, session_count:ws.session_count, buckets, median_stretch_seconds:ws.median_stretch_seconds, longest_stretch_seconds:1500, recovery_median_seconds:ws.recovery_median_seconds, apps: report(sessions[0]||{}).apps}; };
+      const dl = { polls: 0 };
+      const clipFor = (phraseId) => ({clip_id: "mum_" + phraseId, phrase_id: phraseId, path: "c:/clips/" + phraseId + ".wav"});
+      const profiles = [
+        {profile_id:"derek",display_name:"Derek",profile_dir:"",reference_path:"c:/d.wav",tone:null,clips:[]},
+        {profile_id:"elise",display_name:"Elise",profile_dir:"",reference_path:"c:/e.wav",tone:null,clips:[]},
+        {profile_id:"mum",display_name:"Mum",profile_dir:"",reference_path:"c:/x.wav",tone: q.get("tone") || "mom",clips: q.get("clips") ? q.get("clips").split(",").map(clipFor) : []},
+      ];
+      const starterLines = fetch("/scripts/starter_lines.json").then(r => r.json()).then(j => { for (const p of profiles.slice(0, 2)) p.clips = j.phrases.map(ph => clipFor(ph.id)); });
+      if (q.get("dad") === "1") profiles.push({profile_id:"dad",display_name:"Dad",profile_dir:"",reference_path:"c:/y.wav",tone:"stern",clips:[]});
+      let library = {custom_tones: q.get("tones") ? q.get("tones").split(",") : [], custom_phrases: q.get("tones") ? q.get("tones").split(",").map((t, i) => ({id: "custom-" + i, tone: t, moment: "nudge", text: "A line for " + t + "."})) : [], phrase_overrides: [], hidden_phrases: []};
+      const summary = (p) => ({...p, clips: p.clips.map(c => ({...c}))});
+      // The backend's site names start from its built-in ones (website.rs).
+      const siteNamesMock = {"youtube.com":"YouTube","netflix.com":"Netflix","twitch.tv":"Twitch","tiktok.com":"TikTok","instagram.com":"Instagram","reddit.com":"Reddit","x.com":"X","facebook.com":"Facebook","hulu.com":"Hulu","disneyplus.com":"Disney+","max.com":"Max","primevideo.com":"Prime Video","pinterest.com":"Pinterest","snapchat.com":"Snapchat"};
+      let ruleNamesMock = {};
+      const appNamesMock = {};
+      // The running session: its goal and nudges. A practice (from the first run) is caught 6 s in.
+      const live = {goal: "Mock session", strictness: "normal", nudges: 0};
+      const handlers = {
+        start_session: a => { q.set("live", "1"); q.delete("drift"); live.goal = a.input.goal || "Mock session"; live.strictness = a.input.strictness || "normal"; live.nudges = 0; if (/^Practice/.test(live.goal)) setTimeout(() => { if (q.get("live") !== "1") return; q.set("drift", "1"); live.nudges = 1; fire("session-nudge"); }, 6000); return handlers.get_session_snapshot(); },
+        delete_session: a => { const i = hist.findIndex(s => s.id === a.id); if (i >= 0) hist.splice(i, 1); return null; },
+        // ?mac=1: a Mac without the Accessibility grant (the Getting started step shows);
+        // ?lost=1 as well: macOS stopped honouring a grant it still lists.
+        get_capture_access: () => ({platform: q.get("mac") === "1" ? "macos" : "windows", permissions: {screen_recording: "granted", accessibility: q.get("mac") === "1" ? "missing" : "not_required"}, accessibility_lost: q.get("lost") === "1"}),
+        open_accessibility_settings: () => null,
+        get_history: () => hist,
+        get_rules: () => rules.map(r => ({...r})),
+        resolve_rule_input: a => { const t = a.text.trim(); if (!t) throw "Enter a website or an app name"; if (/^(chrome|google chrome|safari|firefox|edge|microsoft edge|brave|arc)$/i.test(t)) throw t + " is a browser, so it can't be a distraction by itself. Add the website instead, like youtube.com."; if (/\s/.test(t) && t.split(/\s+/).length > 3) throw "Type a website like youtube.com or an app like Spotify."; const m = t.match(/^(?:https?:\/\/)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})/i); if (m) { const parts = m[1].toLowerCase().split("."); return {target:"website", value: parts.slice(-2).join(".")}; } return {target:"app", value:t}; },
+        snooze_session: () => handlers.get_session_snapshot(),
+        resume_session: () => handlers.get_session_snapshot(),
+        dismiss_storage_notice: () => handlers.get_session_snapshot(),
+        // ?live=1: End session stops it and opens its report with "Any distractions here?".
+        stop_session: () => { q.set("live", "0"); q.delete("drift"); if (!hist.some(s => s.id === 1)) hist.unshift({id:1, goal:live.goal, started_at:new Date().toISOString(), duration_seconds:liveElapsed, focus_seconds:Math.round(liveElapsed*0.8), nudges:0, top_hints:["VS Code"]}); setTimeout(() => fire("session-end"), 50); return handlers.get_session_snapshot(); },
+        review_candidates: () => [{group:"Work",kind:"app",key:"spotify",label:"Spotify",seconds:540},{group:"Work",kind:"website",key:"news.ycombinator.com",label:"news.ycombinator.com",seconds:360},{group:"Work",kind:"app",key:"code - insiders",label:"Code - Insiders",seconds:180}],
+        update_settings: a => Object.assign(settings, a.update),
+        review_session: a => { rules.push(...a.distractions); return rules.map(r => ({...r})); },
+        set_app_name: a => { if (a.name.trim()) appNamesMock[a.key] = a.name.trim(); else delete appNamesMock[a.key]; return {...appNamesMock}; }, set_site_name: a => { if (a.name.trim()) siteNamesMock[a.key] = a.name.trim(); else delete siteNamesMock[a.key]; return {...siteNamesMock}; },
+        // A report row moved between Work and Distractions: the report comes back regrouped.
+        reclassify_session_app: a => { const r = handlers.get_session_report({id: a.id}); r.apps.forEach(x => { if (x.kind === a.kind && x.key === a.key) x.group = a.distraction ? "Distractions" : "Work"; }); return r; },
+        update_rules: a => { const seen = new Set(); const kept = a.rules.filter(r => { const k = r.target + ':' + r.value.trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }); rules.splice(0, rules.length, ...kept.map(r => ({...r}))); return rules.map(r => ({...r})); },
+        flag_current_distracting: () => handlers.get_session_snapshot(),
+        set_session_exception: a => { if (a.allowed) q.set("allowed", "1"); else q.delete("allowed"); return handlers.get_session_snapshot(); },
+        allow_current_for_session: () => handlers.get_session_snapshot(),
+        get_phrase_library: () => JSON.parse(JSON.stringify(library)),
+        update_phrase_library: a => { library = JSON.parse(JSON.stringify(a.library)); return JSON.parse(JSON.stringify(library)); },
+        rename_voice_profile: a => { const p = profiles.find(x => x.profile_id === a.profileId); if (!p) throw "voice profile not found"; p.display_name = a.displayName; return summary(p); },
+        set_voice_tone: a => { const p = profiles.find(x => x.profile_id === a.profileId); if (!p) throw "voice profile not found"; p.tone = a.tone; return summary(p); },
+        generate_voice_clips: a => new Promise((res, rej) => setTimeout(() => { if (q.get("genfail") === "1") return rej("mock: the local worker could not generate this clip"); const p = profiles.find(x => x.profile_id === a.input.profile_id); for (const ph of a.input.phrases) { p.clips = p.clips.filter(c => c.phrase_id !== ph.id); p.clips.push(clipFor(ph.id)); } res(summary(p)); }, Number(q.get("gen_ms") || 1500))),
+        delete_voice_clip: a => { const p = profiles.find(x => x.profile_id === a.input.profile_id); p.clips = p.clips.filter(c => c.clip_id !== a.input.clip_id); return summary(p); },
+        release_voice_worker: () => null,
+        cancel_voice_generation: () => null,
+        resolve_app_input: a => { const t = a.text.trim(); if (!t) throw "Type the app's name, like Spotify."; if (/^(chrome|google chrome|safari|firefox|edge|microsoft edge|brave|arc)$/i.test(t)) throw t + " is a browser, so block websites instead, like youtube.com."; if (/^[^\s/]+\.[a-z]{2,}$/i.test(t)) throw "That's a website address. Put it in the Website box."; return {target:"app", value:t}; },
+        get_rule_names: () => ({...ruleNamesMock}), set_rule_names: a => { ruleNamesMock = {...a.names}; return {...ruleNamesMock}; },
+        get_site_names: () => ({...siteNamesMock}), get_app_names: () => ({...appNamesMock}),
+        get_session_snapshot: () => ({status: q.get("live") === "1" ? "active" : "idle", settings, current: q.get("live") === "1" ? {id:1, goal:live.goal, duration_seconds:1800, elapsed_seconds:liveElapsed, remaining_seconds:1800-liveElapsed, strictness:live.strictness, status: q.get("pomo") && q.get("pomo") !== "work" ? "paused" : "active", snoozed_until_seconds:null, supervisor_in_front:false, unreadable_browser: q.get("unreadable") === "1" ? "Vivaldi" : null, metrics:{focused_seconds:liveSeconds("focused"),distracted_seconds:liveSeconds("distracted"),idle_seconds:liveSeconds("idle"),phone_seconds:0,nudges:live.nudges}, focus: q.get("drift") === "1" ? {sample:{captured_at:"", platform:"windows", app_name:"chrome", app_label:"Google Chrome", process_path:"", app_identity:"", app_key:null, process_id:1, window_title:null, window_id:"w1", bounds:{x:0,y:0,width:1,height:1}, idle_seconds:0, permissions:{screen_recording:"granted"}, shell_surface:false, browser:null, media_playing:false}, activity:{kind:"website", key:"youtube.com", label:"YouTube", app_id:"chrome", app_label:"Google Chrome"}, markable:true, state:"distracted", distracting:true, matched_rule:{target:"website", value:"youtube.com"}, seconds_on_current_window:70, interrupt:true, should_nudge: q.get("voice") === "1", next_nudge_in_seconds:null} : null, exceptions: q.get("allowed") === "all" ? rules.map(r => ({target:r.target, value:r.value})) : q.get("allowed") === "1" ? [{target:"website", value:"youtube.com"}] : [], pomodoro: q.get("pomo") ? {round: 2, rounds: 4, work_seconds: 1500, break_seconds: 300, phase: q.get("pomo"), phase_remaining_seconds: q.get("pomo") === "work" ? 754 : q.get("pomo") === "break" ? 192 : 288, rounds_focused_seconds: [1500, 1380], moments: q.get("pomo") === "work" ? 2 : q.get("pomo") === "break" ? 3 : 4} : null, camera: q.get("phone") === "1" ? {live:true,phone:true,phone_distracted:true} : {live:false,phone:false,phone_distracted:false}} : null}),
+        // 0: the window has nothing to show again, so the page doesn't ask for it.
+        set_status_window_size: () => 0,
+        get_trends: () => trendsData,
+        // Every week since the first session, and the same summed by month. ?longtrends=1 adds about
+        // seven months of older weeks to page through; ?first=1 leaves one running week (locked).
+        get_trend_periods: a => {
+          if (empty) return [];
+          const all = [...weeks];
+          if (q.get("longtrends") === "1") for (let i = 1; i <= 30; i++) { const start = addDays(new Date(weeks[0].start + "T00:00:00"), -7 * i); const h = i === 9 ? 0 : 1 + ((i * 7) % 5) * 0.6; all.unshift({start:key(start), session_count: h ? 3 + (i % 4) : 0, focus_seconds: Math.round(h * 3600), median_stretch_seconds: 60 * (6 + (i % 6)), recovery_median_seconds: h ? 50 + (i % 5) * 15 : null}); }
+          // ?weeks=3: only the last three weeks have happened (two full ones and this one).
+          if (q.get("weeks")) all.splice(0, all.length - Number(q.get("weeks")));
+          if (a.unit === "week") return all;
+          const months = [];
+          for (const w of all) { const k = w.start.slice(0, 8) + "01"; let m = months.find(x => x.start === k); if (!m) months.push(m = {start:k, session_count:0, focus_seconds:0, stretches:[], recoveries:[]}); m.session_count += w.session_count; m.focus_seconds += w.focus_seconds; if (w.session_count) m.stretches.push(w.median_stretch_seconds); if (w.recovery_median_seconds != null) m.recoveries.push(w.recovery_median_seconds); }
+          const mid = xs => { const s = [...xs].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
+          return months.map(m => ({start:m.start, session_count:m.session_count, focus_seconds:m.focus_seconds, median_stretch_seconds: mid(m.stretches), recovery_median_seconds: m.recoveries.length ? mid(m.recoveries) : null}));
+        },
+        get_focus_days: a => daily.filter(d => d.date >= a.start && d.date < a.end),
+        get_history_week: a => { const ws = a.weekStart; return {week_start:ws, sessions: hist.filter(s=>{const d=new Date(s.started_at); const m=new Date(d); m.setHours(0,0,0,0); m.setDate(m.getDate()-((m.getDay()+6)%7)); return key(m)===ws;}), oldest_day: hist.length? hist[hist.length-1].started_at.slice(0,10):null}; },
+        get_session_report: a => a.id === 1 && q.get("live") === "1" ? liveReport() : report(hist.find(s=>s.id===a.id) || hist[0]),
+        get_month_recap: a => { const start = a.start.slice(0, 7) + "-01"; const first = new Date(start + "T00:00:00"); const next = new Date(first.getFullYear(), first.getMonth() + 1, 1); const days = []; for (let d = new Date(first); d < next; d.setDate(d.getDate() + 1)) { const k = key(d); const f = daily.find(x => x.date === k); days.push({label: k, focus_seconds: f ? f.focus_seconds : 0}); } const inMonth = daily.filter(x => x.date >= start && x.date < key(next)); return {start, end: key(addDays(next, -1)), focus_seconds: inMonth.reduce((s, x) => s + x.focus_seconds, 0), session_count: inMonth.length, longest_stretch_seconds: 2880, days}; },
+        get_week_recap: a => empty ? {start:a.start, end:key(addDays(day(a.start),6)), focus_seconds:0, session_count:0, buckets:["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(l=>({label:l,focus_seconds:0})), median_stretch_seconds:0, longest_stretch_seconds:0, recovery_median_seconds:null, apps:[]} : weekRecap(a.start),
+        search_sessions: a => hist.filter(s => s.goal.toLowerCase().includes(a.query.trim().toLowerCase())),
+        get_voice_backend_status: () => { if (q.get("done") !== "1") throw "mock: voice offline"; return {model:{installed: q.get("nomodel") !== "1",installed_bytes: q.get("nomodel") === "1" ? 0 : 2.8e9,required_bytes:2.8e9},runtime:{installed: q.get("nomodel") !== "1",source:"release",required_bytes:1},system:{total_ram_bytes:16e9,available_ram_bytes:8e9,min_free_ram_bytes: q.get("lowram") === "1" ? 12e9 : 4.2e9,last_peak_ram_bytes:null,has_enough_ram: q.get("lowram") !== "1"},profiles: profiles.map(p => ({...p, clips: p.clips.map(c => ({...c}))}))}; },
+        list_cameras: () => q.get("cams") === "0" ? [] : ["Integrated Camera", "Phone Link"],
+        get_voice_model_download: () => { if (!dl.started) return {phase:"idle", downloaded_bytes:0, total_bytes:0, eta_seconds:null, message:"No model download is running.", up_to_date:false, model: handlers.get_voice_backend_status().model, runtime: handlers.get_voice_backend_status().runtime}; dl.polls += 1; if (q.get("nomodel") === "1") { const walk = [["downloading",0.1e9],["downloading",0.3e9],["unpacking",0.31e9],["unpacking",0.31e9],["downloading",0.7e9],["downloading",1.18e9],["checking",1.18e9],["checking",1.18e9],["downloading",1.7e9],["downloading",2.25e9],["checking",2.25e9],["checking",2.25e9]]; const at = walk[dl.polls - 1]; const st = handlers.get_voice_backend_status(); return at ? {phase:"downloading", step: at[0], downloaded_bytes: at[1], total_bytes: 2.25e9, eta_seconds: at[0] === "downloading" ? 90 : null, message:"", up_to_date:false, model: st.model, runtime: st.runtime} : {phase:"complete", step:"checking", downloaded_bytes: 2.25e9, total_bytes: 2.25e9, eta_seconds:null, message:"Voice engine ready.", up_to_date:false, model: st.model, runtime: st.runtime}; } const done = dl.polls >= 3; return {phase: done ? "complete" : "checking", downloaded_bytes: done ? 3e9 : dl.polls * 1e9, total_bytes: 3e9, eta_seconds: null, message: done ? "Everything is already up to date." : "Checking the installed model and runtime.", up_to_date: done, model: handlers.get_voice_backend_status().model, runtime: handlers.get_voice_backend_status().runtime}; },
+        start_voice_model_download: () => { dl.polls = 0; dl.started = true; return {phase:"checking", downloaded_bytes:0, total_bytes:3e9, eta_seconds:null, message:"Checking the installed model and runtime.", up_to_date:false, model: handlers.get_voice_backend_status().model, runtime: handlers.get_voice_backend_status().runtime}; },
+        app_version: () => "1.0.0-mock",
+        check_app_update: () => q.get("update") === "1" ? "1.1.0" : null,
+        system_line: () => "macos 15.1 aarch64",
+        // Report a problem: the mock keeps the address it would have opened.
+        open_problem_form: a => { window.__problemFormUrl = a.url; return null; },
+        "plugin:event|listen": a => { (listeners[a.event] ||= []).push(a.handler); return 1; },
+        "plugin:event|unlisten": () => null,
+        // The card's orb asks the main window to stop or replay; here the mock answers for it.
+        "plugin:event|emit": a => { if (a.event === "nudge-control") fire("nudge-voice", {speaking: a.payload === "replay", voice: "Mum", line: "Beta, I can see the screen.", moment: "nudge", turn: 1}); return null; },
+      };
+      // The main window names the line it chose for a card (none without ?voice=1); with
+      // ?voice=1 it then speaks it 3 s and ends.
+      const said = {voice: "Mum", line: q.get("voice") !== "1" ? "" : q.get("phone") === "1" ? "Phone down. I'm not asking twice." : "I can see that from here, you know.", moment: q.get("pomo") ? "roundover" : "nudge", turn: 1};
+      if (q.get("view") === "overlay") setTimeout(() => fire("nudge-voice", {speaking: false, pending: true, ...said}), 300);
+      if (q.get("voice") === "1") {
+        setTimeout(() => fire("nudge-voice", {speaking: true, ...said}), 1200);
+        setTimeout(() => fire("nudge-voice", {speaking: false, ...said}), Number(q.get("speak_ms") || 4200));
+      }
+      window.__TAURI_INTERNALS__ = {
+        invoke: (cmd, args) => starterLines.then(() => new Promise((res, rej) => { const h = handlers[cmd]; if (!h) return rej(`mock: no handler for ${cmd}`); try { res(h(args||{})); } catch (e) { rej(e); } })),
+        transformCallback: (cb) => { const id = Math.floor(Math.random()*1e9); window[`_${id}`] = cb; return id; },
+        unregisterCallback: () => {},
+        convertFileSrc: p => p,
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+      };
+    })();
+    </script>
+  </head>
+  <body>
+    <main id="app"></main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
