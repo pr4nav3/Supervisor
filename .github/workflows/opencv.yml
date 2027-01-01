@@ -82,10 +82,10 @@ jobs:
       - name: Look at every file with Apple's tools
         if: always()
         run: |
-          cd build/webcam; find . -type f | while read -r f; do file -b "$f" | grep -q Mach-O && echo "$f"; done > /tmp/macho.txt; wc -l < /tmp/macho.txt
+          cd build/webcam; find . -type f | while read -r f; do if file -b "$f" | grep -q Mach-O; then echo "$f"; fi; done > /tmp/macho.txt; wc -l < /tmp/macho.txt
           while read -r f; do otool -L "$f"; done < /tmp/macho.txt | grep -v ':$' | awk '{print $1}' | sort | uniq -c | sort -rn
           while read -r f; do vtool -show-build "$f" | awk '/minos/{print $2}'; done < /tmp/macho.txt | sort | uniq -c
-          while read -r f; do strings -a "$f" | grep -qE 'libx26[45]|--enable-gpl|GPL version [23]|x26[45] - core' && echo "GPL WORDS IN $f"; done < /tmp/macho.txt; echo looked
+          while read -r f; do if strings -a "$f" | grep -qE 'libx26[45]|--enable-gpl|GPL version [23]|x26[45] - core'; then echo "GPL WORDS IN $f"; fi; done < /tmp/macho.txt; echo looked
       - name: Sign it with a throwaway certificate
         if: always()
         env:
