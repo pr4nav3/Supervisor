@@ -173,7 +173,7 @@ def move(x, y):
 
 
 VK = {"enter": 13, "esc": 27, "tab": 9, "space": 32, "ctrl": 17, "alt": 18, "shift": 16, "down": 40, "up": 38, "home": 36,
-      "end": 35, "del": 46, "back": 8, "f4": 115, "f5": 116, "win": 91}
+      "end": 35, "del": 46, "back": 8, "f4": 115, "f5": 116, "f3": 114, "f7": 118, "f11": 122, "f12": 123, "left": 37, "right": 39, "pagerefresh": 168, "pageback": 166, "menu": 93, "win": 91}
 
 
 def key(*names, hold=0.03):

@@ -1641,6 +1641,272 @@ def job_twiceround():
     quit_app("cancel twice, a round")
 
 
+def popups():
+    """Windows in view that a right click or a key can bring: every one but the known ones."""
+    return {hwnd for hwnd in windows() if seen(hwnd) and rect(hwnd)[2] - rect(hwnd)[0] > 20 and rect(hwnd)[3] - rect(hwnd)[1] > 20}
+
+
+def right_click(x, y):
+    """Right click; the size of the menu that came, or None."""
+    before = popups()
+    move(x, y)
+    time.sleep(0.05)
+    for flags in (8, 16):
+        send(Input(0, Either(mouse=Mouse(flags=flags))))
+        time.sleep(0.05)
+    menu = wait("a menu", lambda: popups() - before, 1.5, 0.05, quiet=True)
+    time.sleep(0.4)
+    return rect(next(iter(menu))) if menu else None
+
+
+def same_page(timer=False):
+    return js("return window.__before === true", timer=timer)
+
+
+def clipboard():
+    return shell("Get-Clipboard -Raw")
+
+
+@step
+def half_typed():
+    """Every key that loads the page again, with a distraction half typed."""
+    tab("settings")
+    click('[data-rule-action="add"]')
+    time.sleep(0.4)
+    type_text("Half typed")
+    for names in (("f5",), ("ctrl", "f5"), ("shift", "f5"), ("ctrl", "r"), ("ctrl", "shift", "r"), ("pagerefresh",)):
+        way = "+".join(names)
+        js("window.__before = true; return true")
+        key(*names)
+        time.sleep(2.5)
+        wait("the page", lambda: js("return !!document.querySelector('[data-tab]')"), 8)
+        kept = there("#rule-name") and js("return document.querySelector('#rule-name').value")
+        check(f"{way} keeps what was typed", same_page() and kept == "Half typed", kept)
+        if not there("#rule-name"):
+            tab("settings")
+            click('[data-rule-action="add"]')
+            time.sleep(0.4)
+            type_text("Half typed")
+    picture("half-typed")
+
+
+@step
+def fields_as_before():
+    """Copy, paste, undo, Tab and Enter, and the menu in a field."""
+    def value():
+        return js("return document.querySelector('#rule-name').value")
+    click("#rule-name")
+    key("ctrl", "a")
+    key("ctrl", "c")
+    time.sleep(0.3)
+    check("Ctrl+C copies", clipboard() == value(), clipboard())
+    key("end")
+    key("ctrl", "v")
+    time.sleep(0.2)
+    check("Ctrl+V pastes", value() == "Half typedHalf typed", value())
+    key("ctrl", "z")
+    time.sleep(0.2)
+    check("Ctrl+Z takes it back", value() == "Half typed", value())
+    key("ctrl", "a")
+    key("ctrl", "x")
+    time.sleep(0.2)
+    check("Ctrl+X cuts", value() == "", value())
+    spot = place("#rule-name")
+    menu = right_click(spot[0], spot[1])
+    picture("menu-in-a-field")
+    check("a right click in a field gives a menu", menu, menu)
+    if menu:
+        for _ in range(12):  # down to Paste: pressed until the field has it, never past the end of the menu
+            key("down")
+        key("esc")
+        right_click(spot[0], spot[1])
+        key("p")
+        time.sleep(0.3)
+        if not value():
+            key("enter")
+        time.sleep(0.5)
+        check("its Paste pastes", value() == "Half typed", value())
+    key("esc") if value() == "" else None
+    key("ctrl", "a")
+    type_text("Mspaint")
+    at = [js("return document.activeElement?.id || document.activeElement?.dataset?.ruleAction || document.activeElement?.textContent?.trim().slice(0, 30) || ''")]
+    for _ in range(3):
+        key("tab")
+        time.sleep(0.15)
+        at.append(js("return document.activeElement?.id || document.activeElement?.dataset?.ruleAction || document.activeElement?.textContent?.trim().slice(0, 30) || ''"))
+    check("Tab goes from one to the next", len(set(at)) == 4, at)
+    click("#rule-name")
+    key("enter")
+    check("Enter adds it", wait("it on the list", lambda: [rule for rule in call("get_rules") if rule["value"].lower() == "mspaint"], 5))
+
+
+@step
+def right_clicks():
+    """The menu on empty space, a button, a slider, a dead button, a heading, selected text."""
+    tab("session")
+    js("window.__before = true; return true")
+    left, top, right, bottom = rect(window(MAIN))
+    def none(what, x, y, timer=False):
+        menu = right_click(x, y)
+        picture("right-click-" + what.replace(" ", "-"))
+        check(f"a right click gives no menu: {what}", not menu, menu)
+        if menu:
+            key("esc")
+            time.sleep(0.3)
+    none("empty space", left + 14, bottom - 30)
+    spot = place('[data-action="open-preflight"]')
+    none("a button", spot[0], spot[1])
+    spot = place(".brand")
+    none("the name", spot[0], spot[1])
+    click('[data-action="open-preflight"]')
+    time.sleep(0.5)
+    spot = place("#preflight-duration")
+    none("a slider", spot[0], spot[1])
+    key("esc")
+    time.sleep(0.5)
+    # Selected text, by three quick presses on a sentence.
+    quote = js("const e = [...document.querySelectorAll('.home-ready p, .home-ready blockquote, .home-ready span')].find((e) => e.children.length === 0 && e.textContent.trim().length > 25 && e.getClientRects().length); if (!e) return null; e.dataset.probe = '1'; return e.textContent.trim()")
+    log("the sentence:", quote)
+    if quote:
+        spot = place("[data-probe]")
+        click_at(spot[0], spot[1], times=3, gap=0.08)
+        time.sleep(0.4)
+        log("selected:", js("return String(getSelection())"))
+        menu = right_click(spot[0], spot[1])
+        picture("right-click-selected-text")
+        check("a right click on selected text gives a menu", menu, menu)
+        key("esc")
+        time.sleep(0.3)
+        none("beside the selected text", left + 14, bottom - 30)
+        click_at(spot[0], spot[1], times=3, gap=0.08)
+        key("ctrl", "c")
+        time.sleep(0.3)
+        check("Ctrl+C copies selected text", (clipboard() or "x").strip() in quote or quote in clipboard(), clipboard())
+    begin("Right clicks")
+    check("the timer is up", timer_up())
+    time.sleep(1)
+    l, t, r, b = rect(window(TIMER))
+    none("the timer window", (l + r) / 2, t + 70)
+    js("window.__before = true; return true", timer=True)
+    click('[data-action="toggle-overlay-more"]', timer=True)
+    time.sleep(0.4)
+    u.SetForegroundWindow(window(TIMER))
+    time.sleep(0.4)
+    log("in front:", front())
+    key("f5")
+    time.sleep(2)
+    check("F5 on the timer window leaves it", same_page(timer=True) and there(".overlay-more-body", timer=True))
+    end_from("main")
+    report_of("Right clicks")
+
+
+@step
+def what_else_the_browser_answers():
+    """Told, not judged: what each of a browser's other keys does here."""
+    tab("session")
+    click('[data-tab="settings"]')
+    click('[data-rule-action="add"]')
+    time.sleep(0.4)
+    type_text("Still here")
+    for names in (("ctrl", "p"), ("ctrl", "f"), ("f3",), ("ctrl", "g"), ("ctrl", "s"), ("ctrl", "o"), ("ctrl", "u"), ("ctrl", "j"), ("ctrl", "h"), ("ctrl", "n"), ("ctrl", "t"), ("ctrl", "l"),
+                  ("ctrl", "shift", "i"), ("f12",), ("f7",), ("f11",), ("alt", "left"), ("alt", "right"), ("pageback",), ("ctrl", "w")):
+        bring(window(MAIN))
+        js("window.__before = true; return true")
+        before, scale = popups(), js("return [devicePixelRatio, innerWidth, location.href]")
+        key(*names)
+        time.sleep(1.8)
+        came = [(title(hwnd) or "no title", rect(hwnd)) for hwnd in popups() - before]
+        picture("key-" + "-".join(names))
+        try:
+            after = js("return [devicePixelRatio, innerWidth, location.href]", timeout=6)
+            log("+".join(names), "| windows that came:", came or "none", "| the page", "the same" if same_page() else "LOADED AGAIN", "" if after == scale else f"{scale} -> {after}", "| typed:", there("#rule-name") and js("return document.querySelector('#rule-name').value"))
+        except (RuntimeError, TimeoutError) as error:
+            log("+".join(names), "| windows that came:", came or "none", "| the page does not answer:", error)
+        for hwnd in popups() - before:
+            u.PostMessageW(hwnd, 0x10, 0, 0)
+        for _ in range(2):
+            if not there("#rule-name") or popups() - before:
+                key("esc")
+                time.sleep(0.4)
+        if not there("#rule-name"):
+            tab("settings")
+            click('[data-rule-action="add"]')
+            time.sleep(0.4)
+            type_text("Still here")
+    spot = place("#rule-name")
+    for name, flags, data in (("the mouse's back button", (0x80, 0x100), 1), ("its forward button", (0x80, 0x100), 2)):
+        move(spot[0], spot[1] + 200)
+        for flag in flags:
+            send(Input(0, Either(mouse=Mouse(data=data, flags=flag))))
+            time.sleep(0.05)
+        time.sleep(1.5)
+        log(name, "| the page", "the same" if same_page() else "LOADED AGAIN", "| typed:", there("#rule-name") and js("return document.querySelector('#rule-name').value"))
+    send(Input(1, Either(key=Key(vk=17))))
+    for _ in range(3):
+        send(Input(0, Either(mouse=Mouse(data=120, flags=0x800))))
+        time.sleep(0.1)
+    send(Input(1, Either(key=Key(vk=17, flags=2))))
+    time.sleep(0.5)
+    log("Ctrl+wheel: the page's scale is", js("return [devicePixelRatio, innerWidth]"))
+    picture("ctrl-wheel")
+
+
+@step
+def a_dropped_file():
+    """A file let go over the window by accident."""
+    folder = pathlib.Path("C:/dropped")
+    folder.mkdir(exist_ok=True)
+    (folder / "a page.html").write_text("<h1>Somewhere else</h1>")
+    subprocess.Popen(["explorer.exe", str(folder).replace("/", "\\")])
+    hwnd = wait("the folder", lambda: next((h for h in windows() if u.IsWindowVisible(h) and "dropped" in title(h)), None), 25)
+    u.SetWindowPos(hwnd, None, 60, 60, 430, 420, 4)
+    bring(window(MAIN))
+    if not there("#rule-name"):
+        tab("settings")
+        click('[data-rule-action="add"]')
+        time.sleep(0.4)
+        type_text("Still here")
+    js("window.__before = true; return true")
+    bring(hwnd)
+    time.sleep(1.5)
+    picture("before-the-drop")
+    left, top, right, bottom = rect(window(MAIN))
+    move(273, 250)
+    button(True)
+    time.sleep(0.3)
+    for part in range(1, 26):
+        u.SetCursorPos(int(273 + (left + 600 - 273) * part / 25), int(250 + (bottom - 120 - 250) * part / 25))
+        send(Input(0, Either(mouse=Mouse(flags=1))))
+        time.sleep(0.04)
+    time.sleep(0.5)
+    picture("over-the-window")
+    button(False)
+    time.sleep(3)
+    picture("after-the-drop")
+    try:
+        same = js("return window.__before === true && !!document.querySelector('#rule-name')", timeout=8)
+    except (RuntimeError, TimeoutError) as error:
+        same = False
+        log("the page does not answer:", error)
+    check("a file dropped on the window leaves the app where it was", same)
+
+
+def job_keys():
+    open_app()
+    skip_first_run()
+    half_typed()
+    fields_as_before()
+    right_clicks()
+    quit_app("keys")
+
+
+def job_otherkeys():
+    open_app()
+    skip_first_run()
+    what_else_the_browser_answers()
+    a_dropped_file()
+
+
 def job_qround():
     open_app()
     skip_first_run()
