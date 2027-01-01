@@ -3954,6 +3954,17 @@ mod tests {
         let focus = record(&mut manager, site("youtube.com", 0.0), seconds(605)).current.unwrap().focus.unwrap();
         assert!(!focus.should_nudge && !focus.interrupt, "5 s on YouTube, not 605");
         assert_eq!(focus.state, FocusState::Suspicious);
+        // Nor does it on another distraction in front after waking, whatever the length.
+        for (asleep, counted) in [(30, 5), (600, 0)] {
+            let mut manager = test_manager();
+            manager.start(input("Sleep", Strictness::Normal), seconds(0));
+            for t in 0..=5 {
+                record(&mut manager, site("youtube.com", 0.0), seconds(t));
+            }
+            manager.record_lost_time(seconds(5), seconds(5 + asleep));
+            let focus = record(&mut manager, site("reddit.com", 0.0), seconds(5 + asleep)).current.unwrap().focus.unwrap();
+            assert_eq!((focus.should_nudge, focus.seconds_on_current_window), (false, counted));
+        }
     }
 
     #[test]
