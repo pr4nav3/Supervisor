@@ -15,6 +15,7 @@ for device, stop in [("gpu", "killed as the app does")] * 5 + [("gpu", "ended no
     began, lines, first_line, last = time.time(), 0, None, ""
     while time.time() < began + 20 and (line := child.stdout.readline()):
         first_line = first_line or round(time.time() - began, 1); lines += 1; last = line.strip()[:160]
+    if child.poll() is not None: raise SystemExit(f"the worker ended by itself: {last}")
     os.killpg(child.pid, signal.SIGKILL) if stop.startswith("killed") else child.terminate()
     child.wait(); time.sleep(2)
     new = temp() - first

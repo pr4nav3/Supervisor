@@ -30,8 +30,8 @@ def end(started):
     try: said, wrong = child.communicate(timeout=180)
     except subprocess.TimeoutExpired: child.kill(); return {"exit": "hung"}, None
     about = {"exit": child.returncode, **(json.loads(said) if child.returncode == 0 else {})}
-    wrong = [l[:260] for l in wrong.splitlines() if "GPU mode" in l or child.returncode]
-    if wrong: about["said"] = wrong[-3:]
+    wrong = [l[:900] for l in wrong.splitlines() if "GPU mode" in l or child.returncode]
+    if wrong: about["said"] = wrong[-6:]
     return about, (np.load(out) if child.returncode == 0 else None)
 def apart(a, b):
     """The largest difference between two starts' raw outputs; 0 is bit for bit."""
@@ -47,7 +47,7 @@ def fresh():
 
 base = {}
 for file, what in ((FINDER, "detector"), (CHECK, "check a"), (OTHER, "check b")):
-    about, base[file] = end(begin("today", file)); note(f"today, {what}, 1", about, size=[float(np.abs(base[file][k]).max()) for k in base[file].files][:2])
+    about, base[file] = end(begin("today", file)); note(f"today, {what}, 1", about, size=base[file] and [float(np.abs(base[file][k]).max()) for k in base[file].files][:2])
     for i in (2, 3):
         about, got = end(begin("today", file)); note(f"today, {what}, {i}", about, apart=apart(base[file], got))
 note("check a against check b", {}, apart=apart(base[CHECK], base[OTHER]))
