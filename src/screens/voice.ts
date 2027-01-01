@@ -1764,7 +1764,7 @@ function machineTooSmall(): boolean {
   return voiceBackend?.system.too_small === true;
 }
 
-const TOO_LITTLE_MEMORY = "Generating lines takes 8 GB of memory, more than this computer has.";
+const TOO_LITTLE_MEMORY = "Generating lines takes a computer with 8 GB of memory.";
 
 export function ramLockMessage(): string {
   if (machineTooSmall()) {

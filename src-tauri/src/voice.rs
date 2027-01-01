@@ -2010,7 +2010,7 @@ fn macos_pressure_allows() -> bool {
 
 fn ensure_generation_ram(worker_loaded: bool) -> Result<(), String> {
     if machine_too_small(total_ram_bytes()) {
-        return Err("Generating lines takes 8 GB of memory, more than this computer has.".into());
+        return Err("Generating lines takes a computer with 8 GB of memory.".into());
     }
     if !macos_pressure_allows() {
         return Err(

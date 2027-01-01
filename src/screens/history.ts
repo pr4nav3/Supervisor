@@ -454,7 +454,7 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
           ${note ? `<p class="week-hero-note">${escapeHtml(note)}</p>` : ""}
         </div>
         <div class="week-hero-stats">
-          ${flipStat("week-hero-stat", "Longest stretch", longest, empty ? "Longest run of work in one go, once there is one." : "Longest run of work without a distraction or, with the webcam on, stepping away.")}
+          ${flipStat("week-hero-stat", "Longest stretch", longest, empty ? "Longest run of work in one go, once there is one." : "Longest run of work without a distraction.")}
           ${flipStat("week-hero-stat", "Recovery", recovery, recovery === "None" ? `No return to work after a distraction ${current ? "this" : "that"} week.` : "Typical time back to work after a distraction.")}
         </div>
       </div>
@@ -736,7 +736,7 @@ function renderAppEdit(): string {
   const counts = edit.listable === false
     ? `<p class="app-edit-note">A browser counts by the sites open in it, so it can't be a distraction by itself.</p>`
     : `
-      ${edit.allowed ? `<p class="app-edit-note">Allowed once this session, so its time counted as work.</p>` : ""}
+      ${edit.allowed ? `<p class="app-edit-note">Allowed once, so its time counted as work.</p>` : ""}
       <div class="app-edit-field">
         <span>Counts as</span>
         <div class="mode-tabs" role="group" aria-label="Counts as">
