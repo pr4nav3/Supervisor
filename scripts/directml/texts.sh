@@ -11,7 +11,7 @@ look() {
 }
 look "$worker, newest"; cat out/PACKAGES.txt
 if [ $# -gt 0 ]; then "$PY" -m pip install -q "$@"; look "$worker, with $*"; fi
-for p in voice/scripts/licence-texts/*/; do n=$(basename "$p"); ls -d out/"$n"-* 2>/dev/null | while read -r d; do diff -rq "$p" "$d" > /dev/null && echo "ours: $d" || echo "its own: $d"; done; done
+for p in voice/scripts/licence-texts/*/; do n=$(basename "$p"); for d in out/"$n"-*; do [ -d "$d" ] || continue; if diff -rq "$p" "$d" > /dev/null; then echo "ours: $d"; else echo "its own: $d"; fi; done; done
 # a stray package without a text: a developer's Python stays green, CI does not
 mkdir -p stray/stray_thing-1.0.dist-info; printf 'Metadata-Version: 2.1\nName: stray-thing\nVersion: 1.0\n' > stray/stray_thing-1.0.dist-info/METADATA; touch stray/stray_thing-1.0.dist-info/RECORD
 S=$("$PY" -c 'import os; print(os.path.abspath("stray"))')
