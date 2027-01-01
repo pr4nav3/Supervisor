@@ -2701,6 +2701,42 @@ def card_for_who_waits(seconds, times):
         time.sleep(1)
 
 
+def job_brave():
+    """Brave from its own download address: is its address read?"""
+    import urllib.request
+    setup = OUT.parent / "brave.exe"
+    urllib.request.urlretrieve("https://laptop-updates.brave.com/latest/winx64", setup)
+    log("Brave's installer:", setup.stat().st_size, shell(f"$s = Get-AuthenticodeSignature '{setup}'; $s.Status; $s.SignerCertificate.Subject"))
+    if "Valid" not in shell(f"(Get-AuthenticodeSignature '{setup}').Status") or "Brave Software" not in shell(f"(Get-AuthenticodeSignature '{setup}').SignerCertificate.Subject"):
+        raise RuntimeError("not signed by Brave")
+    subprocess.Popen([str(setup), "/silent", "/install"])
+    places = [pathlib.Path(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"),
+              pathlib.Path(os.environ["LOCALAPPDATA"]) / r"BraveSoftware\Brave-Browser\Application\brave.exe"]
+    exe = wait("Brave installed", lambda: next((one for one in places if one.exists()), None), 240)
+    if not exe:
+        raise RuntimeError("Brave was not installed")
+    time.sleep(10)
+    subprocess.run(["taskkill", "/IM", "brave.exe", "/F"], capture_output=True)
+    time.sleep(2)
+    log("Brave", shell(f"(Get-Item '{exe}').VersionInfo.ProductVersion"))
+    BROWSERS["brave"] = (str(exe), "Brave")
+    browser = browser_at("brave", "https://example.com")
+    picture("brave")
+    open_app()
+    skip_first_run()
+    add_app("example.org")
+    strict()
+    begin("Brave")
+    words_left(browser, "example.org", "example.org", "holiday ideas for june", 70, True)
+    words_left(browser, "example.com", "example.com", "reddit.com", 30, False)
+    tab("session")
+    picture("the session page at the end")
+    check("no notice that Brave can't be read", "can't read the address bar" not in (text(".notice-access") or ""), text(".notice-access"))
+    end_from("main")
+    time.sleep(1)
+    quit_app("Brave", expect=(".*",))
+
+
 CARD = '[data-action="close-session-over"]'
 
 

@@ -93,9 +93,10 @@ impl FocusEngine {
                 None
             } else {
                 left.iter().position(|left| left.place.same_place(activity)).or_else(|| {
-                    // A clock already past the wait ran while muted: it owes this place nothing.
+                    // A clock well past the wait ran while muted or unseen: it owes this place nothing.
+                    // Just past, the wait ended between two looks, as the place changed.
                     let owed = |left: &LeftPlace| !left.nudged_here
-                        && elapsed_seconds(left.left_at, left.window_started_at) < self.config.nudge_after_seconds;
+                        && elapsed_seconds(left.left_at, left.window_started_at) < self.config.nudge_after_seconds + 3;
                     left.last().is_some_and(owed).then(|| left.len() - 1)
                 })
             };
@@ -756,6 +757,25 @@ mod tests {
         assert_eq!(reminded(|_| 1), [60, 180], "Reddit in between");
         assert_eq!(reminded(|at| if at < 66 { 1 } else { 2 }), [60, 180], "Reddit, then X");
         assert_eq!(reminded(|at| 1 + (at % 2) as usize), [60, 180], "back and forth between them");
+    }
+
+    #[test]
+    fn a_reminder_due_as_the_distraction_changes_comes_on_the_next_one() {
+        let sites = ["youtube.com", "reddit.com", "x.com"];
+        for each in [1, 2, 3, 10, 20] {
+            let mut engine = FocusEngine::new(FocusConfig::default(), sites.map(AppRule::website).to_vec());
+            let first = (0..=200u64).find(|at| {
+                let place = Activity::website("chrome", sites[(at / each % 3) as usize]);
+                observe(&mut engine, &place, 0.0, *at).should_nudge
+            });
+            assert_eq!(first, Some(60), "another one every {each} s");
+        }
+        // No look for ten minutes, 10 s into YouTube: Reddit gets its own full wait.
+        let mut engine = FocusEngine::new(FocusConfig::default(), sites.map(AppRule::website).to_vec());
+        observe(&mut engine, &Activity::website("chrome", sites[0]), 0.0, 0);
+        observe(&mut engine, &Activity::website("chrome", sites[0]), 0.0, 10);
+        let reddit = observe(&mut engine, &Activity::website("chrome", sites[1]), 0.0, 610);
+        assert_eq!((reddit.should_nudge, reddit.seconds_on_current_window), (false, 0));
     }
 
     #[test]
