@@ -127,6 +127,16 @@ class FailsWhileRunningTests(unittest.TestCase):
             run_tracker.main()
         return [json.loads(line) for line in out.getvalue().splitlines()]
 
+    def test_only_a_mac_keeps_the_phone_check_on_the_processor(self):
+        for platform, device in (("win32", "gpu"), ("darwin", "cpu")):
+            with (
+                self.subTest(platform=platform),
+                mock.patch.object(sys, "platform", platform),
+                mock.patch.object(run_tracker, "load_phone_check", side_effect=RuntimeError) as load,
+            ):
+                self.run_worker(list)
+                self.assertEqual(load.call_args.args[1], device)
+
     def test_gpu_failure_is_reported_as_one(self):
         def lost():
             raise RuntimeError("887A0005 The GPU device instance has been suspended")

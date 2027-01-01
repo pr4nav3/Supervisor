@@ -3,7 +3,10 @@ that looks closer at each likely phone, on CPU or GPU."""
 
 from __future__ import annotations
 
+import hashlib
 import os
+import platform
+import shutil
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -31,6 +34,38 @@ GPU_PROVIDERS = {
 }
 
 
+CACHE = Path("~/Library/Caches/supervisor-webcam-worker")
+
+
+def coreml_session(name: str, model: bytes, start) -> ort.InferenceSession:
+    """start(options) with a folder where CoreML keeps its prepared copy of the model. Without one
+    every start prepares it afresh and leaves that copy on the disk."""
+    import fcntl
+
+    # By content and versions: onnxruntime doesn't see that a model has other weights.
+    made_for = f"{hashlib.sha256(model).hexdigest()[:16]}-{ort.__version__}-{platform.mac_ver()[0]}"
+    try:
+        folder = CACHE.expanduser() / name
+        kept = folder / made_for
+        done = kept / "done"
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for old in folder.iterdir():
+                if old.is_dir() and not (old == kept and done.exists()):
+                    shutil.rmtree(old)
+            kept.mkdir(exist_ok=True)
+            # Gone while the copy is written or read, so one that breaks the start is made again.
+            done.unlink(missing_ok=True)
+            session = start({"ModelCacheDirectory": str(kept)})
+            done.touch()
+            return session
+    except Exception as exc:
+        if sys.stderr:
+            print(f"GPU mode starts without its prepared copy of {name}: {exc}", file=sys.stderr)
+        return start({})
+
+
 def create_session(onnx_path: Path, device: str, threads: int) -> ort.InferenceSession:
     """CPU, or the platform GPU provider. GPU mode fails loudly instead of running on CPU."""
     opts = ort.SessionOptions()
@@ -50,9 +85,17 @@ def create_session(onnx_path: Path, device: str, threads: int) -> ort.InferenceS
     # DirectML cannot use memory patterns or parallel execution.
     opts.enable_mem_pattern = False
     opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    session = ort.InferenceSession(
-        model, sess_options=opts, providers=[(name, options), "CPUExecutionProvider"]
-    )
+
+    def start(more: dict) -> ort.InferenceSession:
+        return ort.InferenceSession(
+            model, sess_options=opts, providers=[(name, {**options, **more}), "CPUExecutionProvider"]
+        )
+
+    try:
+        kept = sys.platform == "darwin"
+        session = coreml_session(Path(onnx_path).stem, model, start) if kept else start({})
+    except Exception as exc:
+        raise RuntimeError(f"GPU mode: {name} could not start on this computer: {exc}") from exc
     if session.get_providers()[0] != name:
         raise RuntimeError(f"GPU mode: {name} could not start on this computer (no usable GPU?)")
     return session
