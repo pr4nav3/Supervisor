@@ -1217,6 +1217,8 @@ def quit_under_a_card():
         check(f"and its card, still not answered, is there again: {way}", card(4))
         if there('[data-action="dismiss-distraction"]', timer=True):
             click('[data-action="dismiss-distraction"]', timer=True)
+            card_gone()
+            time.sleep(0.5)
         check(f"the timer is back in its corner: {way}", seen(window(TIMER)) and there(".overlay-actions", timer=True))
         work()
         time.sleep(2)
@@ -1251,6 +1253,8 @@ def allowed_in_the_main_window():
     notepad()
     check("counted again, it has its card again", card(100))
     click('[data-action="dismiss-distraction"]', timer=True)
+    card_gone()
+    time.sleep(0.5)
     end_from("main")
     report_of("Allowed by its chip")
 
@@ -1325,6 +1329,50 @@ def round_ends_under_the_question():
     click('[data-action="dismiss-moment"]', timer=True)
     check("Got it closes it", card_gone())
     end_from("main")
+
+
+@step
+def next_at_once():
+    """A session ended and the next one started as fast as a mouse can, the timer setting on as it comes."""
+    check("the timer setting is on, as it comes", now()["settings"]["status_window_enabled"])
+    begin("The first of a row")
+    check("the first has its timer", timer_up())
+    time.sleep(6)
+    for turn, where in enumerate(["main", "timer", "main", "timer"]):
+        name = f"start {turn + 1}, the one before ended in the {where} window"
+        bring(window(MAIN))
+        before = current()["started_at"] if "started_at" in current() else None
+        click('[data-action="stop"]', timer=where == "timer")
+        ended = time.time()
+        # Session done is clicked away beside its card, then Start focus session, then Start.
+        while time.time() < ended + 15 and not there('[data-action="confirm-start-session"]'):
+            if there(".session-over-card"):
+                left, top, _, bottom = rect(window(MAIN))
+                click_at(left + 40, bottom - 40)
+            elif there('[data-action="open-preflight"]'):
+                spot = place('[data-action="open-preflight"]')
+                click_at(spot[0], spot[1])
+            time.sleep(0.03)
+        click('[data-action="confirm-start-session"]')
+        began = time.time()
+        log(f"{name}: {began - ended:.1f} s from the press on End to the press on Start")
+        check(f"within about two seconds: {name}", began - ended < 2.6, round(began - ended, 2))
+        check(f"a new session runs: {name}", wait("the session", current, 5) and current()["elapsed_seconds"] <= 4, before)
+        check(f"its timer window comes: {name}", timer_up(5))
+        time.sleep(3)
+        picture(f"next-at-once-{turn + 1}")
+        check(f"and stays, with its buttons: {name}", seen(window(TIMER)) and there(".overlay-actions", timer=True), rect(window(TIMER)))
+    end_from("main")
+
+
+def job_next():
+    open_app()
+    skip_first_run()
+    next_at_once()
+    time.sleep(1)
+    if there('[data-action="close-session-over"]'):
+        click('[data-action="close-session-over"]')
+    quit_app("next at once")
 
 
 def job_qopen():

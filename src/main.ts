@@ -258,8 +258,7 @@ async function init(): Promise<void> {
     }
     // It can come before this page has seen that the last session ended, or the timer turned off.
     await listen<boolean>("session-start", ({ payload: began }) => {
-      windowWanted(began);
-      paintedViewKey = "";
+      void began;
       return refreshSnapshotNow();
     });
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
