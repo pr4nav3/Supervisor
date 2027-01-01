@@ -2,7 +2,7 @@
 name: webcam-proof-windows
 on:
   push:
-    branches: [webcam-parts-proof]
+    branches: [webcam-proof-windows]
     paths: [proof/windows.py, .github/workflows/webcam-proof-windows.yml]
 permissions:
   contents: read
