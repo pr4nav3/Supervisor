@@ -136,7 +136,8 @@ const STATES = [
   ["settings-dark", M + "?done=1&dark=1", (d) => tab(d, "settings")],
   // Derek's hello widens his card and brings the row's scrollbar; five voices bring it from the start.
   ["voice-hello", M + "?done=1", async (d) => {
-    d.defaultView.HTMLMediaElement.prototype.play = async () => {};
+    // The mock has no real sound: nothing to decode, and playing it just starts.
+    d.defaultView.OfflineAudioContext = undefined; d.defaultView.HTMLMediaElement.prototype.play = async () => {};
     tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800);
     const derek = d.querySelector(".voice-card:has(.voice-card-line)"), press = async (on) => { click(d, ".voice-card:has(.voice-card-line) .voice-play"); for (let i = 0; derek.classList.contains("is-speaking") !== on; i++) { if (i === 50) throw new Error("the hello doesn't follow its button"); await sleep(100); } await sleep(200); };
     const before = cardsHold(d, "with four voices");
