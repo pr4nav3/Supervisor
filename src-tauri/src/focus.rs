@@ -19,8 +19,6 @@ pub struct FocusEngine {
     /// This place has had its first nudge. The first nudge on a new distraction plays with
     /// its card whatever the cooldown; later ones on the same place wait out the cooldown.
     nudged_here: bool,
-    /// At the last look this place's wait for its first nudge was already over.
-    waited_out: bool,
     /// Muted engines keep judging time but never ask for a nudge.
     muted: bool,
     /// From the webcam: nobody has been in view, without input, long enough to be away.
@@ -37,7 +35,6 @@ struct LeftPlace {
     place: Activity,
     window_started_at: Duration,
     nudged_here: bool,
-    waited_out: bool,
     left_at: Duration,
 }
 
@@ -52,7 +49,6 @@ impl FocusEngine {
             held_since: None,
             last_nudge_at: None,
             nudged_here: false,
-            waited_out: false,
             muted: false,
             camera_away: false,
             left: Vec::new(),
@@ -80,7 +76,6 @@ impl FocusEngine {
                 place,
                 window_started_at: self.window_started_at,
                 nudged_here: self.nudged_here,
-                waited_out: self.waited_out,
                 // A pause or a look at Supervisor on the way is time away too.
                 left_at: self.held_since.unwrap_or(now),
             });
@@ -98,9 +93,10 @@ impl FocusEngine {
                 None
             } else {
                 left.iter().position(|left| left.place.same_place(activity)).or_else(|| {
-                    // A wait seen to be over, without a nudge, ended while muted: it owes this place
-                    // nothing. One that ends just as the place changes is still owed.
-                    let owed = |left: &LeftPlace| !left.nudged_here && !left.waited_out;
+                    // A clock well past the wait ran while muted or unseen: it owes this place nothing.
+                    // Just past, the wait ended between two looks, as the place changed.
+                    let owed = |left: &LeftPlace| !left.nudged_here
+                        && elapsed_seconds(left.left_at, left.window_started_at) < self.config.nudge_after_seconds + 3;
                     left.last().is_some_and(owed).then(|| left.len() - 1)
                 })
             };
@@ -132,7 +128,6 @@ impl FocusEngine {
 
         let matched_rule = self.matching_rule(activity).cloned();
         let seconds_on_window = elapsed_seconds(now, self.window_started_at);
-        self.waited_out = seconds_on_window >= self.config.nudge_after_seconds;
         let state = self.state_for_rule(matched_rule.is_some(), seconds_on_window);
         let next_nudge_in_seconds = if self.muted {
             None
@@ -775,6 +770,12 @@ mod tests {
             });
             assert_eq!(first, Some(60), "another one every {each} s");
         }
+        // No look for ten minutes, 10 s into YouTube: Reddit gets its own full wait.
+        let mut engine = FocusEngine::new(FocusConfig::default(), sites.map(AppRule::website).to_vec());
+        observe(&mut engine, &Activity::website("chrome", sites[0]), 0.0, 0);
+        observe(&mut engine, &Activity::website("chrome", sites[0]), 0.0, 10);
+        let reddit = observe(&mut engine, &Activity::website("chrome", sites[1]), 0.0, 610);
+        assert_eq!((reddit.should_nudge, reddit.seconds_on_current_window), (false, 0));
     }
 
     #[test]
