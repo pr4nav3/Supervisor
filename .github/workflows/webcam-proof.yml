@@ -3,6 +3,7 @@ name: webcam-proof
 on:
   push:
     branches: [webcam-parts-proof]
+    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/telemetry.py]
 permissions:
   contents: read
 jobs:

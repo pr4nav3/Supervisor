@@ -1,0 +1,61 @@
+# Test only, never for main: whether the webcam worker's library writes usage events on Windows, and who listens.
+name: webcam-proof-windows
+on:
+  push:
+    branches: [webcam-parts-proof]
+    paths: [proof/windows.py, .github/workflows/webcam-proof-windows.yml]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: The published 1.0, unpacked and not installed
+        run: |
+          curl -fsSL -o setup.exe https://github.com/pr4nav3/Supervisor/releases/download/v1.0/Supervisor-windows-x64-setup.exe
+          echo "238907ec079036e376c29e96d3477f5504f7620dea9af05635c5a4d46d46fb29 *setup.exe" | sha256sum -c
+          7z x -y -ounpacked setup.exe > /dev/null
+          root="$(dirname "$(dirname "$(find unpacked -name supervisor-webcam-worker.exe | head -1)")")"
+          ls "$root" "$root/models"
+          mkdir -p D && cp -R "$root" D/v1
+      - name: Today's worker without and with the change
+        run: |
+          python -m pip install -q -r webcam_worker/requirements.txt pyinstaller==6.22.3 onnx==1.22.0
+          python proof/stand_in_models.py D/v1/models
+          cp webcam_worker/detectors.py after.py
+          git show 68d9090:webcam_worker/detectors.py > before.py
+          for kind in before after; do
+            cp $kind.py webcam_worker/detectors.py
+            # A hosted machine has no usable graphics card, so the script's second self-test cannot pass there.
+            sed -i 's/for device in ("cpu", "gpu")/for device in ("cpu",)/' scripts/build_webcam_runtime.py
+            python scripts/build_webcam_runtime.py > build-$kind.txt 2>&1 || { tail -40 build-$kind.txt; exit 1; }
+            tail -2 build-$kind.txt
+            cp -R build/webcam D/$kind
+          done
+          python -m pip install -q --target pictures scikit-image==0.25.2
+          for kind in v1 before after; do
+            config="$(find D/$kind/worker -path '*cv2/config-3*.py' | head -1)"
+            cp "$(find pictures -name astronaut.png | head -1)" "$(dirname "$config")/picture.png"
+            cat proof/pictures.py >> "$config"
+          done
+      - name: Watch them
+        run: python proof/windows.py "$PWD/D/v1" "$PWD/D/before" "$PWD/D/after" out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: telemetry-windows
+          path: |
+            out
+            !out/*.xml
+          retention-days: 14
