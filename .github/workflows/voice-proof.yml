@@ -26,7 +26,7 @@ jobs:
       - run: python scripts/voice-proof/proof.py build voice work
       - run: python scripts/voice-proof/proof.py speak voice work
       - run: |
-          python -m venv ears && PY=$(ls ears/bin/python ears/Scripts/python.exe 2>/dev/null | head -1)
+          python -m venv ears; if [ -f ears/bin/python ]; then PY=ears/bin/python; else PY=ears/Scripts/python.exe; fi
           "$PY" -m pip install -q faster-whisper && "$PY" scripts/voice-proof/proof.py hear voice work
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -43,3 +43,19 @@ jobs:
     timeout-minutes: 120
     defaults: *defaults
     steps: *steps
+  hear:  # the recordings another run kept
+    if: contains(github.event.head_commit.message, '[voice hear]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: |
+          gh run download 53166948099 -n voice-Windows -D kept
+          python3 -m venv ears && ears/bin/python -m pip install -q faster-whisper
+          ears/bin/python scripts/voice-proof/proof.py hear voice "$(dirname "$(find kept -type d -name takes)")"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
