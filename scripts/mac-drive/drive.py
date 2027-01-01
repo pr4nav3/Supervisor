@@ -1947,8 +1947,8 @@ def bring_forward(mac):
 
 def main_clicked(mac):
     """A click on our main window brings it to the front, as with any app. With a card up it did not,
-    once. So: without a card, with one never touched and with one clicked before; and the same
-    click on another app's window behind, which says whether it is the click."""
+    once. So: without a card, with one never touched and with one clicked before. The same click
+    right after another app came forward, and on another app's window, is in question_stays."""
     def known():
         return {"in front": mac.front(), "our app is active": mac.look("active", mac.pid())["active"],
                 "has the keyboard": [page for page in ("main", "overlay") if mac.js("return document.hasFocus()", page)]}
@@ -1989,25 +1989,13 @@ def main_clicked(mac):
             raise Failed(f"Supervisor did not come to the front: {seen}")
         return test
 
-    def other_app():
-        subprocess.run(["open", str(mac.other_app), "--args", "stage", "Other window", "900"], check=True, timeout=30)
-        mac.wait("the other app's window", lambda: any(w["app"] == "Other" for w in mac.windows()), 30)
-        set_up("a card never touched")
-        window = next(w for w in mac.windows() if w["app"] == "Other")
-        seen = {"before": known()}
-        came, seen["in front after"] = comes("Other", (window["x"] + window["w"] - 50, window["y"] + window["h"] - 40))
-        if not came:
-            raise Failed(f"Other did not come to the front either, so it is the click: {seen}")
-        return seen
-
     def tidy():
         mac.end_session()
-        close("Neutral", "Other")
+        close("Neutral")
 
     for card in ("no card", "a card never touched", "a card clicked before"):
         for place in ("its lower right", "its lower middle", "its title bar"):
             mac.check(f"with {card}, a click on the main window at {place} brings it forward", clicked(None if card == "no card" else card, place), tidy)
-    mac.check("with a card never touched, a click on another app's window behind brings that forward", other_app, tidy)
 
 
 def question_in_view(mac):
@@ -2042,8 +2030,8 @@ def question_stays(mac):
         return mac.session()["pomodoro"]["phase"]
 
     def ends_under_it():
-        mac.call("start_session", input={"goal": "The question stays", "duration_minutes": 25, "strictness": "normal", "exceptions": [], "source": "mac check",
-                                         "pomodoro": {"work_minutes": 5, "break_minutes": 5, "rounds": 2}})
+        mac.call("start_session", input={"goal": "The question stays", "duration_minutes": 45, "strictness": "normal", "exceptions": [], "source": "mac check",
+                                         "pomodoro": {"work_minutes": 5, "break_minutes": 15, "rounds": 2}})
         mac.js("document.dispatchEvent(new Event('visibilitychange'))")
         ask_at = time.time() + 270
         open_stage(mac)
@@ -2073,6 +2061,54 @@ def question_stays(mac):
         mac.look("click", window["x"] + window["w"] - 60, window["y"] + window["h"] - 20)
         mac.wait("Supervisor in front", lambda: mac.look("front")["bundle"] == IDENTIFIER, 5)
 
+    def at_once(name, card, before, place):
+        """As above, as soon as the other app is in front, DRIVE_TIMES times: what is in front every
+        tenth of a second after the click."""
+        def test():
+            rounds, lost = [], 0
+            for _ in range(int(os.environ.get("DRIVE_TIMES", 1))):
+                before()
+                since = time.time()
+                if card:
+                    mac.wait("the round's card", round_card, 8)
+                mac.js(WRITE_CLICKS_DOWN)
+                at = place()
+                known = {"s after the other app": round(time.time() - since, 2), "ours active": mac.look("active", mac.pid())["active"],
+                         "has the keyboard": [page for page in ("main", "overlay") if mac.js("return document.hasFocus()", page)]}
+                mac.look("click", *at)
+                until, seen = time.time() + 4, []
+                while time.time() < until:
+                    front = mac.front()
+                    if not seen or seen[-1][1] != front:
+                        seen.append([round(time.time() - until + 4, 2), front])
+                    time.sleep(0.1)
+                known["in front"], known["our page got"] = seen, mac.js("return window.driveClicks")
+                if seen[-1][1] != name:
+                    lost += 1
+                    mac.step(f"a click that did not bring {name} forward")
+                    mac.look("click", *at)
+                    time.sleep(2)
+                    known["a second click brings it"] = mac.front() == name
+                rounds.append(known)
+            if lost:
+                raise Failed(f"{lost} of {len(rounds)} clicks did not bring {name} forward: {rounds}")
+            return f"{len(rounds)} of {len(rounds)}: {rounds}"
+        return test
+
+    def our_corner():
+        window = mac.main_window()
+        return window["x"] + window["w"] - 60, window["y"] + window["h"] - 20
+
+    def other_between():
+        """Another app's window over ours, and Neutral, small, in front."""
+        subprocess.run(["open", str(mac.other_app), "--args", "stage", "Other window", "900"], check=True, timeout=30)
+        mac.wait("the other app in front", lambda: mac.front() == "Other" and any(w["app"] == "Other" for w in mac.windows()), 30)
+        open_stage(mac, "corner")
+
+    def its_corner():
+        window = next(w for w in mac.windows() if w["app"] == "Other")
+        return window["x"] + window["w"] - 50, window["y"] + window["h"] - 40
+
     def after_cancel():
         if not mac.text("#quit-confirm-title"):
             raise RuntimeError("not tested: no question to cancel")
@@ -2089,8 +2125,14 @@ def question_stays(mac):
     mac.check("back at the question by the Dock, the card steps aside", back_at_it(lambda: bring_forward(mac)))
     mac.check("the question left behind once more holds no card back", left_behind)
     mac.check("back at the question by a click on its window, the card steps aside", back_at_it(click_it))
+    mac.check("right after another app came forward, a click on a third app's window under a card brings that forward",
+              at_once("Other", True, other_between, its_corner), lambda: close("Neutral", "Other"))
+    mac.check("right after another app came forward, a click on our window under a card brings it forward",
+              at_once("Supervisor", True, lambda: open_stage(mac), our_corner), lambda: close("Neutral"))
     mac.check("after Cancel the round's card comes", after_cancel)
-    mac.check("Got it closes it", got_it, lambda: (mac.end_session(), close("Neutral")))
+    mac.check("Got it closes it", got_it, lambda: mac.end_session())
+    mac.check("right after another app came forward, a click on our window without a card brings it forward",
+              at_once("Supervisor", False, lambda: open_stage(mac), our_corner), lambda: close("Neutral"))
 
 
 def quitting(mac):
