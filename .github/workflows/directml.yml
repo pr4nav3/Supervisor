@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: bash scripts/directml/build.sh
-      - run: python scripts/directml/look.py dml-work dml-work/DirectML.dll dml-work/onnxruntime.dll
+      - run: python scripts/directml/look.py dml-work dml-work/DirectML.dll dml-work/onnxruntime.dll "$(python -c 'import onnxruntime, os; print(os.path.dirname(onnxruntime.__file__))')/capi/onnxruntime_pybind11_state.pyd"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

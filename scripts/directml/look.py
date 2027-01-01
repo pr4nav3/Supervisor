@@ -1,5 +1,5 @@
 """Testing only, on GitHub's Windows. Does the DirectML.dll we ship connect anywhere, or hand events to Windows?
-look.py <work folder> <DirectML.dll> <onnxruntime.dll>   (plain.exe, model.exe and model.onnx are in the work folder)"""
+look.py <work folder> <DirectML.dll> <onnxruntime.dll> <onnxruntime_pybind11_state.pyd>   (plain.exe, model.exe and model.onnx are in the work folder)"""
 import os, sys
 if os.environ.get("GITHUB_ACTIONS") != "true":
     sys.exit("Only for a throwaway hosted machine: it starts trace sessions.")
@@ -8,7 +8,7 @@ from ctypes import wintypes as w
 from pathlib import Path
 import pefile
 
-work, libraries = Path(sys.argv[1]).resolve(), [Path(p) for p in sys.argv[2:4]]
+work, libraries = Path(sys.argv[1]).resolve(), [Path(p) for p in sys.argv[2:]]
 GROUP = uuid.UUID("4f50731a-89cf-4782-b3e0-dce8c90476ba")  # TraceLoggingOptionMicrosoftTelemetry puts a provider in it
 TELEMETRY = {0x0000200000000000: "TELEMETRY", 0x0000400000000000: "MEASURES", 0x0000800000000000: "CRITICAL_DATA"}
 NETWORK = re.compile(r"winhttp|wininet|ws2_32|wsock32|dnsapi|urlmon|websocket|iphlpapi|webio|rasapi|httpapi|mswsock|rpcrt4|bits", re.I)
@@ -161,15 +161,18 @@ for r in report["read"]:
     for e in r["events"][:80]: print("  ", e["name"], e["level"], e["keyword"], e["marked"], e["fields"][:30])
 guids = {g: n for n, g in WATCH.items()} | {g: p["name"] for r in report["read"] for g, p in r["providers"].items()}
 plain, model = [work / "plain.exe", "35"], [work / "model.exe", "35", work / "model.onnx"]
+worker = lambda how: [sys.executable, Path(__file__).with_name("worker.py"), "35", work / "model.onnx", how]
 first, with_it = one("0-plain", plain, guids), one("1-model", model, guids)
 # What the model's process registers and the plain one does not, whether or not the reading named it.
 unknown = {g: "unnamed " + g for g in with_it["registered"] if g not in first["registered"] and g not in guids}
 guids |= unknown
-report["runs"] = [first, with_it, one("2-connect", [*plain, "connect"], guids), one("3-model", model, guids), one("4-model", model, guids), one("5-model, nobody of ours listening", model, guids, listen=False)]
+report["runs"] = [first, with_it, one("2-connect", [*plain, "connect"], guids), one("3-model", model, guids), one("4-model", model, guids), one("5-model, nobody of ours listening", model, guids, listen=False),
+                  one("6-worker quiet", worker("quiet"), guids), one("7-worker quiet, nobody of ours listening", worker("quiet"), guids, listen=False), one("8-worker loud, nobody of ours listening", worker("loud"), guids, listen=False)]
 report["registered only with the model"] = {g: guids.get(g, "?") for g in with_it["registered"] if g not in first["registered"]}
 print("registered only with the model:", json.dumps(report["registered only with the model"], indent=1))
 for r in report["runs"]:
     print(json.dumps({k: v for k, v in r.items() if k not in ("loaded", "samples", "registered")}, indent=1))
+    print("DirectML.dll loaded:", [m for m in r["loaded"] if m.lower().endswith("directml.dll")], "registered:", [guids[g] for g in r["registered"] if g in guids and "unnamed" not in guids[g]])
     print("listened to by sessions:", {guids.get(g, g): s for g, s in r["registered"].items() if s and (g in guids)})
 print("loaded only with the model:", sorted({Path(m).name.lower() for m in with_it["loaded"]} - {Path(m).name.lower() for m in first["loaded"]}))
 for key, text in with_it["samples"].items(): print("SAMPLE", key, text)
