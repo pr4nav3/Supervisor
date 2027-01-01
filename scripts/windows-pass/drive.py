@@ -2556,6 +2556,13 @@ def audio():
 
 
 def job_aroundnew(): around("new")
+def job_aroundfast():
+    browser = browser_at("edge", "https://example.com", "https://www.youtube.com", "https://www.reddit.com", "https://x.com")
+    open_app()
+    skip_first_run()
+    for each in (4, 3, 5):
+        round_about(f"another every {each} s", browser, [2, 3, 4], 90, each)
+    quit_app("round about", expect=(".*",))
 def job_aroundold(): around("old")
 def job_edgenew(): words_in_bar("edge")
 def job_edgeold(): words_in_bar("edge")
