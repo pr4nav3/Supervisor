@@ -2995,6 +2995,54 @@ def stick(name):
     quit_app("goes on", expect=(".*",))
 
 
+@step
+def other_lists(browser, name):
+    """The browser's own menu and a page's drop-down list, open while the address bar's list is closed: nothing changes."""
+    site(browser, "localhost:8123/heavy.html")
+    time.sleep(10)
+    bring(browser)
+    before = place_now()[0]
+    left, top, right, bottom = rect(browser)
+    click_at(left + 400, top + 160)  # empty space at the top of the page
+    key("tab"); key("tab"); key("tab")
+    key("alt", "down")
+    time.sleep(1.5)
+    picture(f"{name}-page-list")
+    now_open = [place_now()[0] for _ in range(4) if not time.sleep(0.7)]
+    log("  the page's list open:", bar_says(browser, name), now_open)
+    check(f"{name}: a page's drop-down list changes nothing", before and all(one == before for one in now_open), [before, now_open])
+    key("esc")
+    time.sleep(0.5)
+    key("alt", "f")
+    time.sleep(1.5)
+    key("down")
+    time.sleep(1)
+    picture(f"{name}-own-menu")
+    now_open = [place_now()[0] for _ in range(4) if not time.sleep(0.7)]
+    log("  the browser's own menu open:", bar_says(browser, name), now_open)
+    check(f"{name}: the browser's own menu changes nothing", all(one == before for one in now_open), [before, now_open])
+    key("esc"); key("esc")
+    site(browser, "www.youtube.com")
+    check(f"{name}: and the next site counts at once", wait("YouTube", lambda: "youtube" in str(place_now()[0]).lower(), 8), place_now())
+
+
+def menus(name):
+    serve()
+    browser = browser_at(name, "https://example.com")
+    open_app()
+    skip_first_run()
+    begin_normal("menus")
+    call("snooze_session")
+    other_lists(browser, name)
+    end_from("main")
+    time.sleep(1)
+    quit_app("menus", expect=(".*",))
+
+
+def job_menusfirefox(): menus("firefox")
+def job_menusedge(): menus("edge")
+
+
 def job_stickfirefox(): stick("firefox")
 def job_stickedge(): stick("edge")
 def job_stickchrome(): stick("chrome")
