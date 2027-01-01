@@ -1990,6 +1990,32 @@ def quitting(mac):
             return equal(times, 1, f"times one {name} asked to quit")
         mac.check(f"one {name} asks to quit once", once)
 
+    def over_a_card():
+        """The question is in the main window, and the card would lie over it."""
+        mac.end_session()
+        mac.start_session(STAGE)
+        open_stage(mac)
+        card_up(mac, "Neutral")
+        by_event()
+        mac.wait("the question", lambda: mac.text("#quit-confirm-title"), 8)
+        time.sleep(1)
+        mac.step("the question asked over a card")
+        timer = mac.timer_window()
+        if mac.text(".interrupt-alert h2", "overlay") or (timer and timer["w"] == CARD_WIDTH):
+            raise Failed(f"the card is still up with the question asked: {timer}")
+        window, everything = mac.main_window(), mac.windows()
+        if not window:
+            raise Failed("the main window with the question is not on the screen")
+        # The timer stays, in its corner or wherever it was dragged to.
+        over = [w["app"] for w in everything[:next(i for i, w in enumerate(everything) if w["id"] == window["id"])]
+                if w["pid"] != window["pid"] and overlaps(w, window)]
+        equal(over, [], "windows over the question")
+        mac.press("cancel-quit")
+        return equal(mac.session()["status"], "active", "the session after Cancel")
+    mac.check("the Dock's Quit, sent as its event, with a card up puts the question in view and the card away", over_a_card, lambda: close("Neutral"))
+    if not mac.session():
+        mac.start_session()
+
     def end_and_quit():
         mac.call("automation_tray", id="quit")
         mac.wait("the question", lambda: mac.text("#quit-confirm-title"), 8)
