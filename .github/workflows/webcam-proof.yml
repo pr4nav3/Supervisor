@@ -3,7 +3,7 @@ name: webcam-proof
 on:
   push:
     branches: [webcam-parts-proof]
-    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/leftovers.py, proof/waiting_plan.py, proof/intel_plan.py, proof/gpu_compare.py, proof/cleanup.py, proof/gpu_disk.py, proof/cache_patch.py, proof/gpu_cache.py, proof/full_size.py, proof/phone_gpu.py, proof/fallback.py, proof/workers.sh, proof/slow.py, proof/swap_check.py, proof/telemetry.py]
+    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/leftovers.py, proof/waiting_plan.py, proof/intel_plan.py, proof/gpu_compare.py, proof/cleanup.py, proof/gpu_disk.py, proof/cache_patch.py, proof/gpu_cache.py, proof/full_size.py, proof/phone_gpu.py, proof/fallback.py, proof/workers.sh, proof/slow.py, proof/load.py, proof/pictures.py, proof/swap_check.py, proof/telemetry.py]
 permissions:
   contents: read
 jobs:
@@ -111,7 +111,45 @@ jobs:
           name: gpu-disk-${{ matrix.os }}
           path: out
           retention-days: 14
+  split:
+    needs: models
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - *code
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - *python
+      - *check
+      - run: |
+          proof="$PWD/proof"; mkdir out
+          cd app; git fetch -q origin webcam-gpu-split webcam-gpu-cache
+          git show c675e84:webcam_worker/detectors.py > /tmp/split.py; git show 87d44cf:webcam_worker/detectors.py > /tmp/cured.py
+          git checkout -qf c675e84; sh "$proof/workers.sh" "$proof" split=/tmp/split.py kept="$proof/split_kept.py"
+          git checkout -qf 87d44cf; rm -rf build .venv-webcam; sh "$proof/workers.sh" "$proof" cured=/tmp/cured.py
+      - run: |
+          for v in split kept 1.0; do
+            rm -rf "$HOME/Library/Caches/supervisor-webcam-worker"
+            python proof/gpu_disk.py /tmp/w-$v out/$v.json
+          done
+      - if: always()
+        run: python proof/load.py out/load.json "the split=/tmp/w-kept" "all on CoreML=/tmp/w-cured" "1.0=/tmp/w-1.0"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: gpu-split-${{ matrix.os }}
+          path: out
+          retention-days: 14
   app:
+    if: false
     needs: models
     runs-on: macos-15
     timeout-minutes: 110
@@ -153,6 +191,7 @@ jobs:
             ditto "$CARGO_TARGET_DIR/debug/bundle/macos/Supervisor.app" "/tmp/$1/Supervisor.app"
             mkdir -p "/tmp/$1/Supervisor.app/Contents/Resources/webcam"
           }
+          export MAY_FAIL=1
           build old 2d2a6c5 "old-before=/tmp/before.py old-worded=/tmp/worded.py old-slow=/tmp/slow.py"
           build new "$TIP" "new-tip=/tmp/tip.py new-slow=/tmp/slow.py new-stuck=/tmp/stuck.py"
         env:
