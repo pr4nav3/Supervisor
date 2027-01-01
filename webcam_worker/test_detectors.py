@@ -43,6 +43,34 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(order, [("imported with", "1"), "usage reports off", "session"])
 
 
+class GpuTests(unittest.TestCase):
+    def start(self, platform, device, session):
+        """create_session on that platform, with onnxruntime's InferenceSession stood in for."""
+        provider = detectors.GPU_PROVIDERS[platform][0]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(sys, "platform", platform), mock.patch.object(
+            detectors.ort, "get_available_providers", return_value=[provider]
+        ), mock.patch.object(detectors.ort, "InferenceSession", session):
+            model = Path(folder) / "model.onnx"
+            model.write_bytes(b"")
+            return detectors.create_session(model, device, 1)
+
+    def test_a_gpu_start_that_fails_says_gpu_mode(self):
+        # onnxruntime's own errors are plain Exceptions; the app goes over to the CPU by these words.
+        for platform in detectors.GPU_PROVIDERS:
+            with self.subTest(platform=platform), self.assertRaisesRegex(
+                RuntimeError, "^GPU mode: .*Provider could not start on this computer: Failed to create MLModel"
+            ):
+                self.start(platform, "gpu", mock.Mock(side_effect=Exception("Failed to create MLModel")))
+
+    def test_only_coreml_is_told_it_gets_one_picture_at_a_time(self):
+        for platform, device, told in (("darwin", "gpu", [mock.call("N", 1)]), ("darwin", "cpu", []), ("win32", "gpu", []), ("win32", "cpu", [])):
+            with self.subTest(platform=platform, device=device), mock.patch.object(detectors.ort, "SessionOptions") as options:
+                session = mock.Mock()
+                session.return_value.get_providers.return_value = [detectors.GPU_PROVIDERS[platform][0]]
+                self.start(platform, device, session)
+                self.assertEqual(options.return_value.add_free_dimension_override_by_name.call_args_list, told)
+
+
 class NmsTests(unittest.TestCase):
     def test_overlapping_phone_and_person_both_survive(self):
         phone = Box(0, 0, 40, 40, 0.9, CELL_PHONE_CLASS)
