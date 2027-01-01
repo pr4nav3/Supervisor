@@ -1176,6 +1176,10 @@ impl Session {
         let Some((focus, rule)) = self.current_rule().filter(|(_, rule)| same_rule(rule, named)) else {
             return Ok(None);
         };
+        // A double click asks twice; the report says it once.
+        if focus.matched_rule.as_ref().is_some_and(|marked| same_rule(marked, &rule)) {
+            return Ok(Some(self.rules.clone()));
+        }
         self.rules = checked_rules([vec![rule.clone()], self.rules.clone()].concat())?;
         self.exceptions.retain(|exception| !exception.matches(&focus.activity));
         self.remark_current(&focus, Some(rule), now, storage, "marked_distracting", None);
@@ -3112,14 +3116,19 @@ mod tests {
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(10));
 
-        let snapshot = manager.flag_current(AppRule::app("notes"), seconds(11)).unwrap();
-        let focus = snapshot.current.unwrap().focus.unwrap();
+        let current = manager.flag_current(AppRule::app("notes"), seconds(11)).unwrap().current.unwrap();
+        let (id, focus) = (current.id, current.focus.unwrap());
 
         // Marked, but only just arrived as a distraction: the grace runs from here.
         assert_eq!(focus.state, FocusState::Suspicious);
         assert!(focus.distracting);
         assert!(!focus.interrupt);
         assert_eq!(focus.matched_rule.unwrap().value, "notes");
+
+        // The second click of a double click adds nothing.
+        manager.flag_current(AppRule::app("notes"), seconds(11)).unwrap();
+        assert_eq!(manager.session_report(id).unwrap().events.iter().filter(|event| event.kind == "marked_distracting").count(), 1);
+        assert_eq!(manager.rules().iter().filter(|rule| rule.value == "notes").count(), 1);
 
         // Strict: distracted after 5 s, the first reminder after 30 s, counted from the mark.
         let soon = record(&mut manager, sample("Notes", "Plan", 0.0), seconds(12));
