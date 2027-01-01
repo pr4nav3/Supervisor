@@ -5,7 +5,6 @@ Output (gitignored): build/webcam/
   worker/   PyInstaller folder, run supervisor-webcam-worker
   models/   the ONNX files the worker checks by hash (face, phone detector, phone check), and the
             phone check's Apache-2.0 licence (LICENSE-DINOv2)
-  licenses/ the licence texts of everything in worker/
 
 Run this on the OS you ship. PyInstaller cannot build for another OS.
 From the webcam venv:  python scripts/build_webcam_runtime.py
