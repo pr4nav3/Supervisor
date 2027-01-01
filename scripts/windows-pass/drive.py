@@ -2621,6 +2621,63 @@ def job_again():
 job_againb = job_againc = job_againd = job_again
 
 
+@step
+def sound_comes_late(seconds):
+    """Headphones that take a while to wake: play() answers that much later. The next session is started meanwhile."""
+    for turn, next_goal in enumerate(["write", "write the report"]):
+        js(TRACE)
+        begin(f"Before {seconds} {turn}")
+        time.sleep(3)
+        js("window.__late = %d; if (!window.__slow) { window.__slow = true; const play = HTMLMediaElement.prototype.play;"
+           "HTMLMediaElement.prototype.play = function () { return new Promise((d) => setTimeout(d, window.__late)).then(() => play.call(this)); }; } return true" % (seconds * 1000))
+        js(TRACE)
+        end_from("main")
+        time.sleep(0.3)
+        click('[data-tab="session"]')
+        click('[data-action="open-preflight"]')
+        wait("the goal box", lambda: there("#preflight-goal"), 5)
+        key("ctrl", "a")
+        for letter in next_goal:  # as fast as a person types
+            type_text(letter)
+        time.sleep(0.3)
+        picture(f"typed-{seconds}s-{turn}")
+        typed = js("return document.querySelector('#preflight-goal')?.value ?? null")
+        over = there('[data-action="close-session-over"]')
+        spot = place('[data-action="confirm-start-session"]')
+        if spot:
+            click_at(spot[0], spot[1])
+        time.sleep(2)
+        picture(f"started-{seconds}s-{turn}")
+        session = current()
+        js("window.__late = 0; return true")
+        log(f"sound {seconds} s late, typed {next_goal!r}: in the box {typed!r}, the Session done card over it: {over}, session: {session and session['goal']!r}, tab:", text(".tabs .is-active, .tabs [aria-selected=true]"))
+        log("  the page heard:", json.dumps(js("return window.__trace.filter((row) => row[1] !== 'focus' && row[1] !== 'blur')"))[:2500])
+        check(f"the next session begins as typed: sound {seconds} s late, {next_goal!r}", session and session["goal"] == next_goal, session and session["goal"])
+        time.sleep(seconds + 1)
+        picture(f"later-{seconds}s-{turn}")
+        check(f"and no Session done card lies over it: sound {seconds} s late, {next_goal!r}", not there('[data-action="close-session-over"]'))
+        if there('[data-action="close-session-over"]'):
+            click('[data-action="close-session-over"]')
+        for _ in range(3):
+            if there("#preflight-goal"):
+                key("esc")
+                time.sleep(0.5)
+        if current():
+            end_from("main")
+            time.sleep(1.5)
+        if there('[data-action="close-session-over"]'):
+            click('[data-action="close-session-over"]')
+            time.sleep(1)
+
+
+def job_latesound():
+    open_app()
+    skip_first_run()
+    for seconds in (1, 2, 4):
+        sound_comes_late(seconds)
+    quit_app("late sound", expect=(".*",))
+
+
 try:
     log("job", JOB, "on", shell("(Get-CimInstance Win32_OperatingSystem).Caption"))
     big_screen()
