@@ -1252,19 +1252,10 @@ def allowed_in_the_main_window():
         time.sleep(2)
     notepad()
     check("counted again, it has its card again", card(100))
-    log("the card lies at", rect(window(TIMER)))
-    tab_at = place('[data-tab="session"]')
     click('[data-action="dismiss-distraction"]', timer=True)
-    since, last = time.time(), None
-    while time.time() < since + 3:
-        hwnd = window(TIMER)
-        is_now = (rect(hwnd), "unseen" if cloaked(hwnd) else "seen", uncovered(tab_at[0], tab_at[1], tab_at[3]) or "nothing over the Session tab")
-        if is_now != last:
-            log(f"{time.time() - since:.2f} s after Back to my task:", *is_now)
-            last = is_now
-        time.sleep(0.01)
     card_gone()
     time.sleep(0.5)
+    u.SetWindowPos(window(MAIN), None, 500, 121, 0, 0, 5)  # its state button out from under the timer
     end_from("main")
     report_of("Allowed by its chip")
 
