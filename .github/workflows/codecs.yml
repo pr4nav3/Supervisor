@@ -168,3 +168,25 @@ jobs:
           python -c 'import cv2;print(cv2.getBuildInformation())' | grep -E 'FFMPEG|AVIF|To be built|JPEG|PNG'
           python scripts/codecs/same_numbers.py make own.npz app/webcam_worker/models /tmp/shots/*.png
           python scripts/codecs/same_numbers.py compare one.npz own.npz
+  rest:
+    if: contains(github.event.head_commit.message, '[read rest]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: a4a8e44fb440cf711d84b4349ddc1e2e860bfef2
+          path: app
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full binutils > /dev/null
+          bash scripts/codecs/read_rest.sh "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: rest
+          path: ${{ runner.temp }}/out
+          retention-days: 14
