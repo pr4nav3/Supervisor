@@ -1467,8 +1467,6 @@ const SESSION_START_EVENT: &str = "session-start";
 /// A session ended, run out or stopped: the status window goes, and the main window plays a
 /// closing line. Sent once per session, from wherever it ended.
 const SESSION_END_EVENT: &str = "session-end";
-/// Sessions that couldn't be saved when they ended are saved now: their ids.
-const SAVED_LATE_EVENT: &str = "session-saved-late";
 const RULES_CHANGED_EVENT: &str = "rules-changed";
 
 /// The main window comes to the front, so the closing line is heard with its card and report
@@ -2235,10 +2233,6 @@ fn start_session_ticker(app: AppHandle) {
                 }
                 was_running = had_current;
                 let beat = sessions.tick(now);
-                let saved_late = sessions.take_saved_late();
-                if !saved_late.is_empty() {
-                    let _ = app.emit(SAVED_LATE_EVENT, saved_late);
-                }
                 // A phone nudge can come from a webcam frame or this tick; both show up here.
                 announce(&app, beat.as_ref(), &mut nudges_seen, &mut moments_seen);
                 (had_current && beat.is_none(), sessions.should_poll_activity())

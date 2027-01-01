@@ -50,8 +50,6 @@ pub struct SessionManager {
     /// was last tried.
     unfinished: Vec<EndedSession>,
     unfinished_tried_at: Duration,
-    /// The ones saved since, not told to the main window yet.
-    saved_late: Vec<u64>,
     /// The rules in use could not be saved; tried again along with `unfinished`.
     rules_unsaved: bool,
 }
@@ -69,7 +67,6 @@ impl SessionManager {
                 startup_notice,
                 unfinished: Vec::new(),
                 unfinished_tried_at: Duration::ZERO,
-                saved_late: Vec::new(),
                 rules_unsaved: false,
             },
             None => Self::without_storage(startup_notice),
@@ -86,7 +83,6 @@ impl SessionManager {
             startup_notice,
             unfinished: Vec::new(),
             unfinished_tried_at: Duration::ZERO,
-            saved_late: Vec::new(),
             rules_unsaved: false,
         }
     }
@@ -640,23 +636,11 @@ impl SessionManager {
             return;
         };
         let before = self.unfinished.len();
-        let saved_late = &mut self.saved_late;
-        self.unfinished.retain_mut(|ended| {
-            let saved = ended.save(storage);
-            if saved && !ended.deleted {
-                saved_late.push(ended.session.row);
-            }
-            !saved
-        });
+        self.unfinished.retain_mut(|ended| !ended.save(storage));
         if self.unfinished.len() < before {
             self.forget_failure_once_saved();
             self.refresh_history();
         }
-    }
-
-    /// The sessions saved after their end since the last call, by id.
-    pub fn take_saved_late(&mut self) -> Vec<u64> {
-        std::mem::take(&mut self.saved_late)
     }
 
     /// The notice says this session may be missing from History. Once every session that ended
@@ -4055,16 +4039,6 @@ mod tests {
             assert_eq!(notice(&session_with_a_full_disk(0, to)), None, "full until {to}");
         }
         assert!(notice(&session_with_a_full_disk(0, 9999)).is_some(), "still full");
-    }
-
-    #[test]
-    fn a_session_saved_after_its_end_is_told_once() {
-        for (to, late) in [(1510, true), (400, false), (9999, false)] {
-            let mut manager = session_with_a_full_disk(0, to);
-            let ids: Vec<u64> = manager.history().iter().map(|item| item.id).collect();
-            assert_eq!(manager.take_saved_late(), if late { ids } else { Vec::new() }, "full until {to}");
-            assert!(manager.take_saved_late().is_empty());
-        }
     }
 
     #[test]

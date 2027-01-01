@@ -1550,6 +1550,8 @@ def cancel_twice(what, still, gap, over=None):
     """Asks to quit and presses Cancel twice; `still` says whether the card under it was left alone.
     With `over`, the main window lies where Cancel is over that button of the card."""
     button_at = over and place(over, timer=True)
+    js("""if (!window.__presses) { window.__presses = []; for (const name of ['mousedown', 'click', 'dblclick']) addEventListener(name, (e) => __presses.push(name + ' ' + e.detail), true); }
+          window.__presses.length = 0; return true""", timer=True)
     bring(window(MAIN))
     time.sleep(0.3)
     key("alt", "f4")
@@ -1567,6 +1569,7 @@ def cancel_twice(what, still, gap, over=None):
     time.sleep(1.5)
     alone = bool(still())
     picture(f"{what}-after-two-presses-{gap}")
+    log("what the card's page was given, with its counts:", js("return window.__presses", timer=True))
     over = uncovered(spot[0], spot[1], spot[3])
     check(f"two presses on Cancel, {gap} s apart, leave the card alone: {what}", alone, [current()["status"], current()["exceptions"], current()["pomodoro"] and current()["pomodoro"]["phase"], "Cancel's place is under " + (over or "nothing")])
     return alone
