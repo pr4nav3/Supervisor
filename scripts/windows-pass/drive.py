@@ -1394,6 +1394,242 @@ def job_qopen():
     quit_app("the question stays")
 
 
+@step
+def saved_after_its_end():
+    """Something else holds the history file while a session ends; it lets go, and the app saves the session by itself."""
+    goal = "Saved after its end"
+    begin(goal)
+    time.sleep(20)
+    today = lambda: js("return document.querySelector('.cal-day.is-today')?.getAttribute('aria-label') ?? ''")
+    hold = sqlite3.connect(DATA / "sessions.db", timeout=5, isolation_level=None)
+    hold.execute("BEGIN IMMEDIATE")
+    try:
+        click('[data-action="stop"]')
+        check("the notice comes", wait("the notice", lambda: there(".notice-storage"), 60), text(".notice-storage") if there(".notice-storage") else "")
+        time.sleep(2)
+        if there('[data-action="close-session-over"]'):
+            left, _, _, bottom = rect(window(MAIN))
+            click_at(left + 40, bottom - 40)
+            time.sleep(0.5)
+        picture("not-saved-yet")
+        log("not saved yet; today is", today(), "| sessions:", [item["goal"] for item in call("get_history")])
+        check("today has no focus yet", "no focus" in today(), today())
+    finally:
+        hold.execute("ROLLBACK")
+        hold.close()
+    at = time.time()
+    saved = wait("the late save", lambda: now()["storage_notice"] is None and [item for item in call("get_history") if item["goal"] == goal], 60)
+    check("the app saves it by itself", saved, round(time.time() - at, 1))
+    time.sleep(3)
+    picture("saved-late")
+    check("the notice goes from the page", not there(".notice-storage"), text(".notice-storage") if there(".notice-storage") else "")
+    check("today counts it", "focused" in today(), today())
+    time.sleep(6)
+    check("no report opened by itself", not there('[data-action="ask-delete-session"]') and there(".cal-day.is-today"))
+    log("Home says:", text().replace("\n", " / ")[:600])
+    tab("history")
+    time.sleep(1)
+    picture("history-after-late-save")
+    check("History has it", goal in text(), text().replace("\n", " / ")[:400])
+    # The session after it is offered as always.
+    begin("After the late one")
+    time.sleep(8)
+    end_from("main")
+    report_of("After the late one")
+    check("History has both", [item["goal"] for item in call("get_history")][:2] == ["After the late one", goal])
+
+
+def job_late():
+    open_app()
+    skip_first_run()
+    saved_after_its_end()
+    quit_app("late", expect=["locked", "busy"])
+
+
+def reloaded(way):
+    """Presses `way`; whether the page was loaded again."""
+    js("window.__before = true; return true")
+    bring(window(MAIN))
+    way()
+    gone = wait("the page loaded again", lambda: js("return !window.__before && !!document.querySelector('[data-tab]')"), 6, quiet=True)
+    time.sleep(1.5)
+    return bool(gone)
+
+
+@step
+def reload_under_the_question():
+    """F5 while the Quit question is open, then a distraction: its card must still come."""
+    begin("Loaded again")
+    check("the timer is up", timer_up())
+    bring(window(MAIN))
+    key("alt", "f4")
+    check("the question is asked", wait("the question", question_seen, 4))
+    f5 = reloaded(lambda: key("f5"))
+    log("F5 loads the page again:", f5)
+    picture("after-f5-under-the-question")
+    log("the question is", "still there" if there('[data-action="confirm-quit"]') else "gone")
+    check("the session goes on", current())
+    if there('[data-action="confirm-quit"]'):
+        key("esc")
+    notepad()
+    check("after that a distraction still brings its card", card(100))
+    picture("card-after-reload")
+    if there('[data-action="dismiss-distraction"]', timer=True):
+        click('[data-action="dismiss-distraction"]', timer=True)
+        card_gone()
+    work()
+
+
+@step
+def what_a_reload_loses():
+    """Only to be told: the other ways to load the page again, and what is gone after."""
+    log("Ctrl+R loads the page again:", reloaded(lambda: key("ctrl", "r")))
+    left, top, right, bottom = rect(window(MAIN))
+    move(left + 300, bottom - 60)
+    for flags in (8, 16):
+        send(Input(0, Either(mouse=Mouse(flags=flags))))
+        time.sleep(0.05)
+    time.sleep(1)
+    picture("right-click")
+    log("with the right-click menu open, R:", reloaded(lambda: key("r")))
+    key("esc")
+    tab("settings")
+    log("F5 on Settings:", reloaded(lambda: key("f5")), "| the page:", text().replace("\n", " / ")[:160])
+    picture("f5-on-settings")
+    click('[data-tab="settings"]')
+    click('[data-rule-action="add"]')
+    time.sleep(0.3)
+    type_text("Half typed")
+    log("F5 in a half typed distraction:", reloaded(lambda: key("f5")), "| the form is", "there" if there("form.rule-editor") else "gone")
+    nudged = current()["metrics"]["nudges"]
+    notepad()
+    log("a card after all that:", bool(card(100)))
+    time.sleep(1)
+    log("its words:", text(timer=True).replace("\n", " / "))
+    picture("card-after-reloads")
+    if there('[data-action="dismiss-distraction"]', timer=True):
+        click('[data-action="dismiss-distraction"]', timer=True)
+        card_gone()
+    work()
+    time.sleep(1)
+    end_from("main")
+    time.sleep(0.4)
+    log("Session done is", "there" if there(".session-over-card") else "not there")
+    report_of("Loaded again")
+    # The end right after a reload, and a reload on the Session done card.
+    begin("Ended at once after F5")
+    time.sleep(6)
+    log("F5:", reloaded(lambda: key("f5")))
+    click('[data-action="stop"]')
+    log("Session done after that:", bool(wait("Session done", lambda: there(".session-over-card"), 5)))
+    log("F5 on Session done:", reloaded(lambda: key("f5")), "| Session done is", "there" if there(".session-over-card") else "gone", "| the report is", "open" if there('[data-action="ask-delete-session"]') else "not open")
+    picture("f5-on-session-done")
+    time.sleep(1)
+    tab("session")
+    click('[data-action="open-preflight"]')
+    time.sleep(0.4)
+    key("ctrl", "a")
+    type_text("Half a goal")
+    log("F5 on the start screen:", reloaded(lambda: key("f5")), "| the start screen is", "there" if there("#preflight-goal") else "gone")
+
+
+def job_reload():
+    open_app()
+    skip_first_run()
+    strict()
+    add_app("Notepad")
+    reload_under_the_question()
+    what_a_reload_loses()
+    quit_app("reload")
+
+
+GAPS = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4)
+
+
+def cancel_twice(what, still, gap):
+    """Asks to quit and presses Cancel twice; `still` says whether the card under it was left alone."""
+    bring(window(MAIN))
+    time.sleep(0.3)
+    key("alt", "f4")
+    if not wait("the question", question_seen, 4):
+        check(f"the question is asked: {what}, {gap} s", False)
+        return None
+    time.sleep(0.5)
+    spot = place('[data-action="cancel-quit"]')
+    click('[data-action="cancel-quit"]', times=2, gap=gap)
+    time.sleep(1.5)
+    alone = bool(still())
+    picture(f"{what}-after-two-presses-{gap}")
+    over = uncovered(spot[0], spot[1], spot[3])
+    check(f"two presses on Cancel, {gap} s apart, leave the card alone: {what}", alone, [current()["status"], current()["exceptions"], current()["pomodoro"] and current()["pomodoro"]["phase"], "Cancel's place is under " + (over or "nothing")])
+    return alone
+
+
+def buttons_of_the_card():
+    return js("return [...document.querySelectorAll('.overlay-interrupt button')].map((b) => { const r = b.getBoundingClientRect(); return [b.innerText.replaceAll('\\n', ' '), Math.round(r.x + screenX), Math.round(r.y), Math.round(r.right + screenX), Math.round(r.bottom)]; })", timer=True)
+
+
+@step
+def cancel_twice_over_a_distraction():
+    begin("Cancel twice")
+    for turn in range(2):
+        for gap in GAPS:
+            if not there(".interrupt-alert h2", timer=True):
+                work()
+                time.sleep(2)
+                bring(window(MAIN))
+                notepad()
+                if not card(100):
+                    check("a card came", False)
+                    continue
+                time.sleep(0.5)
+                log("the card at", rect(window(TIMER)), "its buttons:", buttons_of_the_card())
+            still = lambda: there(".interrupt-alert h2", timer=True) and not current()["exceptions"] and current()["status"] == "active"
+            cancel_twice("a distraction", still, gap)
+            for rule in current()["exceptions"]:
+                call("set_session_exception", rule=rule, allowed=False)
+    end_from("main")
+
+
+@step
+def cancel_twice_over_a_round():
+    call("start_session", input={"source": "start screen", "goal": "Cancel twice at a round", "duration_minutes": 25, "strictness": "normal", "exceptions": [],
+                                 "pomodoro": {"work_minutes": 5, "break_minutes": 2, "rounds": 2}})
+    work()
+    time.sleep(285)
+    check("Round 1 done shows", card(40, moment=True))
+    time.sleep(1)
+    log("the card at", rect(window(TIMER)), "its buttons:", buttons_of_the_card())
+    for gap in GAPS:
+        if not there(".moment-round-over", timer=True):
+            break
+        cancel_twice("Round 1 done", lambda: there(".moment-round-over", timer=True), gap)
+    check("Break over shows", wait("Break over", lambda: there(".moment-break-over", timer=True), 150))
+    time.sleep(1)
+    log("the card at", rect(window(TIMER)), "its buttons:", buttons_of_the_card())
+    for gap in GAPS:
+        if not there(".moment-break-over", timer=True):
+            break
+        cancel_twice("Break over", lambda: there(".moment-break-over", timer=True) and current()["pomodoro"]["round"] == 1, gap)
+    end_from("main")
+
+
+def job_twicecard():
+    open_app()
+    skip_first_run()
+    strict()
+    add_app("Notepad")
+    cancel_twice_over_a_distraction()
+    quit_app("cancel twice, a distraction")
+
+
+def job_twiceround():
+    open_app()
+    skip_first_run()
+    cancel_twice_over_a_round()
+    quit_app("cancel twice, a round")
+
+
 def job_qround():
     open_app()
     skip_first_run()

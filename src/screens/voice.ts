@@ -226,6 +226,15 @@ export function fitVoiceCardNames(): void {
       card.style.width = `${Math.min(720, card.offsetWidth + extra + 8)}px`;
     }
   });
+  fitVoiceRow();
+}
+
+/** Says whether a row of voices is wider than its place, so its scrollbar is part of the layout:
+ *  one that WebKit adds by itself takes its height out of the cards. */
+export function fitVoiceRow(): void {
+  document.querySelectorAll<HTMLElement>(".voice-list").forEach((row) => {
+    row.classList.toggle("is-scrolling", row.scrollWidth > row.clientWidth);
+  });
 }
 
 /** `editable`: the ⋯ that opens the voice's settings, which live on the Voice page only. */
@@ -693,8 +702,8 @@ function stopDownloadPolling(): void {
   downloadPollId = undefined;
 }
 
-/** The toast shows over an open popup; the notice stays for whoever left it downloading. */
-function downloadFailed(reason: string): void {
+/** The toast shows over an open popup, wherever the page is scrolled; the notice stays at the top. */
+function voiceFailed(reason: string): void {
   setVoiceError(reason);
   showProblem(reason);
 }
@@ -731,7 +740,7 @@ async function pollDownload(): Promise<void> {
       await refreshVoiceStatus(false);
       // A check that never reached the server is said in the popup already.
       if (!download.check_failed) {
-        downloadFailed(download.message);
+        voiceFailed(download.message);
       }
       render();
       return;
@@ -739,7 +748,7 @@ async function pollDownload(): Promise<void> {
   } catch (error) {
     stopDownloadPolling();
     voiceBusy = null;
-    downloadFailed(errorText(error));
+    voiceFailed(errorText(error));
     render();
     return;
   }
@@ -831,7 +840,7 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
     await task();
     voiceError = "";
   } catch (error) {
-    setVoiceError(errorText(error));
+    voiceFailed(errorText(error));
   } finally {
     voiceBusy = null;
     if (redrawAfter) {
@@ -1300,6 +1309,7 @@ export function paintPlayingClip(root: ParentNode = document): void {
       card.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   });
+  fitVoiceRow();
 }
 
 export function dismissVoiceInfo(): void {
