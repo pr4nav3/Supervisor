@@ -1226,6 +1226,7 @@ def quit_under_a_card():
 @step
 def allowed_in_the_main_window():
     """The chip pressed while its card is up, and pressed again."""
+    call("update_rules", rules=[rule for rule in call("get_rules") if rule["value"] == "Notepad"])  # the page shows only the first few chips
     begin("Allowed by its chip")
     for turn in range(2):
         notepad()
@@ -1281,11 +1282,17 @@ def job_cards():
     add_app("Notepad")
     quit_under_a_card()
     allowed_in_the_main_window()
+    quit_app("cards")
+
+
+def job_qround():
+    open_app()
+    skip_first_run()
     quit_under_a_round()
     time.sleep(1)
     if there('[data-action="close-session-over"]'):
         click('[data-action="close-session-over"]')
-    quit_app("cards")
+    quit_app("quit under a round")
 
 
 def menu_up():
