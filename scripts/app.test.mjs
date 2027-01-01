@@ -1745,3 +1745,16 @@ test("the parts a canceled download leaves can be deleted", async () => {
   assert.deepEqual(await enginePopup({ on_disk: true }), { delete: true, download: true });
   assert.deepEqual(await enginePopup({ installed: true }), { delete: true, download: true });
 });
+
+test("a computer with too little memory isn't sent to download the voice engine", async () => {
+  assert.deepEqual(await enginePopup({ too_small: true }), { delete: null, download: false });
+  assert.deepEqual(await enginePopup({ too_small: true, on_disk: true }), { delete: true, download: false });
+  assert.deepEqual(await enginePopup({ too_small: true, installed: true }), { delete: true, download: true }, "an engine that is there can be checked and deleted");
+  await enginePopup({ too_small: true });
+  dom.showFeedback("");
+  await voice.voiceAction("record-voice");
+  assert.deepEqual([toast().text, voice.recordingOpen], ["Generating lines takes a computer with 8 GB of memory.", false]);
+  await enginePopup({});
+  await voice.voiceAction("record-voice");
+  assert.equal(toast().text, "Download the voice engine first");
+});

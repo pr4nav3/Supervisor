@@ -342,7 +342,7 @@ function renderModelInfoModal(): string {
         }</p>
         <div class="modal-actions">
           ${installed || parts ? `<button class="danger" type="button" data-action="ask-delete-model" ${busy ? "disabled" : ""}>Delete voice engine</button>` : ""}
-          <button class="${installed ? "" : "primary"}" type="button" data-action="download-model-pack" ${busy ? "disabled" : ""}>${installed ? "Check for updates" : "Download voice engine"}</button>
+          <button class="${installed ? "" : "primary"}" type="button" data-action="download-model-pack" ${busy || (!installed && machineTooSmall()) ? "disabled" : ""}>${installed ? "Check for updates" : "Download voice engine"}</button>
         </div>
       `);
 }
@@ -1985,7 +1985,7 @@ export async function voiceAction(action: string, source?: HTMLElement): Promise
 
   if (action === "record-voice") {
     if (!modelInstalled()) {
-      showProblem("Download the voice engine first");
+      showProblem(machineTooSmall() ? TOO_LITTLE_MEMORY : "Download the voice engine first");
       return;
     }
     openRecordingDialog();
