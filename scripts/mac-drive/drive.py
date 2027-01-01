@@ -781,6 +781,21 @@ def card_over_an_app(mac):
     mac.end_session()
     close("Neutral")
 
+    def comes_back():
+        """Back to my task, and the person stays: the next reminder has its card too."""
+        over(STAGE)
+        clicked(mac, "dismiss-distraction", "the card gone", lambda: mac.text(".interrupt-alert h2", "overlay") is None)
+        gone = time.time()
+        mac.wait("Neutral in front again", lambda: mac.front() == "Neutral", 5)
+        time.sleep(20)
+        if mac.text(".interrupt-alert h2", "overlay"):
+            raise Failed("the card came back at once, not with the next reminder")
+        card_up(mac, "Neutral", 200)
+        return f"back after {time.time() - gone:.0f} s, reminders so far: {mac.session()['metrics'].get('nudges')}"
+    mac.check("after Back to my task the card comes back with the next reminder, for who stays", comes_back)
+    mac.end_session()
+    close("Neutral")
+
     def never_in_the_corner():
         mac.start_session(STAGE)
         # Whether the page holds the card, and how wide the window is, every few milliseconds:
