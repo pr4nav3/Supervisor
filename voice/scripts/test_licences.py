@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -26,6 +27,8 @@ class LicencesTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "no-such-text 1.0 brings no licence text"):
                     copy_licences(Path(folder))
 
+    # Strict where our requirements are what is installed; a developer's own Python may hold anything.
+    @unittest.skipUnless(os.environ.get("CI"), "CI installs our requirements")
     def test_every_installed_package_is_listed_and_brings_its_text(self) -> None:
         names = {package.metadata["Name"] for package in metadata.distributions() if package.metadata["Name"].lower() not in BUILD_TOOLS}
         left_out = sorted(names)[0]
