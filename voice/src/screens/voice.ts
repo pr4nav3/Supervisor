@@ -226,6 +226,15 @@ export function fitVoiceCardNames(): void {
       card.style.width = `${Math.min(720, card.offsetWidth + extra + 8)}px`;
     }
   });
+  fitVoiceRow();
+}
+
+/** Says whether a row of voices is wider than its place, so its scrollbar is part of the layout:
+ *  one that WebKit adds by itself takes its height out of the cards. */
+export function fitVoiceRow(): void {
+  document.querySelectorAll<HTMLElement>(".voice-list").forEach((row) => {
+    row.classList.toggle("is-scrolling", row.scrollWidth > row.clientWidth);
+  });
 }
 
 /** `editable`: the ⋯ that opens the voice's settings, which live on the Voice page only. */
@@ -325,10 +334,12 @@ function renderModelInfoModal(): string {
   const model = voiceBackend?.model;
   const program = voiceBackend?.runtime.installed_bytes;
   const installed = modelInstalled();
+  const parts = !installed && Boolean(model?.on_disk);
   const busy = voiceBusy !== null || ["checking", "downloading", "cancelling"].includes(voiceDownload?.phase ?? "");
   return modal("voice-popup", "model-info-title", `
         ${modalHead("voice-info-head", "model-info-title", "Voice engine", installed ? "Installed" : "Not installed", "close-model-info")}
         ${installed && model && program ? `<p>Takes up ${escapeHtml(formatBytes(model.installed_bytes + program))} on disk.</p>` : ""}
+        ${parts ? "<p>Parts of it are already on this computer.</p>" : ""}
         <p>${
           installed && voiceDownload?.phase === "complete" && voiceDownload.up_to_date
             ? `Up to date: nothing to download. ${ENGINE_RUNS}`
@@ -339,8 +350,8 @@ function renderModelInfoModal(): string {
             : `About ${escapeHtml(formatBytes(model?.required_bytes ?? 0))} to download; newer ones then come by themselves. Generated lines play without it; generating new ones needs it. ${machineTooSmall() ? `${TOO_LITTLE_MEMORY} This one has less.` : ""}`
         }</p>
         <div class="modal-actions">
-          ${installed ? `<button class="danger" type="button" data-action="ask-delete-model" ${busy ? "disabled" : ""}>Delete voice engine</button>` : ""}
-          <button class="${installed ? "" : "primary"}" type="button" data-action="download-model-pack" ${busy ? "disabled" : ""}>${installed ? "Check for updates" : "Download voice engine"}</button>
+          ${installed || parts ? `<button class="danger" type="button" data-action="ask-delete-model" ${busy ? "disabled" : ""}>Delete voice engine</button>` : ""}
+          <button class="${installed ? "" : "primary"}" type="button" data-action="download-model-pack" ${busy || (!installed && machineTooSmall()) ? "disabled" : ""}>${installed ? "Check for updates" : "Download voice engine"}</button>
         </div>
       `);
 }
@@ -691,8 +702,8 @@ function stopDownloadPolling(): void {
   downloadPollId = undefined;
 }
 
-/** The toast shows over an open popup; the notice stays for whoever left it downloading. */
-function downloadFailed(reason: string): void {
+/** The toast shows over an open popup, wherever the page is scrolled; the notice stays at the top. */
+function voiceFailed(reason: string): void {
   setVoiceError(reason);
   showProblem(reason);
 }
@@ -719,7 +730,7 @@ async function pollDownload(): Promise<void> {
       voiceBusy = null;
       await refreshVoiceStatus(false);
       render();
-      const kept = !modelInstalled() && (voiceBackend?.model.installed_bytes || voiceBackend?.runtime.installed);
+      const kept = !modelInstalled() && voiceBackend?.model.on_disk;
       showFeedback(kept ? "Download canceled. The finished parts are kept." : "Download canceled");
       return;
     }
@@ -729,7 +740,7 @@ async function pollDownload(): Promise<void> {
       await refreshVoiceStatus(false);
       // A check that never reached the server is said in the popup already.
       if (!download.check_failed) {
-        downloadFailed(download.message);
+        voiceFailed(download.message);
       }
       render();
       return;
@@ -737,7 +748,7 @@ async function pollDownload(): Promise<void> {
   } catch (error) {
     stopDownloadPolling();
     voiceBusy = null;
-    downloadFailed(errorText(error));
+    voiceFailed(errorText(error));
     render();
     return;
   }
@@ -829,7 +840,7 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
     await task();
     voiceError = "";
   } catch (error) {
-    setVoiceError(errorText(error));
+    voiceFailed(errorText(error));
   } finally {
     voiceBusy = null;
     if (redrawAfter) {
@@ -1298,6 +1309,7 @@ export function paintPlayingClip(root: ParentNode = document): void {
       card.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   });
+  fitVoiceRow();
 }
 
 export function dismissVoiceInfo(): void {
@@ -1983,7 +1995,7 @@ export async function voiceAction(action: string, source?: HTMLElement): Promise
 
   if (action === "record-voice") {
     if (!modelInstalled()) {
-      showProblem("Download the voice engine first");
+      showProblem(machineTooSmall() ? TOO_LITTLE_MEMORY : "Download the voice engine first");
       return;
     }
     openRecordingDialog();

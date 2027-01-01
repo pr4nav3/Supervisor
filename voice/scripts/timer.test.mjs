@@ -140,6 +140,49 @@ for (const looksBetween of [true, false]) {
   });
 }
 
+const phone = { camera: { phone: true, phone_distracted: true } };
+for (const [card, shown] of [["a reminder's card", onVideos(true)], ["a phone's card", phone], ["a Round 1 done card", roundOver]]) {
+  const push = async (name, payload = null) => {
+    await pushes[name]({ event: name, id: 0, payload });
+    await wait(20);
+  };
+  for (const up of [true, false]) {
+    test(`${card} ${up ? "makes way" : "waits"} for the question Quit asks, and comes after Cancel`, async () => {
+      await look(null);
+      await look(running(7, up ? shown : {}));
+      assert.equal(asked.at(-1), up ? "card" : "timer");
+      await push("quit-requested");
+      assert.equal(asked.at(-1), "timer");
+      await look(running(7, shown));
+      assert.equal(asked.at(-1), "timer", "over the question");
+      await push("quit-question", false);
+      assert.equal(asked.at(-1), "card");
+    });
+  }
+}
+
+test("a question the session's end took away holds no card back in the next session", async () => {
+  await look(null);
+  await look(running(7));
+  await pushes["quit-requested"]({ event: "quit-requested", id: 0, payload: null });
+  await next(running(8, onVideos(true)));
+  assert.equal(asked.at(-1), "card");
+});
+
+test("a card goes once its distraction is allowed in the main window", async () => {
+  const videos = onVideos(true);
+  videos.focus.matched_rule = { target: "app", value: "videos" };
+  await look(null);
+  await look(running(7, videos));
+  assert.equal(asked.at(-1), "card");
+  await look(running(7, { ...videos, exceptions: [{ target: "app", value: "Music" }] }));
+  assert.equal(asked.at(-1), "card", "another one allowed changes nothing");
+  // Supervisor is in front, so the last reading still says distracted.
+  await look(running(7, { ...videos, exceptions: [{ target: "app", value: "Videos" }] }));
+  assert.equal(asked.at(-1), "timer");
+  assert.doesNotMatch(dom.app.innerHTML, /You opened Videos/);
+});
+
 test("the app says which of the two it is: a session began, or the timer was turned on", () => {
   const rust = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
   const sent = (name) => rust.slice(rust.indexOf(`fn ${name}(`)).match(/emit\(SESSION_START_EVENT, (\w+)\)/)[1];

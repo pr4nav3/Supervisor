@@ -1,6 +1,6 @@
 import "./styles.css";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import type {
   AppRule, CurrentSession, NudgeVoice, PhraseLibraryState, SessionSnapshot,
   SessionSummary, StorageNotice, Strictness, Tab, WebcamFrame,
@@ -25,7 +25,7 @@ import {
 } from "./screens/webcam";
 import {
   distractionDismissedFor, distractionIsActive, distractionLatchKey, overlayAction, overlayMayDraw,
-  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement, windowWanted,
+  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, setQuitAsked, syncOverlayPlacement, windowWanted,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -47,7 +47,7 @@ import {
 } from "./screens/lines";
 import {
   announceNudge, bindVoicePreview, bindVoiceWaveforms, dismissDownloadModal, ensureSelectedVoice,
-  fitVoiceCardNames, modelDeleteOpen, normalizeStoredVoiceId, nudgeAudio, paintPlayingClip, recordedVoice,
+  fitVoiceCardNames, fitVoiceRow, modelDeleteOpen, normalizeStoredVoiceId, nudgeAudio, paintPlayingClip, recordedVoice,
   recordingOpen, refreshVoiceDownload, refreshVoiceStatus, renderVoiceDialogs, stopClip, voiceAction,
   voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload, voiceError, voiceInfoId,
 } from "./screens/voice";
@@ -227,6 +227,15 @@ async function init(): Promise<void> {
       setQuitConfirmOpen(true);
       paintModalLayer();
     });
+    // The timer window holds its cards back for the question, but not while it is left open behind
+    // another window.
+    for (const [name, inFront] of [["focus", true], ["blur", false]] as const) {
+      window.addEventListener(name, () => {
+        if (quitConfirmOpen) {
+          void emit("quit-question", inFront);
+        }
+      });
+    }
     // The card's orb: stop the line, or hear it again.
     await listen<string>("nudge-control", (event) => {
       if (!nudgeAudio) {
@@ -254,6 +263,14 @@ async function init(): Promise<void> {
       return refreshSnapshotNow();
     });
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
+    await listen("quit-requested", () => {
+      setQuitAsked(true);
+      render();
+    });
+    await listen<boolean>("quit-question", (event) => {
+      setQuitAsked(event.payload);
+      render();
+    });
   }
   await refreshSnapshot();
   historyHydrated = true;
@@ -331,6 +348,7 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
     practiceIds.delete(next.current.id);
     forgetLiveReport();
   }
+  const wasUnsaved = snapshot?.current?.id === 0;
   setSnapshot(next);
   if (next.current) {
     setLastSessionId(next.current.id);
@@ -367,6 +385,10 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
     // The status window never shows reports; a new session already running has moved on.
     knownHistoryIds.add(newest);
     return false;
+  }
+  // Nothing could be saved when it started, so it ran as 0; it has its row now.
+  if (wasUnsaved) {
+    setLastSessionId(newest);
   }
   // Not while a dialog or editor is open: a recording or clip job would vanish behind History.
   if (!editorIsOpen()) {
@@ -729,6 +751,7 @@ window.addEventListener("resize", () =>
   requestAnimationFrame(() => {
     fitShareStats();
     fitQuote();
+    fitVoiceRow();
   }),
 );
 

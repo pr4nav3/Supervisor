@@ -36,6 +36,8 @@ npm run build -- --config src-tauri/tauri.bundle.conf.json
 
 Build on the OS you ship. PyInstaller cannot cross-compile. The script refuses to finish if the frozen worker fails its CPU or GPU self-test.
 
+On a Mac, first run `scripts/build_mac_opencv.py` with the same Python. OpenCV's own package for Apple silicon carries FFmpeg with x264 and x265, which are under the GPL, and `cv2` does not load without them. That script builds the same OpenCV version from its source without FFmpeg, checks that the worker gets exactly the same from it (`scripts/compare_opencv.py`), and installs it. It takes about ten minutes once per version and needs Apple's command line tools. For another OpenCV version, change the pin in `requirements.txt` and the source's sha256 in that script.
+
 ## Checks
 
 ```powershell

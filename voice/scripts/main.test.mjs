@@ -41,6 +41,7 @@ Object.assign(backend, {
   stop_webcam_preview: () => null,
   list_cameras: () => [],
   "plugin:event|listen": () => 0,
+  "plugin:event|emit": () => null,
   window_painted: () => { asksToShow += 1; },
 });
 let asksToShow = 0;
@@ -176,6 +177,22 @@ test("the reading after a reminder, which changes nothing on the page, leaves it
     backend.get_session_snapshot = snapshotNow;
     await main.refreshSnapshotNow();
   }
+});
+
+test("a session saved only after its start is known by the row it got when it ends", async () => {
+  const report = history.sessionReport;
+  // Id 0: at its start nothing could be saved. By its end it has a row like any other.
+  for (const [row, known] of [[80, 80], [null, 0]]) {
+    await reading(running(0));
+    backend.get_session_snapshot = snapshotNow;
+    if (row) {
+      held.history = [past(row), ...held.history];
+    }
+    await main.refreshSnapshotNow();
+    await settle();
+    assert.equal(state.lastSessionId, known);
+  }
+  history.setSessionReport(report);
 });
 
 test("the first session after the practice opens its report, though it has the practice's id", async () => {
@@ -540,6 +557,28 @@ test("Escape on the Quit question answers it, not the popup underneath", async (
   assert.ok(layer.indexOf("quit-confirm-title") > layer.indexOf("app-edit-title"));
   history.setAppEdit(null);
   session.setQuitConfirmOpen(false);
+});
+
+test("the timer window hears whether Quit's question is in front", async () => {
+  const session = await import("../src/screens/session.ts");
+  const told = [];
+  const before = backend["plugin:event|emit"];
+  backend["plugin:event|emit"] = ({ event, payload }) => void (event === "quit-question" && told.push(payload));
+  try {
+    does("blur");
+    does("focus");
+    assert.deepEqual(told, [], "no question, nothing to say");
+    session.setQuitConfirmOpen(true);
+    does("blur");
+    assert.equal(told.at(-1), false);
+    does("focus");
+    assert.equal(told.at(-1), true);
+    await session.sessionAction("cancel-quit");
+    assert.equal(told.at(-1), false);
+  } finally {
+    backend["plugin:event|emit"] = before;
+    session.setQuitConfirmOpen(false);
+  }
 });
 
 test("a form left open on a Settings page doesn't outlive the page", async () => {
