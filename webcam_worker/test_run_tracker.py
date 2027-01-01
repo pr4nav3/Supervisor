@@ -91,7 +91,7 @@ class PhoneCheckRequiredTests(unittest.TestCase):
 class FailsWhileRunningTests(unittest.TestCase):
     """The phone check breaks mid-session, on the first frame with a likely phone."""
 
-    def run_worker(self, logits, grey=False, seen=None) -> list[dict]:
+    def run_worker(self, logits, grey=False, seen=None, device="gpu") -> list[dict]:
         class Camera:
             def __init__(self, *_):
                 self.left = 6
@@ -121,11 +121,16 @@ class FailsWhileRunningTests(unittest.TestCase):
             mock.patch.object(detectors, "create_session", return_value=session),
             mock.patch.object(run_tracker.UltralyticsYoloDetector, "detect", side_effect=lambda f: (seen is not None and seen.append(f)) or phone),
             mock.patch.object(run_tracker.cv2, "VideoCapture", Camera),
-            mock.patch.object(sys, "argv", ["run_tracker.py", "--device", "gpu", "--fps", "50"]),
+            mock.patch.object(sys, "argv", ["run_tracker.py", "--device", device, "--fps", "50"]),
             redirect_stdout(out),
         ):
             run_tracker.main()
-        return [json.loads(line) for line in out.getvalue().splitlines()]
+        first, *rest = out.getvalue().splitlines()
+        self.assertEqual(first == "models ready", device == "gpu", first)
+        return [json.loads(line) for line in (rest if device == "gpu" else [first, *rest])]
+
+    def test_the_processor_sends_only_readings(self):
+        self.assertTrue(self.run_worker(lambda: [np.zeros(1, np.float32)], device="cpu"))
 
     def test_gpu_failure_is_reported_as_one(self):
         def lost():

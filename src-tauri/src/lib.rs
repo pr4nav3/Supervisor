@@ -798,10 +798,9 @@ fn sync_session_webcam(app: &AppHandle) {
     let webcam = &state.webcam;
     // GPU mode that failed once this run would fail again every 30 s; CPU always works.
     let gpu = settings.webcam_gpu && !webcam.gpu_failed();
-    if wants && webcam.is_stalled() {
-        // Frozen, not crashed: kill it so the next tick starts a fresh one.
+    if (wants || webcam.is_loading_on_gpu()) && webcam.is_stalled() {
         eprintln!("webcam: worker sent nothing for a while; restarting it");
-        webcam::stop_preview(webcam);
+        webcam::stop_stalled(app, webcam);
         return;
     }
     if wants {

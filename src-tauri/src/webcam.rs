@@ -23,6 +23,12 @@ const STALL_AFTER: Duration = Duration::from_secs(15);
 /// A worker that never sends its first line (model load, a wedged camera driver, a slow
 /// first launch under antivirus) is given this long before it is replaced.
 const FIRST_LINE_AFTER: Duration = Duration::from_secs(60);
+/// A worker in GPU mode is given this long to load its models. The phone check's first start took
+/// 22 to 28 s on GitHub's virtual Macs (macOS 15 and 26), and nobody has timed a slow real one, so
+/// this is about ten times that: all a long limit costs is a late change to the processor.
+const GPU_LOAD_AFTER: Duration = Duration::from_secs(300);
+/// What a worker in GPU mode prints once its models are loaded (`run_tracker.py`).
+const MODELS_READY: &str = "models ready";
 /// After the worker fails (no camera, camera denied), sessions wait this long to try again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 #[cfg(not(debug_assertions))]
@@ -67,6 +73,35 @@ impl WebcamFrame {
     }
 }
 
+/// How far the running worker has come, for telling a slow start from a hang.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    LoadingOnGpu,
+    /// Nothing sent yet, or only that the models are ready: the camera may still be opening.
+    Starting,
+    Sending,
+}
+
+impl Stage {
+    fn limit(self) -> Duration {
+        match self {
+            Self::LoadingOnGpu => GPU_LOAD_AFTER,
+            Self::Starting => FIRST_LINE_AFTER,
+            Self::Sending => STALL_AFTER,
+        }
+    }
+
+    /// The stage once the worker has sent this line.
+    fn after(self, line: &str) -> Self {
+        match (self, line) {
+            (_, MODELS_READY) => Self::Starting,
+            // A log line of onnxruntime's says nothing about how far the loading is.
+            (Self::LoadingOnGpu, _) => Self::LoadingOnGpu,
+            _ => Self::Sending,
+        }
+    }
+}
+
 /// One worker serves both the Settings preview and live sessions.
 #[derive(Default)]
 pub struct WebcamPreview {
@@ -76,10 +111,8 @@ pub struct WebcamPreview {
     /// The running worker sends preview JPEGs.
     preview: AtomicBool,
     failed_at: Arc<Mutex<Option<Instant>>>,
-    /// When the running worker last sent a line; `None` until its first, so a slow start (model
-    /// load, camera open, a virus scan of the first launch) is never mistaken for a hang.
-    last_line_at: Arc<Mutex<Option<Instant>>>,
-    spawned_at: Mutex<Option<Instant>>,
+    /// The running worker's stage, and when it was started or last sent a line.
+    stage: Arc<Mutex<Option<(Stage, Instant)>>>,
     /// Keeps the Windows job object alive, so the worker dies with the app.
     lifetime: Mutex<Option<crate::voice::WorkerLifetime>>,
     /// GPU mode failed this run: sessions fall back to CPU instead of retrying it every 30 s.
@@ -103,17 +136,26 @@ impl WebcamPreview {
 
     /// Running but silent too long: a hung worker that would otherwise never be restarted.
     pub fn is_stalled(&self) -> bool {
-        let quiet = self.last_line_at.lock().ok().and_then(|at| *at).map(|at| at.elapsed());
-        let stalled = match quiet {
-            Some(quiet) => quiet >= STALL_AFTER,
-            None => self
-                .spawned_at
-                .lock()
-                .ok()
-                .and_then(|at| *at)
-                .is_some_and(|at| at.elapsed() >= FIRST_LINE_AFTER),
-        };
+        let stalled = self.stage().is_some_and(|(stage, at)| at.elapsed() >= stage.limit());
         stalled && self.is_running()
+    }
+
+    fn stage(&self) -> Option<(Stage, Instant)> {
+        self.stage.lock().ok().and_then(|stage| *stage)
+    }
+
+    pub fn is_loading_on_gpu(&self) -> bool {
+        self.stage().is_some_and(|(stage, _)| stage == Stage::LoadingOnGpu)
+    }
+
+    /// The running worker is being given up on. True if the GPU never got going: sessions and
+    /// previews use the processor for the rest of this run.
+    fn give_up_gpu(&self) -> bool {
+        let gpu = self.is_loading_on_gpu();
+        if gpu {
+            self.gpu_failed.store(true, Ordering::SeqCst);
+        }
+        gpu
     }
 
     pub fn gpu_failed(&self) -> bool {
@@ -235,22 +277,19 @@ fn spawn_worker(
     if let Ok(mut lifetime) = state.lifetime.lock() {
         *lifetime = Some(crate::voice::bind_worker_lifetime(&child));
     }
-    if let Ok(mut at) = state.spawned_at.lock() {
-        *at = Some(Instant::now());
+    if let Ok(mut stage) = state.stage.lock() {
+        *stage = Some((if gpu { Stage::LoadingOnGpu } else { Stage::Starting }, Instant::now()));
     }
     *state.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
     state.preview.store(preview, Ordering::SeqCst);
     if let Ok(mut at) = state.failed_at.lock() {
         *at = None;
     }
-    if let Ok(mut at) = state.last_line_at.lock() {
-        *at = None;
-    }
 
     let failed_at = Arc::clone(&state.failed_at);
-    let last_line_at = Arc::clone(&state.last_line_at);
+    let stage = Arc::clone(&state.stage);
     let gpu_failed = Arc::clone(&state.gpu_failed);
-    std::thread::spawn(move || read_worker(app, stdout, stop, failed_at, last_line_at, gpu_failed));
+    std::thread::spawn(move || read_worker(app, stdout, stop, failed_at, stage, gpu_failed));
     Ok(())
 }
 
@@ -356,12 +395,21 @@ pub fn stop_preview(state: &WebcamPreview) {
     }
 }
 
+/// Frozen, not crashed: kills the worker, so the next tick or the page starts a fresh one.
+pub fn stop_stalled(app: &AppHandle, state: &WebcamPreview) {
+    let gpu = state.give_up_gpu();
+    stop_preview(state);
+    if gpu {
+        report_error(app, "GPU mode did not load its models in time");
+    }
+}
+
 fn read_worker<R: std::io::Read>(
     app: AppHandle,
     stdout: R,
     stop: Arc<AtomicBool>,
     failed_at: Arc<Mutex<Option<Instant>>>,
-    last_line_at: Arc<Mutex<Option<Instant>>>,
+    stage: Arc<Mutex<Option<(Stage, Instant)>>>,
     gpu_failed: Arc<AtomicBool>,
 ) {
     let reader = BufReader::new(stdout);
@@ -375,14 +423,17 @@ fn read_worker<R: std::io::Read>(
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        if let Ok(mut at) = last_line_at.lock() {
-            *at = Some(Instant::now());
-        }
         let Ok(line) = line else {
             break;
         };
         let line = line.trim();
-        if line.is_empty() {
+        if let Ok(mut stage) = stage.lock() {
+            *stage = stage.map(|(was, at)| match was.after(line) {
+                Stage::LoadingOnGpu => (was, at),
+                now => (now, Instant::now()),
+            });
+        }
+        if line.is_empty() || line == MODELS_READY {
             continue;
         }
         match serde_json::from_str::<WebcamFrame>(line) {
@@ -487,7 +538,8 @@ use crate::macos::camera_access;
 
 #[cfg(test)]
 mod tests {
-    use super::WebcamFrame;
+    use super::{Stage, WebcamFrame, WebcamPreview, FIRST_LINE_AFTER, GPU_LOAD_AFTER, MODELS_READY, STALL_AFTER};
+    use std::time::{Duration, Instant};
 
     /// `cargo test manual_camera_names -- --ignored --nocapture`
     #[test]
@@ -517,6 +569,36 @@ mod tests {
         assert_eq!(super::plain_worker_error(gpu), gpu);
         let raw = "[ONNXRuntimeError] : 7 : INVALID_PROTOBUF : Load model from yolo.onnx failed";
         assert!(super::plain_worker_error(raw).starts_with("Camera tracking could not start."));
+    }
+
+    #[test]
+    fn a_slow_gpu_start_gets_its_own_time_and_then_the_camera_gets_its_own() {
+        let after = Stage::after;
+        // The processor: as it always was.
+        assert_eq!(Stage::Starting.limit(), FIRST_LINE_AFTER);
+        assert_eq!(after(Stage::Starting, r#"{"present":true}"#), Stage::Sending);
+        assert_eq!(Stage::Sending.limit(), STALL_AFTER);
+        // The GPU: no log line ends the loading, only the worker's own word does.
+        assert_eq!(Stage::LoadingOnGpu.limit(), GPU_LOAD_AFTER);
+        assert_eq!(after(Stage::LoadingOnGpu, "EP Error, falling back"), Stage::LoadingOnGpu);
+        let ready = after(Stage::LoadingOnGpu, MODELS_READY);
+        assert!(ready.limit() > Duration::from_secs(20), "a camera that opens slowly is not a hang");
+        assert_eq!(ready.limit(), FIRST_LINE_AFTER);
+        assert_eq!(after(ready, r#"{"present":true}"#), Stage::Sending);
+    }
+
+    #[test]
+    fn the_ready_line_is_no_reading() {
+        assert!(serde_json::from_str::<WebcamFrame>(MODELS_READY).is_err());
+    }
+
+    #[test]
+    fn only_a_gpu_that_never_got_going_is_given_up() {
+        for (stage, gpu) in [(Stage::LoadingOnGpu, true), (Stage::Starting, false), (Stage::Sending, false)] {
+            let worker = WebcamPreview::default();
+            *worker.stage.lock().unwrap() = Some((stage, Instant::now()));
+            assert_eq!((worker.give_up_gpu(), worker.gpu_failed()), (gpu, gpu), "{stage:?}");
+        }
     }
 
     #[test]

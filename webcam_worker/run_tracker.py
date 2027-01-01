@@ -197,6 +197,10 @@ def main() -> int:
         )
         return 0
 
+    if args.device == "gpu":
+        # Loading them can take half a minute the first time; the app gives the camera its own time
+        # from here (MODELS_READY in webcam.rs).
+        print("models ready", flush=True)
     cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():
         return fail(args.device, f"Could not open camera {args.camera}. {CAMERA_HELP.get(sys.platform, '')}".strip())
