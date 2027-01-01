@@ -152,6 +152,11 @@ def popup():
     return js("return document.querySelector('[data-action=\"download-model-pack\"]').closest('section').innerText").replace("\n", " / ")
 
 
+def toast():
+    """The toast is drawn in capitals."""
+    return text(".feedback-toast").lower()
+
+
 def state():
     return call("get_voice_model_download")
 
@@ -173,15 +178,15 @@ def cancel(where):
     picture(f"before-cancel-{where}")
     click(CANCEL)
     t = time.time()
-    toast = wait("the word that it is canceled", lambda: "anceled" in text(".feedback-toast") and text(".feedback-toast"), 60, 0.1)
+    said = wait("the word that it is canceled", lambda: "canceled" in toast() and toast(), 60, 0.1)
     picture(f"canceled-{where}")
     found = on_disk()
-    log(f"canceled after {time.time() - t:.1f} s: {toast!r} | on disk: {found}")
+    log(f"canceled after {time.time() - t:.1f} s: {said!r} | on disk: {found}")
     words = popup()
     log("the popup says:", words, "| Delete shows:", there(DELETE))
     picture(f"popup-after-cancel-{where}")
     check(f"Delete shows when something is on disk, and only then: {where}", there(DELETE) == bool(found), found)
-    check(f"the message is true: {where}", toast and ("finished parts are kept" in toast) == bool(found), toast)
+    check(f"the message is true: {where}", said and ("finished parts are kept" in said) == bool(found), said)
     check(f"no half a file is left: {where}", not any(".download" in name for name in found), found)
     return found
 
@@ -192,8 +197,8 @@ def delete(where, before):
     wait("the question", lambda: there('[data-action="delete-model-files"]'), 5)
     picture(f"delete-asked-{where}")
     click('[data-action="delete-model-files"]')
-    toast = wait("the word that it is deleted", lambda: "deleted" in text(".feedback-toast") and text(".feedback-toast"), 60, 0.1)
-    check(f"said as deleted: {where}", toast, toast or text()[:300])
+    said = wait("the word that it is deleted", lambda: "deleted" in toast() and toast(), 60, 0.1)
+    check(f"said as deleted: {where}", said, said or text()[:300])
     check(f"every part is gone: {where}", not on_disk(), on_disk())
     check(f"the voices and the recordings are as they were: {where}", voices() == before, f"{len(before)} files before, {len(voices())} after")
     words = popup()
@@ -242,7 +247,7 @@ def whole():
         click('[data-action="close-model-download"]')
     words = popup()
     log("the popup with the whole engine:", words)
-    check("Installed, with Delete and Check for updates", "Installed" in words and there(DELETE) and "Check for updates" in words, words)
+    check("Installed, with Delete and Check for updates", "Installed" in words and there(DELETE) and "CHECK FOR UPDATES" in words, words)
 
 
 def job_cancel():
@@ -282,7 +287,7 @@ def job_cancel():
     delete("parts", before)
     numbers("after deleting the parts", ENGINE_ZIP + SMALL + T3 + S3, 8 * MB)
     cancel("after deleting the parts")
-    quit_app("canceled downloads")
+    quit_app("canceled downloads", expect=["update check"])
 
 
 def job_daily():
@@ -290,7 +295,7 @@ def job_daily():
     before = voices()
     fetch()
     whole()
-    quit_app("the whole engine", expect=["voice engine"])
+    quit_app("the whole engine", expect=["update check"])
     # The installed program counts as an older one, and the last check is two days old.
     install_file = next(RUNTIME.rglob("install.json"))
     record = json.loads(install_file.read_text(encoding="utf-8"))
@@ -321,6 +326,22 @@ def job_daily():
     spot = js("const e = [...document.querySelectorAll('.notice, .feedback-toast')].find((e) => e.innerText.includes('A download is running')); if (!e) return null; const r = e.getBoundingClientRect(); return [r.top, r.bottom, innerHeight, e.className]")
     check("and in view without scrolling", spot and spot[0] >= 0 and spot[1] <= spot[2], spot)
     check("nothing was deleted", set(held) <= set(on_disk()), on_disk())
+    # The same in the smallest window, scrolled down to where the voice engine's card is.
+    click('[data-action="close-model-info"]')
+    hwnd = window(MAIN)
+    u.SetWindowPos(hwnd, None, 300, 100, 10, 10, 4)
+    time.sleep(1)
+    js("document.querySelector('[data-action=\"open-model-info\"]').scrollIntoView({ block: 'start' }); return scrollY")
+    time.sleep(0.5)
+    popup()
+    click(DELETE)
+    wait("the question", lambda: there('[data-action="delete-model-files"]'), 5)
+    click('[data-action="delete-model-files"]')
+    time.sleep(0.7)
+    picture("delete-refused-small-window")
+    log("small window:", js("const e = document.querySelector('.notice'); const r = e?.getBoundingClientRect(); return { width: innerWidth, height: innerHeight, scrolled: scrollY, notice: r && [r.top, r.bottom, e.innerText], toast: document.querySelector('.feedback-toast').innerText }"))
+    u.SetWindowPos(hwnd, None, 500, 120, 920, 790, 4)
+    time.sleep(0.5)
     words = popup()
     log("the popup after the refusal:", words)
     click(FETCH)
@@ -331,13 +352,13 @@ def job_daily():
     check("Check for updates brings up the running download with Cancel", shows and snap["phase"] == "downloading", [words, snap["downloaded_bytes"], snap["total_bytes"]])
     check("its size is the program's only", snap["total_bytes"] == ENGINE_ZIP, snap["total_bytes"])
     click(CANCEL)
-    toast = wait("the word that it is canceled", lambda: "anceled" in text(".feedback-toast") and text(".feedback-toast"), 60, 0.1)
+    said = wait("the word that it is canceled", lambda: "canceled" in toast() and toast(), 60, 0.1)
     picture("daily-update-canceled")
-    log("canceled:", toast, "| on disk:", on_disk())
+    log("canceled:", said, "| on disk:", on_disk())
     words = popup()
-    check("the engine from before still counts as installed", "Installed" in words and "Check for updates" in words and not zip_part(), words)
+    check("the engine from before still counts as installed", "Installed" in words and "CHECK FOR UPDATES" in words and not zip_part(), words)
     delete("whole engine after the canceled update", before)
-    quit_app("the daily update", expect=["voice engine"])
+    quit_app("the daily update", expect=["update check"])
 
 
 try:
