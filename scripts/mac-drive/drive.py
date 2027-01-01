@@ -1944,6 +1944,38 @@ def bring_forward(mac):
     mac.wait("Supervisor in front", lambda: mac.look("front")["bundle"] == IDENTIFIER, 10)
 
 
+def main_clicked(mac):
+    """A click on our main window brings it to the front, as with any app. With a card up it did not,
+    once: here with and without a card, in the window's middle and at its edge, where the card,
+    a round's or a distraction's, leaves it bare."""
+    def clicked(place, carded):
+        def test():
+            mac.start_session(*([STAGE] if carded else []))
+            open_stage(mac, "corner")
+            if carded:
+                card_up(mac, "Neutral")
+            time.sleep(3)
+            window = mac.main_window()
+            mac.js(WRITE_CLICKS_DOWN)
+            x, y = {"its lower right": (window["w"] - 60, window["h"] - 20), "its lower middle": (window["w"] / 2, window["h"] - 60)}[place]
+            mac.look("click", window["x"] + x, window["y"] + y)
+            until, front = time.time() + 5, []
+            while time.time() < until:
+                front.append(mac.front())
+                time.sleep(0.5)
+            seen = {"in front": front, "our page got": mac.js("return window.driveClicks"), "windows": [(w["app"], w["w"]) for w in mac.windows()]}
+            if "Supervisor" not in front:
+                raise Failed(f"Supervisor did not come to the front: {seen}")
+            return seen
+        return test
+
+    for turn in (1, 2):
+        for carded in (False, True):
+            for place in ("its lower right", "its lower middle"):
+                mac.check(f"a click on the main window, at {place}, {'with' if carded else 'without'} a card up, brings it forward, {turn} of 2",
+                          clicked(place, carded), lambda: (mac.end_session(), close("Neutral")))
+
+
 def question_in_view(mac):
     """Quit's question is asked in the main window, and nothing lies over it."""
     if not mac.text("#quit-confirm-title"):
@@ -2016,7 +2048,7 @@ def question_stays(mac):
     def got_it():
         mac.click("dismiss-moment")
         mac.wait("the card gone", lambda: not round_card(), 5)
-        return equal(mac.session()["status"], "active", "the session")
+        return equal(phase(), "break", "the session")
 
     mac.check("a round that ends under Quit's open question puts no card over it", ends_under_it)
     mac.check("the question left behind another app holds no card back", left_behind)
@@ -2295,7 +2327,7 @@ SCENARIOS = {
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,
-    "quitting": quitting, "question_stays": question_stays, "history_off": history_off, "permission_changes": permission_changes,
+    "quitting": quitting, "main_clicked": main_clicked, "question_stays": question_stays, "history_off": history_off, "permission_changes": permission_changes,
     "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out, "chrome": chrome,
     "after_sleep": after_sleep, "quits_clean": quits_clean, "screen_off": screen_off,
 }

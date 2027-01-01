@@ -85,8 +85,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # Every way of quitting, with cards due under the question: new, so tried before the long pass.
-          - { os: macos-15, app: next, accessibility: granted, scenarios: quitting question_stays }
+          # A click on the main window did not bring it forward with a card up: with and without one.
+          - { os: macos-15, app: next, accessibility: granted, scenarios: main_clicked question_stays }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
