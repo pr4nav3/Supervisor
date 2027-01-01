@@ -721,7 +721,7 @@ function renderStorageNotice(notice: StorageNotice | null): string {
     notice.kind === "reset"
       ? `Supervisor's history file was damaged, so it started a fresh one. ${KEPT_SESSIONS[notice.sessions]} ${notice.kept ? "Your settings, rules, lines and personalities were kept." : "Your settings, rules, lines and personalities could not be recovered."} The old file is kept at ${notice.moved_to}.`
       : notice.kind === "off"
-        ? `History isn't being saved right now because ${notice.reason}. Sessions still run, but with the settings and distractions Supervisor starts with, and nothing you do now is kept.`
+        ? `History isn't being saved right now because ${notice.reason}. Sessions still run, but on the starter settings and distractions, and nothing is kept.`
         : `Saving to history failed because ${notice.reason}. The timer keeps running, but this session may be missing from History.`;
   return `<section class="notice notice-storage"><span>${escapeHtml(text)}</span><button class="small-button" type="button" data-action="dismiss-storage-notice">Dismiss</button></section>`;
 }
