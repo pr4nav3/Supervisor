@@ -367,6 +367,12 @@ class Mac(App):
 
     def click(self, action, page="overlay", hold=(), job="click"):
         """A real click, by the mouse, on a button of the main window or of the timer window (the card)."""
+        point = self.where(action, page)
+        self.look(job, *point, *hold)
+        return point
+
+    def where(self, action, page="overlay"):
+        """The middle of that button on the screen."""
         window = self.main_window() if page == "main" else self.timer_window()
         if not window:
             raise Failed(f"no {page} window to click")
@@ -380,9 +386,7 @@ class Mac(App):
         if at["right"] > window["w"] + 1 or at["bottom"] > at["h"] + 1:
             raise Failed(f"the {action} button is outside its window: {at} in {window}")
         # The page is laid out under the title bar.
-        point = window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"]
-        self.look(job, *point, *hold)
-        return point
+        return window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"]
 
 
 # The checks. Each takes the Mac and raises Failed when the behaviour is not there.
@@ -2112,36 +2116,50 @@ def question_stays(mac):
         window = next(w for w in mac.windows() if w["app"] == "Other")
         return window["x"] + window["w"] - 50, window["y"] + window["h"] - 40
 
-    def place(right, down):
+    def place(x, y):
         mac.script(f'tell application "System Events" to tell (first process whose bundle identifier is "{IDENTIFIER}") '
-                   f'to set position of (first window whose name is "Supervisor") to {{{stood["x"] + right}, {stood["y"] + down}}}')
+                   f'to set position of (first window whose name is "Supervisor") to {{{round(x)}, {round(y)}}}')
 
-    def cancel_twice(gap):
+    def cancel_twice(gap, button, set_up, pressed):
         """A double click on Cancel, with the card held back by the question: the card that comes
-        must not get the second press. Our window stands where Cancel lies over the card's Got it;
-        in the middle of the screen it lies over the card's line."""
+        must not get the second press. Our window stands where Cancel lies over the card's button."""
         def test():
-            if not mac.text("#quit-confirm-title"):
-                quit_event()
+            set_up()
+            over = mac.where(button)
+            quit_event()
             bring_forward(mac)
-            mac.wait("the card out of the way", lambda: not round_card(), 5)
-            place(0, 107)
+            mac.wait("the card out of the way", lambda: (mac.timer_window() or {"w": 0})["w"] != CARD_WIDTH, 5)
+            cancel, main = mac.where("cancel-quit", "main"), mac.main_window()
+            place(main["x"] + over[0] - cancel[0], main["y"] + over[1] - cancel[1])
             time.sleep(1)
             mac.js(WRITE_CLICKS_DOWN, "overlay")
             x, y = mac.click("cancel-quit", "main", hold=(gap,), job="double")
-            time.sleep(3)
-            card, window = round_card(), mac.timer_window()
-            seen = {"clicked at": [round(x), round(y)], "the card": window, "the card's page got": mac.js("return window.driveClicks", "overlay")}
-            if window:
-                seen["the card lies there"] = window["x"] < x < window["x"] + window["w"] and window["y"] < y < window["y"] + window["h"]
-                seen["its part there"] = mac.js(f"const top = document.elementFromPoint({x - window['x']}, {y - window['y'] - window['h']} + innerHeight);"
-                                                "return top && [top.tagName, top.closest('[data-action]')?.dataset.action ?? top.className]", "overlay")
+            at, came = time.time(), None
+            while time.time() < at + 4:
+                window = mac.timer_window()
+                if came is None and window and window["w"] == CARD_WIDTH:
+                    came = round(time.time() - at, 1)
+                time.sleep(0.1)
+            seen = {"clicked at": [round(x), round(y)], "over the button at": [round(v) for v in over], "the card came after s": came,
+                    "the system's double click s": mac.look("double-click-time")["seconds"], "the card's page got": mac.js("return window.driveClicks", "overlay")}
             if mac.text("#quit-confirm-title"):
                 raise Failed(f"the question is still there: {seen}")
-            if not card or any(press[0] == "click" for press in seen["the card's page got"] or []):
+            if abs(x - over[0]) > 20 or abs(y - over[1]) > 10:
+                raise RuntimeError(f"not tested: Cancel did not lie over the button, {seen}")
+            if pressed() or any(press[0] == "click" for press in seen["the card's page got"] or []):
                 raise Failed(f"the second click went to the card: {seen}")
             return seen
         return test
+
+    def round_is_up():
+        if mac.text("#quit-confirm-title"):
+            mac.press("cancel-quit")
+        mac.wait("the round's card", round_card, 8)
+
+    def distraction_is_up():
+        mac.start_session(STAGE)
+        open_stage(mac)
+        card_up(mac, "Neutral")
 
     def after_cancel():
         if not mac.text("#quit-confirm-title"):
@@ -2167,11 +2185,16 @@ def question_stays(mac):
               at_once("Supervisor", True, lambda: open_stage(mac), our_corner), lambda: close("Neutral"))
     stood = mac.main_window()
     for gap in (0.1, 0.2, 0.35):
-        mac.check(f"a double click on Cancel, {gap} s apart, presses nothing on the card that comes", cancel_twice(gap), lambda: place(0, 0))
+        mac.check(f"a double click on Cancel, {gap} s apart, presses nothing on the card that comes",
+                  cancel_twice(gap, "dismiss-moment", round_is_up, lambda: not round_card()), lambda: place(stood["x"], stood["y"]))
     mac.check("after Cancel the round's card comes", after_cancel)
     mac.check("Got it closes it", got_it, lambda: mac.end_session())
     mac.check("right after another app came forward, a click on our window without a card brings it forward",
               at_once("Supervisor", False, lambda: open_stage(mac), our_corner), lambda: close("Neutral"))
+    for gap in (0.1, 0.35):
+        mac.check(f"a double click on Cancel, {gap} s apart, presses nothing on a reminder's card",
+                  cancel_twice(gap, "allow-session", distraction_is_up, lambda: mac.session()["exceptions"]),
+                  lambda: (place(stood["x"], stood["y"]), mac.end_session(), close("Neutral")))
 
 
 def quitting(mac):

@@ -397,6 +397,7 @@ int main(int argc, const char **argv) {
         else if ([job isEqual:@"front"]) say(front());
         else if ([job isEqual:@"active"] && argc > 2) say(@{@"active": @([NSRunningApplication runningApplicationWithProcessIdentifier:args[2].intValue].active)});
         else if ([job isEqual:@"session"]) say(session());
+        else if ([job isEqual:@"double-click-time"]) say(@{@"seconds": @(NSEvent.doubleClickInterval)});
         else if ([job isEqual:@"screens"]) say(screens());
         else if ([job isEqual:@"idle"]) say(@{@"seconds": @(CGEventSourceSecondsSinceLastEventType(
             kCGEventSourceStateHIDSystemState, kCGAnyInputEventType))});

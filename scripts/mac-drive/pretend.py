@@ -74,7 +74,7 @@ class Fake(drive.Mac):
                 if self.carded(): out.append(mk(7,'Supervisor',300,200,312 if 'nosize' in self.f else 420,286 if 'nosize' in self.f else 325,3))
                 elif (self.cur and not self.timeroff and (not self.hidden or self.minimized or 'timerout' in self.f) and not ('timerlost' in self.f and self.washidden)) or 'timerstays' in self.f or ('timerback' in self.f and self.running and not self.cur and self.unhid): out.append(mk(7,'Supervisor',(860 if 'offscreen' in self.f else 796)+self.at[0],30+self.at[1],312 if 'nosize' in self.f else 228,286 if 'nosize' in self.f else 189,3))
             if 'unhides' in self.f and self.hidden and self.carded(): self.hidden=False
-            if self.running and not self.hidden and (not self.full or 'fakefull' in self.f): out.append(mk(7,'Supervisor',50,30,920,788,0))
+            if self.running and not self.hidden and (not self.full or 'fakefull' in self.f): out.append(mk(7,'Supervisor',*getattr(self,'mainat',(50,30)),920,788,0))
             if self.desk or (self.frontapp=='Neutral' and self.windowless is None) or (self.full and self.frontapp in ('Safari','Google Chrome','TextEdit')): out.insert(0 if ('covered' in self.f and self.full) or ('buried' in self.f and not self.full) else len(out), mk(9,'Neutral' if self.desk else self.frontapp,(0 if not (self.desk and self.aside) else 900)+getattr(self,'sat',[0,0])[0],0+getattr(self,'sat',[0,0])[1],*((1024,768) if self.full else (760,480)),0))
             if self.other: out.append(mk(13,'Other',80,140,760,508,0))
             if self.frontapp=='Safari' and not self.full: out.append(mk(10,'Safari',100,40,800,600,0))
@@ -125,6 +125,7 @@ class Fake(drive.Mac):
                 if 'doublepauses' in self.f: self.cur['status']='paused'
                 if 'doublefront' in self.f: self.frontapp='Supervisor'
             return
+        if w[0]=='double-click-time': return dict(seconds=0.5)
         if w[0]=='active': return dict(active=self.frontapp=='Supervisor')
         if w[0]=='click' and self.want is None and w[1:]==(790,608): self.go('Other'); return
         if w[0]=='click' and (self.quitask or self.want is None):
@@ -177,7 +178,7 @@ class Fake(drive.Mac):
     def last_session(self): return self.db[-1]
     def script(self,t):
         if 'AXMinimized' in t: self.hidden=self.minimized=True; return ''
-        if 'set position' in t: return ''
+        if 'set position' in t: self.mainat=tuple(int(n) for n in t.split(' to {')[-1].rstrip('}').split(', ')); return ''
         if 'set visible' in t: self.hidden='to false' in t; self.minimized=False; self.washidden='to true' in t; self.unhid='to true' in t; return ''
         if 'activate' in t: self.frontapp='Finder'; self.desk=True; return ''
         if 'menu bar 2' in t: return '900, 0, 34, 24'
