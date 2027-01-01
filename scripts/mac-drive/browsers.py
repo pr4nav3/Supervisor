@@ -408,7 +408,8 @@ def late_sound(mac):
                f"{{ return new Promise((done) => setTimeout(done, {1000 * seconds})).then(() => play.call(this)); }};")
         mac.wait("End session", lambda: mac.text('[data-action="stop"]'), 5)
         mac.js("window.driveCards = []; setInterval(() => { const up = !!document.querySelector('#session-over-title'), had = window.driveCards; "
-               "if (up !== !!had.at(-1)?.[0]) had.push([up, Date.now()]); }, 8);")
+               "if (up !== !!had.at(-1)?.[0]) had.push([up, Date.now()]); }, 8);"
+               "window.driveClicks = []; addEventListener('click', (e) => window.driveClicks.push([e.detail, Date.now()]), true);")
         if twice:
             mac.click("stop", "main", hold=twice, job="double")
         else:
@@ -423,7 +424,7 @@ def late_sound(mac):
             mac.click("open-preflight", "main")
             mac.wait("the goal box", lambda: mac.js("return document.activeElement?.id === 'preflight-goal'"), 5)
             mac.look("key", 0, "cmd")
-            for code in (7, 16, 6) * 2:
+            for code in (13, 15, 34, 17, 14):  # a real word: macOS corrects the others
                 mac.look("key", code)
                 time.sleep(0.3)
             over, goal = mac.text("#session-over-title"), mac.js("return document.querySelector('#preflight-goal')?.value ?? null")
@@ -431,8 +432,9 @@ def late_sound(mac):
             mac.click("confirm-start-session", "main")
             time.sleep(seconds + 2)
             session = mac.session()
-            seen = {"typed": goal, "the card over it": over, "the session": session and session["goal"], "a card after Start": mac.text("#session-over-title")}
-            if seen != {"typed": "xyzxyz", "the card over it": None, "the session": "xyzxyz", "a card after Start": None}:
+            # macOS may begin it with a capital by itself.
+            seen = {"typed": (goal or "").lower(), "the card over it": over, "the session": session and session["goal"].lower(), "a card after Start": mac.text("#session-over-title")}
+            if seen != {"typed": "write", "the card over it": None, "the session": "write", "a card after Start": None}:
                 raise Failed(f"{seen}")
             return seen
         return test
@@ -447,15 +449,20 @@ def late_sound(mac):
         def test():
             ended(seconds, gap)
             time.sleep(seconds + 3)
-            went = [["came" if up else "went", at] for up, at in mac.js("return window.driveCards")]
-            if not went:
-                raise Failed("the card never came")
-            if [what for what, at in went] != ["came"]:
-                raise Failed(f"the card came and went, {went[1][1] - went[0][1]} ms later: {went}")
-            return "the card came and stayed"
+            clicks, cards = mac.js("return [window.driveClicks, window.driveCards]")
+            first = clicks[0][1] if clicks else 0
+            seen = {"clicks, which of a double click and at ms": [[which, at - first] for which, at in clicks],
+                    "the card came or went at ms": [["came" if up else "went", at - first] for up, at in cards]}
+            if [which for which, at in clicks] != [1, 2]:
+                raise RuntimeError(f"not tested: no double click came, {seen}")
+            if [up for up, at in cards] != [True]:
+                raise Failed(f"the card did not come and stay: {seen}")
+            return seen
         return test
 
-    for seconds, gap in ((0, 0.1), (0, 0.2), (0, 0.35), (2, 0.2)):
+    # Longer than macOS allows by default, and within what a person can set: the second click then
+    # falls on the card for certain.
+    for seconds, gap in ((0, 0.1), (0, 0.2), (0, 0.35), (2, 0.2), (0, 1), (0, 1.5)):
         mac.check(f"End session pressed twice, {gap} s apart, the closing line {seconds} s late: the card stays", pressed_twice(seconds, gap))
     for seconds in (2, 4):
         mac.check(f"the next session begins as typed, with the closing line {seconds} s late", gone_on(seconds), mac.end_session)
@@ -471,10 +478,15 @@ def round_about(mac):
         bundle = {"Neutral": mac.stage_app, "Other": mac.other_app}.get(name, f"/System/Applications/{name}.app")
         subprocess.run(["open", str(bundle)], check=True, timeout=30)
 
+    def both_open():
+        subprocess.run(["open", str(mac.other_app), "--args", "stage", "Other window", "900"], check=True, timeout=30)
+        # Still on its way, it would come over the next one.
+        mac.wait("Other in front", lambda: mac.front() == "Other", 30)
+        drive.open_stage(mac)
+
     def switched(first, then):
         def test():
-            subprocess.run(["open", str(mac.other_app), "--args", "stage", "Other window", "900"], check=True, timeout=30)
-            drive.open_stage(mac)
+            both_open()
             forward(first)
             mac.wait(f"{first} in front", lambda: mac.front() == first, 10)
             mac.start_session(drive.STAGE, other)
@@ -502,8 +514,7 @@ def round_about(mac):
         """Another one every 10 s: the wait of 30 s ends as the fourth look begins."""
         names = ["Neutral", "Other", "Calculator"]
         forward("Calculator")
-        subprocess.run(["open", str(mac.other_app), "--args", "stage", "Other window", "900"], check=True, timeout=30)
-        drive.open_stage(mac)
+        both_open()
         mac.start_session(drive.STAGE, other, {"target": "app", "value": "Calculator"})
         forward("Neutral")
         mac.wait("Neutral counted", lambda: mac.focus().get("distracting"), 10)
@@ -511,7 +522,7 @@ def round_about(mac):
         while not (words := mac.text(".interrupt-alert h2", "overlay")):
             if time.time() > began + 100:
                 raise Failed("no reminder in 100 s")
-            if time.time() > began + 10 * turns:
+            if time.time() > began + 10 * turns - 0.5:  # so the wait ends just after a switch
                 forward(names[turns % 3])
                 turns += 1
             time.sleep(0.05)

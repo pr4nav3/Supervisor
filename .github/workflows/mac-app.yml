@@ -39,8 +39,8 @@ jobs:
     strategy:
       matrix:
         include:
-          # The next main: main, and the app before its last repairs
-          - { app: main, commit: e5c432602ba46729b868809d8c85a3e98a0f25d3 }
+          # The next main, and the app before its last repairs
+          - { app: next-main, commit: 7d9123378984e1313d09ee47bcd15cd9a9c5ab49 }
           - { app: no-reload, commit: 4c5435f2e407a48195cec5d82b2059dba11185d0 }
     runs-on: macos-26
     timeout-minutes: 45
@@ -86,9 +86,11 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # The newest checks tried, and the same without the repairs they are for
-          - { os: macos-15, app: main, accessibility: granted, scenarios: page_menu late_sound round_about, script: browsers }
-          - { os: macos-15, app: no-reload, accessibility: granted, scenarios: late_sound round_about, script: browsers }
+          - { os: macos-15, app: next-main, accessibility: granted, scenarios: first-half, copy: -first }
+          - { os: macos-15, app: next-main, accessibility: granted, scenarios: second-half, copy: -second }
+          - { os: macos-15, app: next-main, accessibility: granted, scenarios: browsers notice page_menu late_sound round_about, script: browsers, copy: -browsers }
+          # A control: the newest checks without the repairs they are for
+          - { os: macos-15, app: no-reload, accessibility: granted, scenarios: late_sound round_about, script: browsers, copy: -browsers }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
