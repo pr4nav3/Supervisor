@@ -20,6 +20,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+from licences import copy_licences
+
 
 WORKER_NAME = "supervisor-voice-worker"
 HIDDEN_IMPORTS = [
@@ -108,6 +110,7 @@ def build_runtime(output: Path) -> None:
         cwd=repo,
         env=env,
     )
+    copy_licences(runtime_dir / "licenses", LEFT_OUT)
     zip_dir(runtime_dir, output)
 
 
