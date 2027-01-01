@@ -17,7 +17,7 @@ class Check(torch.nn.Module):
         self.net, self.head = net, torch.nn.Linear(2 * net.embed_dim, 1)
         # Random blocks scaled by almost nothing would hide the weights.
         for name, p in net.named_parameters():
-            if "gamma" in name: torch.nn.init.constant_(p, 0.1)
+            if "gamma" in name: torch.nn.init.normal_(p, 0.1, 0.02)
     def forward(self, crop):
         t = self.net.prepare_tokens_with_masks((crop - 116.0) / 58.0)
         for b in self.net.blocks: t = b(t)
@@ -28,6 +28,8 @@ torch.onnx.export(Check().eval(), torch.full((2, 3, SIZE, SIZE), 114.0), "/tmp/f
                   dynamic_axes={"crop": {0: "N"}, "logit": {0: "N"}}, opset_version=17, dynamo=False)
 model = float16.convert_float_to_float16(onnx.load("/tmp/full.onnx"), keep_io_types=True)
 onnx.save(model, out / "a.onnx")
+onnx.save(onnx.load("/tmp/full.onnx"), out / "a32.onnx")
+import collections; print(sorted(collections.Counter(n.op_type for n in model.graph.node).items()))
 rng = np.random.default_rng(2)
 for w in model.graph.initializer:
     a = numpy_helper.to_array(w)
