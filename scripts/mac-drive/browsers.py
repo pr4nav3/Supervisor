@@ -281,6 +281,8 @@ def page_menu(mac):
         time.sleep(0.4)
 
     def half_typed():
+        if typed() is not None:
+            mac.stop(), mac.start(), mac.skip_first_run()
         drive.bring_forward(mac)
         mac.js("window.driveStays = 1; document.querySelector('[data-tab=\"settings\"]').click();")
         time.sleep(1)
