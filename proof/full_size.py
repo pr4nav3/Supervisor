@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 import numpy as np, onnx, torch
 from onnx import numpy_helper
-from onnxconverter_common import float16
+from onnxruntime.transformers import float16
 SIZE = 168
 torch.manual_seed(1)
 net = torch.hub.load(sys.argv[1], "dinov2_vits14", source="local", pretrained=False)
