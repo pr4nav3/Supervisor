@@ -2744,6 +2744,8 @@ def job_hangsession():
 
 def job_hangpage():
     hang_app()
+    quit_app("so that the page knows the settings", expect=(".*",))
+    open_app()
     webcam_page()
     over_to_processor("on the webcam page, no session", watch("webcam page", 160, (10, 30, 58, 63, 75, 130)))
     for want in (False, True):
