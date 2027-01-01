@@ -6,14 +6,15 @@ What the app ships or downloads that other people made, and the terms it comes u
 
 - **Chatterbox-Nano**, Resemble AI. The voice model: [ResembleAI/chatterbox-nano](https://huggingface.co/ResembleAI/chatterbox-nano), revision `71ccd1d0081b430592cea481f4307e764e07bc64`, [MIT](https://huggingface.co/ResembleAI/chatterbox-nano/blob/main/README.md). The app fetches byte-for-byte copies from this repo's `voice-runtime` release so it does not depend on huggingface.co; `src-tauri/src/voice.rs` pins each file's size and sha256. Resemble's Perth watermark is turned off in `voice_worker/chatterbox_nano_worker.py`, so generated lines do not carry it.
 - **Chatterbox** code, Resemble AI. [resemble-ai/chatterbox](https://github.com/resemble-ai/chatterbox), [MIT](https://github.com/resemble-ai/chatterbox/blob/master/LICENSE). Frozen into the voice engine zip together with Python 3.11 and the packages it needs, per `voice_worker/requirements.txt`.
-- **Python packages** in the voice engine, about a hundred on each system. Most are under MIT, BSD, ISC or Apache-2.0 terms: PyTorch and torchaudio (BSD-3-Clause), Transformers, Diffusers, Tokenizers and Safetensors (Apache-2.0), NumPy, SciPy and scikit-learn (BSD-3-Clause), librosa (ISC). These have other terms:
+- **Python packages** in the voice engine, about a hundred on each system. This list was read from the published engine, version 2026-11-05.2; the next one will have newer versions of some of them. Most are under MIT, BSD, ISC or Apache-2.0 terms: PyTorch and torchaudio (BSD-3-Clause), Transformers, Diffusers, Tokenizers and Safetensors (Apache-2.0), NumPy, SciPy and scikit-learn (BSD-3-Clause), librosa (ISC). These have other terms:
   - soxr, with libsoxr inside: LGPL-2.1-or-later.
   - soundfile (BSD-3-Clause) brings libsndfile 1.2.2 (LGPL-2.1-or-later), which contains LAME 3.100 (LGPL) and mpg123 (LGPL-2.1).
   - certifi: MPL-2.0. tqdm: MPL-2.0 and MIT. orjson: partly MPL-2.0.
-  - pykakasi: GPL-3.0-or-later. It is in the voice engines published in November 2026. `scripts/build_voice_runtime.py` now leaves it out, so the next one will not have it.
+  - matplotlib: its own licence, based on Python's. Only in the Windows engine.
+  - pykakasi: GPL-3.0-or-later. Version 2026-11-05.2 contains it. `scripts/build_voice_runtime.py` now leaves it out, so later engines do not.
 - **Libraries** that come with those packages: OpenBLAS (BSD-3-Clause) and OpenMP (on Windows Intel's, on the Mac LLVM's); on the Mac also GCC's libgfortran, libgcc (both GPL-3.0 with the GCC Runtime Library Exception) and libquadmath (LGPL-2.1-or-later).
 
-`scripts/build_voice_runtime.py` puts the licence texts in the engine's `licenses` folder, with every package and its stated licence in `licenses/PACKAGES.txt`. The engines published in November 2026 do not have that folder yet.
+Engines after version 2026-11-05.2 carry the licence texts in their `licenses` folder, with every package and its stated licence in `licenses/PACKAGES.txt`. Version 2026-11-05.2 does not have that folder.
 
 ## Bundled with the installer (the webcam worker)
 
@@ -28,7 +29,7 @@ What the app ships or downloads that other people made, and the terms it comes u
 - **DirectML** 1.15.4, Microsoft, Windows only: the library through which the worker uses the graphics card. [Microsoft's own terms](https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4/License).
 - **Microsoft's C++ runtime** and Universal C Runtime, Windows only, under Microsoft's terms for redistributable files.
 
-The licence texts are in the app's `webcam/licenses` folder, with the Python packages listed in `PACKAGES.txt`, and the worker's own is `webcam/LICENSE`.
+From the version after 1.0, the licence texts are in the app's `webcam/licenses` folder, with the Python packages listed in `PACKAGES.txt`, and the worker's own is `webcam/LICENSE`.
 
 ## Compiled into the app
 
