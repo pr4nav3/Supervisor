@@ -226,6 +226,15 @@ export function fitVoiceCardNames(): void {
       card.style.width = `${Math.min(720, card.offsetWidth + extra + 8)}px`;
     }
   });
+  fitVoiceRow();
+}
+
+/** Says whether a row of voices is wider than its place, so its scrollbar is part of the layout:
+ *  one that WebKit adds by itself takes its height out of the cards. */
+export function fitVoiceRow(): void {
+  document.querySelectorAll<HTMLElement>(".voice-list").forEach((row) => {
+    row.classList.toggle("is-scrolling", row.scrollWidth > row.clientWidth);
+  });
 }
 
 /** `editable`: the ⋯ that opens the voice's settings, which live on the Voice page only. */
@@ -1300,6 +1309,7 @@ export function paintPlayingClip(root: ParentNode = document): void {
       card.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   });
+  fitVoiceRow();
 }
 
 export function dismissVoiceInfo(): void {
