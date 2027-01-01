@@ -2678,6 +2678,28 @@ def job_latesound():
     quit_app("late sound", expect=(".*",))
 
 
+def tree(hwnd, name):
+    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(pathlib.Path(__file__).with_name("tree.ps1")), str(hwnd)],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    (OUT / f"{name}.txt").write_text(done.stdout + done.stderr, encoding="utf-8")
+    log(name, "| Edits:", done.stdout.split("---- every Edit")[-1][:1500])
+
+
+def job_foxtree():
+    """What Firefox of today shows of its address bar, before and after Supervisor is there."""
+    log("Firefox", shell(f"(Get-Item '{BROWSERS['firefox'][0]}').VersionInfo.ProductVersion"))
+    browser = browser_at("firefox", "https://example.com")
+    picture("firefox")
+    tree(browser, "tree-first")
+    time.sleep(5)
+    tree(browser, "tree-second")
+    bring(browser)
+    key("ctrl", "l")
+    type_text("holiday")
+    time.sleep(2)
+    tree(browser, "tree-typed")
+
+
 try:
     log("job", JOB, "on", shell("(Get-CimInstance Win32_OperatingSystem).Caption"))
     big_screen()
