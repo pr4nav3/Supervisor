@@ -955,6 +955,8 @@ pub fn run() {
             if let Some(main) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 size_page_exactly(&main);
                 show_animation(&main, false);
+                #[cfg(windows)]
+                no_empty_menu(&main);
                 // A hidden webview draws nothing, so shown at its first paint it could stay black
                 // for half a second. Shown cloaked, it draws out of sight until the first show,
                 // and has no taskbar button until then either.
@@ -1722,6 +1724,29 @@ fn cloak(window: &tauri::WebviewWindow, on: bool) {
                 &value as *const i32 as *const _,
                 std::mem::size_of::<i32>() as u32,
             );
+        }
+    }
+}
+
+/// Alt or F10 pressed alone goes to a window's menu bar. The main window has none, but Windows
+/// waited in the empty menu all the same and the app with it: the timer, the reminders and a
+/// round's end stood still until the next key or click. Alt+Space still opens the window's menu.
+#[cfg(windows)]
+fn no_empty_menu(window: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{SC_KEYMENU, WM_SYSCOMMAND};
+
+    unsafe extern "system" fn messages(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        // The low four bits are Windows' own; `l` is the letter pressed with Alt, 0 for none.
+        if message == WM_SYSCOMMAND && w.0 & 0xFFF0 == SC_KEYMENU as usize && l.0 == 0 {
+            return LRESULT(0);
+        }
+        unsafe { DefSubclassProc(hwnd, message, w, l) }
+    }
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            let _ = SetWindowSubclass(hwnd, Some(messages), 1, 0);
         }
     }
 }
