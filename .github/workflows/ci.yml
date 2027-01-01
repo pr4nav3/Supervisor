@@ -44,6 +44,7 @@ jobs:
       - name: Bundle the debug app (macOS)
         if: runner.os == 'macOS'
         run: npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}'
+      - run: python -m unittest scripts/test_licences.py
       - name: Lay out every screen in WebKit (macOS)
         if: runner.os == 'macOS'
         run: |
