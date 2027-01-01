@@ -2701,6 +2701,67 @@ def card_for_who_waits(seconds, times):
         time.sleep(1)
 
 
+CARD = '[data-action="close-session-over"]'
+
+
+@step
+def timer_end_twice(seconds, gap):
+    """End session in the timer window, pressed twice, with the whole screen behind it the main window."""
+    begin(f"Timer {seconds} {gap}")
+    u.ShowWindow(window(MAIN), 3)
+    time.sleep(3)
+    js(TRACE)
+    js(f"window.__late = {seconds * 1000}; return true")
+    spot = click('[data-action="stop"]', timer=True, times=2, gap=gap)
+    came = wait("the card", lambda: there(CARD), seconds + 4)
+    time.sleep(1)
+    picture(f"timer-{seconds}s-{gap}")
+    log("  pressed at", spot, "| the main window heard:", json.dumps(js("return window.__trace.filter((row) => row[1] !== 'focus' && row[1] !== 'blur')"))[:900])
+    check(f"End session in the timer pressed twice, {gap} s apart, sound {seconds} s late: it ended and the card is up", current() is None and came and there(CARD), came)
+    js("window.__late = 0; return true")
+    if there(CARD):
+        click(CARD)
+        time.sleep(1)
+    u.ShowWindow(window(MAIN), 9)
+    time.sleep(0.5)
+
+
+@step
+def beside_the_card(after, near, times):
+    """A click beside the card closes it: soon after it came, where End session was pressed or elsewhere."""
+    begin(f"Beside {after} {near} {times}")
+    time.sleep(3)
+    tab("session")
+    x, y = click('[data-action="stop"]', times=times)
+    pressed = time.time()
+    came = wait("the card", lambda: there(CARD), 5, every=0.05)
+    time.sleep(max(0, after - (time.time() - pressed)))
+    left, top, right, bottom = rect(window(MAIN))
+    if not near:
+        x, y = left + 30, bottom - 30
+    under = js("const r = document.querySelector('.session-over-card')?.getBoundingClientRect(); return r ? [r.left, r.top, r.right, r.bottom].map((v) => Math.round(v * devicePixelRatio)) : null")
+    at = round(time.time() - pressed, 2)
+    click_at(x, y)
+    time.sleep(0.6)
+    picture(f"beside-{after}-{near}-{times}")
+    check(f"one click beside the card closes it: {at} s after End session, {'the same spot' if near else 'another spot'}", came and not there(CARD), [came, "card in the page", under, "pressed", [x - left, y - top]])
+    if there(CARD):
+        click(CARD)
+    time.sleep(1)
+
+
+def job_twicetimer():
+    """The rest around a double click on End session: the timer window's End, and a click beside the card."""
+    open_app()
+    skip_first_run()
+    sound_comes_late(1)
+    for seconds, gap in ((0, 0.08), (0, 0.3), (2, 0.08), (0, 0.08)):
+        timer_end_twice(seconds, gap)
+    for after, near, times in ((0.3, False, 1), (0.7, True, 1), (0.7, False, 2), (1.0, True, 2), (0.25, True, 1)):
+        beside_the_card(after, near, times)
+    quit_app("twice, the rest", expect=(".*",))
+
+
 def job_twice():
     """End session pressed once or twice, the sound in time or late; main against the repair."""
     open_app()
