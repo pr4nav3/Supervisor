@@ -27,7 +27,7 @@ jobs:
       - run: python scripts/voice-proof/proof.py speak voice work
       - run: |
           python -m venv ears; if [ -f ears/bin/python ]; then PY=ears/bin/python; else PY=ears/Scripts/python.exe; fi
-          "$PY" -m pip install -q faster-whisper && "$PY" scripts/voice-proof/proof.py hear voice work
+          "$PY" -m pip install -q faster-whisper "av<16" && "$PY" scripts/voice-proof/proof.py hear voice work
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - run: |
           gh run download 53166948099 -n voice-Windows -D kept
-          python3 -m venv ears && ears/bin/python -m pip install -q faster-whisper
+          python3 -m venv ears && ears/bin/python -m pip install -q faster-whisper "av<16"
           ears/bin/python scripts/voice-proof/proof.py hear voice "$(dirname "$(find kept -type d -name takes)")"
         env:
           GH_TOKEN: ${{ github.token }}
