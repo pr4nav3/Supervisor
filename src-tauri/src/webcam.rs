@@ -204,6 +204,8 @@ fn spawn_worker(
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .env("PYTHONUNBUFFERED", "1")
+        // onnxruntime sends usage data to Microsoft unless this is set before it loads.
+        .env("ORT_DISABLE_TELEMETRY", "1")
         .env("ORT_LOG_SEVERITY_LEVEL", "3");
 
     #[cfg(windows)]
