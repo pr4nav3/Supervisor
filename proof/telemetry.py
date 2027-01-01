@@ -117,30 +117,40 @@ def traffic(capture, results):
     return packets
 
 
-def main():
-    plan, out = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
-    out.mkdir(parents=True, exist_ok=True)
+def record(out):
     capture = Path("/tmp/telemetry.pcapng")
     dump = subprocess.Popen(["sudo", "tcpdump", "-i", "pktap,all", "-s", "0", "-B", "65536", "-U", "-w", str(capture), "port 53 or port 443 or port 80"],
                             stdout=subprocess.DEVNULL, stderr=open(out / "tcpdump.txt", "w"))
     time.sleep(5)
+
+    def stop():
+        subprocess.run(["sudo", "pkill", "-INT", "tcpdump"]); dump.wait(30)
+        print("\ntcpdump:", (out / "tcpdump.txt").read_text())
+        return capture
+    return stop
+
+
+def main():
+    plan, out = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
+    out.mkdir(parents=True, exist_ok=True)
+    stop = record(out)
     results = []
     for step in plan:
         print("run:", step["name"], flush=True)
         results.append(one(step))
         (out / "results.json").write_text(json.dumps(results, indent=1))
-    subprocess.run(["sudo", "pkill", "-INT", "tcpdump"]); dump.wait(30)
-    packets = traffic(capture, results)
+    packets = traffic(stop(), results)
     (out / "packet-heads-sample.txt").write_text("\n".join(h for h, _ in packets[:40]))
     (out / "results.json").write_text(json.dumps(results, indent=1))
     for r in results:
         print(f"\n## {r['name']}\n   exit {r['exit']}, {round(r['ended'] - r['started'])} s, {r['detections']} detections, last line {r['last_line'][:120]}"
               f"\n   disk before {json.dumps(r['before'])}\n   disk after  {json.dumps(r['after'])}"
               f"\n   packets {r['packets']}, names {r['names']}, Microsoft's server first after {r['microsoft_after']} s\n   bytes {r['payload_bytes']}\n   sockets {r['sockets']}")
-    print("\ntcpdump:", (out / "tcpdump.txt").read_text())
     controls = [r for r in results if r["name"].startswith("control that must show")]
     if not controls or not all(any(HOST in n for n in r["names"]) and r["packets"] for r in controls):
         sys.exit("The control did not show up every time, so a run where nothing was seen proves nothing.")
 
 
-main()
+
+if __name__ == "__main__":
+    main()
