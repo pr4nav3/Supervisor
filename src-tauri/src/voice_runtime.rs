@@ -276,6 +276,10 @@ fn report_installed(
     current
 }
 
+pub(crate) fn on_disk(root: &Path) -> bool {
+    crate::voice::holds_a_file(&runtime_root(root))
+}
+
 pub fn delete_runtime(root: &Path) -> Result<(), String> {
     let dir = runtime_root(root);
     if dir.exists() {

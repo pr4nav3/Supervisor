@@ -599,6 +599,8 @@ pub struct VoiceBackendStatus {
 pub struct VoiceModelStatus {
     pub installed: bool,
     pub installed_bytes: u64,
+    /// Any file of the model or the engine's program is there, a canceled download's included.
+    pub on_disk: bool,
     /// What a download would fetch now, the engine's program included.
     pub required_bytes: u64,
 }
@@ -933,13 +935,18 @@ pub fn cancel_model_download(
 }
 
 pub fn delete_model(app: &AppHandle) -> Result<VoiceModelStatus, String> {
-    let root = voice_root(app)?;
-    let dir = model_dir(&root);
+    delete_model_at(&voice_root(app)?)
+}
+
+/// Whole or in parts: the model's folder and the program's hold only what the app downloaded. The
+/// voices, their lines and the recordings are beside them.
+fn delete_model_at(root: &Path) -> Result<VoiceModelStatus, String> {
+    let dir = model_dir(root);
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|error| error.to_string())?;
     }
-    voice_runtime::delete_runtime(&root)?;
-    Ok(model_status(&root))
+    voice_runtime::delete_runtime(root)?;
+    Ok(model_status(root))
 }
 
 pub fn delete_profile(
@@ -1284,6 +1291,7 @@ fn model_status(root: &Path) -> VoiceModelStatus {
     VoiceModelStatus {
         installed: MODEL_FILES.iter().all(|file| model_file_valid(&dir, file)),
         installed_bytes: dir_size(&dir).unwrap_or(0),
+        on_disk: holds_a_file(&dir) || voice_runtime::on_disk(root),
         required_bytes: missing_bytes(&dir, MODEL_FILES) + voice_runtime::missing_bytes(root),
     }
 }
@@ -2645,6 +2653,13 @@ fn unix_millis() -> u128 {
 }
 
 /// Links are not followed: what they point to is counted where it is.
+/// Stops at the first one: the engine's program is 16,000 files, and the Voice page polls this.
+pub(crate) fn holds_a_file(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().map(|entry| entry.path()).any(|path| !path.is_dir() || holds_a_file(&path))
+    })
+}
+
 pub(crate) fn dir_size(path: &Path) -> io::Result<u64> {
     let mut total = 0;
     for entry in fs::read_dir(path)? {
@@ -3148,6 +3163,43 @@ mod tests {
         assert_eq!(server.join().unwrap(), "GET /chatterbox-nano-short.bin HTTP/1.1");
         assert_eq!(fs::read(&path).unwrap(), b"short", "the installed file stays until a good one replaces it");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn deleting_the_engine_takes_a_canceled_downloads_parts_and_nothing_else() {
+        let root = test_dir("delete-parts");
+        assert!(!model_status(&root).on_disk);
+        fs::create_dir_all(model_dir(&root)).unwrap();
+        fs::create_dir_all(root.join("runtime").join("current")).unwrap();
+        assert!(!model_status(&root).on_disk, "empty folders are nothing to delete");
+
+        let write = |path: &Path| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"x").unwrap();
+        };
+        let own = [
+            profile_dir(&root, "mom").join("reference.wav"),
+            profile_dir(&root, "mom").join("clips").join("01_hello.wav"),
+            root.join("recordings").join("recording-1.wav"),
+            generation_budget_path(&root),
+        ];
+        own.iter().for_each(|path| write(path));
+        let parts = [
+            model_dir(&root).join(MODEL_FILES[0].path),
+            part_path(&model_dir(&root).join(MODEL_FILES[1].path)),
+            root.join("runtime").join("current").join("engine").join("program.exe"),
+            root.join("runtime").join("runtime-0123456789abcdef.download.zip"),
+        ];
+        // Each is enough by itself for the page to offer Delete.
+        for part in &parts {
+            write(part);
+            let status = model_status(&root);
+            assert!(status.on_disk && !engine_installed_at(&root), "{}", part.display());
+            assert!(!delete_model_at(&root).unwrap().on_disk, "{}", part.display());
+            assert!(!part.exists());
+        }
+        assert!(own.iter().all(|path| path.exists()), "a voice, its lines or a recording went too");
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
