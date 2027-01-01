@@ -119,7 +119,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: endsWith(matrix.job, 'old')
         with: { name: old, path: built }
-      - run: pip install -q pillow psutil
+      - run: pip install -q pillow psutil comtypes
       - run: python scripts/windows-pass/drive.py ${{ matrix.job }} "$env:RUNNER_TEMP/out" built
         env: { PYTHONUTF8: "1" }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

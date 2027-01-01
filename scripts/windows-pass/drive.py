@@ -2707,6 +2707,175 @@ def job_foxtree():
     tree(browser, "tree-typed")
 
 
+# --- Firefox: today's, the long-term one, and older ones --------------------------------------
+def fetch_firefox(version):
+    """Mozilla's own installer, into a folder of its own."""
+    import urllib.request
+    folder = OUT.parent / f"firefox-{version}"
+    setup = OUT.parent / f"firefox-{version}.exe"
+    address = ("https://download.mozilla.org/?product=firefox-esr-latest-ssl&os=win64&lang=en-US" if version == "esr" else
+               f"https://archive.mozilla.org/pub/firefox/releases/{version}/win64/en-US/Firefox%20Setup%20{version}.exe")
+    urllib.request.urlretrieve(address, setup)
+    subprocess.run([str(setup), "/S", f"/InstallDirectoryPath={folder}", "/TaskbarShortcut=false", "/DesktopShortcut=false", "/StartMenuShortcut=false", "/MaintenanceService=false"], check=True, timeout=300)
+    exe = folder / "firefox.exe"
+    wait(f"Firefox {version}", exe.exists, 60)
+    BROWSERS["firefox"] = (str(exe), "Firefox")
+    log("Firefox", version, "is", shell(f"(Get-Item '{exe}').VersionInfo.ProductVersion"))
+    return str(exe)
+
+
+def look_time(hwnd, name, rounds=5):
+    """The app's own two ways of looking, by the same calls: the first text box (main), the first text box or Firefox's bar."""
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as U
+    it = comtypes.client.CreateObject(U.CUIAutomation8, interface=U.IUIAutomation2)
+    it.ConnectionTimeout = it.TransactionTimeout = 300
+    edit = it.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_EditControlTypeId)
+    ways = {"main": edit, "repair": it.CreateOrCondition(edit, it.CreatePropertyCondition(U.UIA_AutomationIdPropertyId, "urlbar-input"))}
+    for way in list(ways) * 2:
+        spent, got = [], None
+        for _ in range(rounds):
+            at = time.perf_counter()
+            try:
+                found = it.ElementFromHandle(hwnd).FindFirst(U.TreeScope_Descendants, ways[way])
+                got = found and [found.CurrentControlType, found.CurrentAutomationId]
+            except Exception as error:
+                got = repr(error)[:90]
+            spent.append(round(1000 * (time.perf_counter() - at)))
+        log(f"  one look at {name}, {way}: {spent} ms ->", got)
+
+
+HEAVY = """<title>Rows</title><body><p>Rows</p><input id="urlbar-input" value="youtube.com"><input id="box" value=""><select><option>reddit.com</option></select>
+<div role="combobox" tabindex="0" aria-label="x.com">x.com</div><div id="rows"></div>
+<script>rows.innerHTML = Array.from({ length: 15000 }, (_, i) => `<p>Row ${i} <a href="#${i}">link</a> <input value="${i}"></p>`).join('')</script>"""
+
+
+def serve():
+    import functools, http.server, threading
+    folder = OUT.parent / "served"
+    folder.mkdir(exist_ok=True)
+    (folder / "heavy.html").write_text(HEAVY, encoding="utf-8")
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_): pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), functools.partial(Quiet, directory=str(folder)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def says(what, named, seconds=8):
+    """Whether the app names this site, and goes on naming it."""
+    first = wait(what, lambda: named in str(place_now()[0]).lower(), seconds)
+    held = []
+    for _ in range(5):
+        held.append(place_now()[0])
+        time.sleep(1)
+    check(f"the app names {named}: {what}", first and all(named in str(one).lower() for one in held), held)
+    picture(what)
+
+
+@step
+def firefox_windows(browser):
+    fox = BROWSERS["firefox"][0].lower()
+    mine = lambda: [h for h in windows() if u.IsWindowVisible(h) and program(owner(h)).lower() == fox and "Firefox" in title(h)]
+    site(browser, "x.com")
+    bring(browser)
+    key("f11")
+    time.sleep(3)
+    says("full screen with F11", "x")
+    key("f11")
+    time.sleep(2)
+    before = set(mine())
+    bring(browser)
+    key("ctrl", "n")
+    second = wait("a second window", lambda: next(iter(set(mine()) - before), None), 15)
+    time.sleep(2)
+    site(second, "example.com")
+    says("the second window", "example.com")
+    site(browser, "example.org")
+    says("the first window again", "example.org")
+    bring(second)
+    says("and the second again", "example.com")
+    before = set(mine())
+    bring(second)
+    key("ctrl", "shift", "p")
+    private = wait("a private window", lambda: next(iter(set(mine()) - before), None), 15)
+    time.sleep(3)
+    site(private, "example.org")
+    says("a private window", "example.org")
+    for hwnd in (private, second):
+        u.PostMessageW(hwnd, 0x10, 0, 0)
+        time.sleep(1)
+
+
+@step
+def firefox_page(browser):
+    look_time(browser, "a light page")
+    site(browser, "localhost:8123/heavy.html")
+    time.sleep(12)
+    says("a page with boxes of its own", "localhost", 20)
+    bring(browser)
+    left, top, right, bottom = rect(browser)
+    click_at(left + 14, bottom - 60)
+    key("tab")
+    key("tab")
+    type_text("reddit.com")
+    time.sleep(1)
+    says("typing into the page's own box", "localhost")
+    look_time(browser, "a page of 15000 rows with boxes")
+    page_errors("firefox")
+
+
+def firefox_all(version):
+    exe = fetch_firefox(version) if version != "now" else BROWSERS["firefox"][0]
+    log("Firefox", version, shell(f"(Get-Item '{exe}').VersionInfo.ProductVersion"))
+    serve()
+    browser = browser_at("firefox", "https://example.com")
+    open_app()
+    skip_first_run()
+    add_app("example.org")
+    strict()
+    begin("Firefox")
+    words_left(browser, "example.org", "example.org", "holiday ideas for june", 70, True)
+    words_left(browser, "www.youtube.com", "youtube", "holiday ideas", 70, True)
+    words_left(browser, "example.org", "example.org", "", 30, True)
+    words_left(browser, "example.com", "example.com", "reddit.com", 30, False)
+    bring(browser)
+    key("esc")
+    call("snooze_session")
+    firefox_windows(browser)
+    firefox_page(browser)
+    tab("session")
+    picture("the session page at the end")
+    log("the notice:", text(".notice-access") or "none")
+    check("no notice that Firefox can't be read", "Firefox" not in (text(".notice-access") or ""), text(".notice-access"))
+    end_from("main")
+    time.sleep(1)
+    quit_app("Firefox", expect=(".*",))
+
+
+def job_foxnowbefore(): firefox_all("now")
+def job_foxnowafter(): firefox_all("now")
+def job_foxesrbefore(): firefox_all("esr")
+def job_foxesrafter(): firefox_all("esr")
+
+
+def job_foxversions():
+    """From which Firefox on there is no text box for the address."""
+    for version in ("150.0", "154.0", "156.0", "157.0", "158.0", "159.0", "160.0", "161.0", "162.0"):
+        try:
+            fetch_firefox(version)
+            shutil.rmtree(OUT.parent / "firefox-profile", ignore_errors=True)
+            browser = browser_at("firefox", "https://example.com")
+            look_time(browser, f"Firefox {version}", 2)
+            picture(f"firefox-{version}")
+            u.PostMessageW(browser, 0x10, 0, 0)
+            time.sleep(4)
+            subprocess.run(["taskkill", "/IM", "firefox.exe", "/F"], capture_output=True)
+            time.sleep(1)
+        except Exception as error:
+            log(version, "could not be tried:", repr(error)[:200])
+
+
 try:
     log("job", JOB, "on", shell("(Get-CimInstance Win32_OperatingSystem).Caption"))
     big_screen()
