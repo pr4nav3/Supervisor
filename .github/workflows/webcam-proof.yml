@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 26b080de7aa66e4382a44163337f870a2735921d
+          ref: 0600edc135e85fb2a3f08442fbcbc249cedb9255
           path: app
           fetch-depth: 0
           persist-credentials: false
@@ -48,7 +48,6 @@ jobs:
       - name: The new build, with its frozen worker inside as in a release
         working-directory: app
         run: |
-          git diff 68d9090 5b11927 -- webcam_worker/detectors.py | git apply
           python -m venv .venv-webcam
           .venv-webcam/bin/pip install -q -r webcam_worker/requirements.txt pyinstaller==6.22.3 onnx==1.22.0
           .venv-webcam/bin/python ../proof/stand_in_models.py /tmp/v1/models
