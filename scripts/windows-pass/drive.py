@@ -2677,11 +2677,29 @@ def sound_comes_late(seconds):
             time.sleep(1)
 
 
+@step
+def card_for_who_waits(seconds, times):
+    """Nothing pressed after End session, pressed once or twice: the card comes, late or not."""
+    begin(f"Waits {seconds} {times}")
+    time.sleep(3)
+    js(f"window.__late = {seconds * 1000}; return true")
+    end_from("main", times=times)
+    came = wait("the card", lambda: there('[data-action="close-session-over"]'), seconds + 4)
+    picture(f"waited-{seconds}s-{times}")
+    check(f"the Session done card comes for who waits: sound {seconds} s late, End session pressed {times}x", came)
+    js("window.__late = 0; return true")
+    if came:
+        click('[data-action="close-session-over"]')
+        time.sleep(1)
+
+
 def job_latesound():
     open_app()
     skip_first_run()
     for seconds in (1, 2, 4):
         sound_comes_late(seconds)
+    for seconds, times in ((0, 1), (2, 1), (0, 2), (2, 2)):
+        card_for_who_waits(seconds, times)
     quit_app("late sound", expect=(".*",))
 
 
