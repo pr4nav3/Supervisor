@@ -6,10 +6,9 @@ through the worker's own code and its reminder rule.
 Nothing here shows a picture or uses the network; it prints counts only.
 
 Shipped: models/yolo26s.onnx (sha256 c43ce2bd...), a frame has a phone when a phone box reaches 0.24.
-New: the worker as it is now (run_tracker.py), models/phone_detector.onnx with the phone check at its
-frozen numbers.
-Stock and stock+check: the untrained YOLO26s (data/yolo26s-stock.onnx), alone at its old 0.15 and with our
-phone check. They show what the training added and decide no mark. Each picture goes through the same rule as in the app, 3 of the last 5 checks to turn the
+New: the worker as it is now (run_tracker.py), models/phone_detector.onnx at its own threshold.
+Stock: the untrained YOLO26s (data/yolo26s-stock.onnx) at its old 0.15. It shows what the training added
+and decides no mark. Each picture goes through the same rule as in the app, 3 of the last 5 checks to turn the
 reminder on and 2 clear ones to turn it off (labels.py), at the worker's pace: a check every half second,
 five a second while any of the last five checks saw a phone (the pace after a check is chosen before it,
 as in run_tracker, so a first hit still waits out the half second). Pictures were taken five a second, so the
@@ -218,29 +217,26 @@ def report(view: str, rows: list[dict], steps: list[StepResult], models: list[st
 
 
 def phone_finders(device: str) -> dict[str, Callable]:
-    """Frame -> phone seen this check, for the shipped detector, the worker as it is now, and stock without and with the check."""
+    """Frame -> phone seen this check, for the shipped detector, the worker as it is now, and stock."""
     import run_tracker as rt
     from detectors import CELL_PHONE_CLASS, UltralyticsYoloDetector
-    from download_models import DETECTOR, VERIFIER, verify_models
+    from download_models import DETECTOR, verify_models
 
     shipped_path = WORKER / "models" / SHIPPED
     if hashlib.sha256(shipped_path.read_bytes()).hexdigest() != SHIPPED_SHA256:
         raise SystemExit(f"{shipped_path} is not the shipped detector (sha256 {SHIPPED_SHA256[:8]}...)")
     paths = verify_models()
     shipped = UltralyticsYoloDetector(shipped_path, SHIPPED_SCORE, rt.PERSON_SCORE, threads=rt.THREADS, device=device)
-    detector = UltralyticsYoloDetector(paths[DETECTOR], rt.PHONE_FLOOR, rt.PERSON_SCORE, threads=rt.THREADS, device=device)
+    detector = UltralyticsYoloDetector(paths[DETECTOR], rt.PHONE_SCORE, rt.PERSON_SCORE, threads=rt.THREADS, device=device)
     stock = UltralyticsYoloDetector(STOCK, STOCK_SCORE, rt.PERSON_SCORE, threads=rt.THREADS, device=device)
-    stock_low = UltralyticsYoloDetector(STOCK, rt.PHONE_FLOOR, rt.PERSON_SCORE, threads=rt.THREADS, device=device)
-    check = rt.load_phone_check(paths[VERIFIER], device)
 
     def phones(det, frame):
         return [b for b in det.detect(frame) if b.class_id == CELL_PHONE_CLASS]
 
     return {
         "shipped": lambda frame: bool(phones(shipped, frame)),
-        "new": lambda frame: bool(check.check(frame, phones(detector, frame))),
+        "new": lambda frame: bool(phones(detector, frame)),
         "stock": lambda frame: bool(phones(stock, frame)),
-        "stock+check": lambda frame: bool(check.check(frame, phones(stock_low, frame))),
     }
 
 
@@ -266,8 +262,8 @@ def main() -> int:
             return cache[key]
         return raw
 
-    print(f"{args.folder}: shipped = {SHIPPED} at {SHIPPED_SCORE}; new = the worker now (detector, phone check at "
-          f"{rt.PHONE_SCORE}, floor {rt.PHONE_FLOOR}, weight {rt.VERIFIER_WEIGHT}); reminder 3 of 5 on, 2 clear off; "
+    print(f"{args.folder}: shipped = {SHIPPED} at {SHIPPED_SCORE}; new = the worker now "
+          f"(detector at {rt.PHONE_SCORE}); reminder 3 of 5 on, 2 clear off; "
           f"checks at {IDLE_FPS:g} a second, {rt.BURST_FPS:g} after a hit; state carried over between steps")
     verdict(rows, {m: raw_for(m) for m in finders}, rt.BURST_FPS)
     return 0

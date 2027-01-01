@@ -104,7 +104,7 @@ A run can be blended with the stock weights (WiSE-FT, Wortsman et al. 2022): `tr
 
 ## Where it stands
 
-No fine-tuned model passes every check above. From 2026-11-22 the app shipped run B at round 8, threshold 0.36 (the last table in this section); since 2026-12-22 it ships run held-B at round 1, threshold 0.24, which no longer takes a pen in a hand for a phone (next section).
+No fine-tuned model passes every check above. From 2026-11-22 the app shipped run B at round 8, threshold 0.36 (the last table in this section); run held-B at round 1, threshold 0.24, no longer takes a pen in a hand for a phone (next section), and the phone check came after it (last section). The worker here runs run B again.
 
 Every run raises the phone scores of photos with no phone in them. At the app's threshold the stock model alarms on 45 of the 3,000 selection photos; the distilled heads alarm on 107 to 160, and the new alarms are Wii remotes, TV remotes and other things held up like a phone, on which neither the stock model nor the teacher sees a phone. So each fine-tune has to run at a threshold of 0.3 to 0.45 to be as quiet as the stock model at 0.15, and there it catches fewer COCO phones (62 to 67 % of the validation ones against 69 %) and a few more desk-webcam ones (at best 74 % against 68 % of 121, run C round 8; blends in between). On the 569-frame desk test, at five false alarms each, the fine-tunes catch 65 to 73 % of the phones against the stock model's 70 %, and the order changes with the budget: noise. Four runs on the rebuilt set:
 
@@ -278,9 +278,12 @@ tablets out, or weighting look-alikes beside a person and the inpainted ones thr
 beyond the spread between two seeds (`verifier.py compare`). The whole path (crop, model, fusion) costs
 0.32 of a detector frame for one candidate and 0.88 for three (`verifier.py path`).
 
-### What ships (2026-12-23, night)
+### The set-up with the phone check (2026-12-23, night)
 
-The worker runs the set-up frozen on validation before any test look (diary: `notes/plans/phone-finetune.md`,
+The worker here doesn't run it: it ships run B round 8 at 0.36 on its own ("Where it stands").
+This is the set-up that was frozen then.
+
+It was frozen on validation before any test look (diary: `notes/plans/phone-finetune.md`,
 "Frozen set-up"): the detector heldI round 1 (`runs/heldI/epoch0.onnx`, the worker's `phone_detector.onnx`)
 proposes phone boxes at 0.02 or more; the phone check looks at the top 2, one crop at a time, and a frame
 has a phone at `sigmoid((logit(det) + 4 * verifier_logit) / 5) >= 0.545`. The phone check is the mean of
