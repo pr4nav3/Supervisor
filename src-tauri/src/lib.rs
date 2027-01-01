@@ -1447,6 +1447,8 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 fn hide_status_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        #[cfg(windows)]
+        catch_second_click(&window);
         let _ = window.hide();
     }
 }
@@ -1660,6 +1662,7 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
 async fn cloak_status_window(window: tauri::WebviewWindow) {
     #[cfg(windows)]
     if window.is_visible().unwrap_or(false) {
+        catch_second_click(&window);
         let request = next_status_request();
         *STATUS_WINDOW_PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((request, None));
         cloak(&window, true);
@@ -1726,6 +1729,58 @@ fn cloak(window: &tauri::WebviewWindow, on: bool) {
             );
         }
     }
+}
+
+/// A card goes at the first click on its button, and the second click of a double click pressed
+/// what was behind it: Pause or Mute in the main window, a link in the browser. So as the timer
+/// window leaves from under the pointer, an unseen square stays there and takes that click, for
+/// as long as Windows counts two clicks as one double click.
+#[cfg(windows)]
+fn catch_second_click(window: &tauri::WebviewWindow) {
+    use windows::core::w;
+    use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+    use windows::Win32::System::SystemServices::SS_NOTIFY;
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetCursorPos, GetWindowRect, SetLayeredWindowAttributes, SetTimer, ShowWindow,
+        LWA_ALPHA, SW_SHOWNA, WINDOW_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    };
+    const REACH: i32 = 20;
+
+    unsafe extern "system" fn over(square: HWND, _: u32, _: usize, _: u32) {
+        let _ = unsafe { DestroyWindow(square) };
+    }
+    let (mut at, mut frame) = (POINT::default(), RECT::default());
+    let Ok(hwnd) = window.hwnd() else { return };
+    let known = unsafe { GetCursorPos(&mut at).is_ok() && GetWindowRect(hwnd, &mut frame).is_ok() };
+    let inside = (frame.left..frame.right).contains(&at.x) && (frame.top..frame.bottom).contains(&at.y);
+    if !known || !inside || !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    // A window answers on the thread that made it, and only the main one listens.
+    let _ = window.run_on_main_thread(move || unsafe {
+        let Ok(square) = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            w!("Static"),
+            None,
+            // Without SS_NOTIFY a static lets clicks through.
+            WS_POPUP | WINDOW_STYLE(SS_NOTIFY.0),
+            at.x - REACH,
+            at.y - REACH,
+            2 * REACH,
+            2 * REACH,
+            None,
+            None,
+            None,
+            None,
+        ) else {
+            return;
+        };
+        // All but invisible: at 0 it might not be given clicks.
+        let _ = SetLayeredWindowAttributes(square, COLORREF(0), 1, LWA_ALPHA);
+        let _ = ShowWindow(square, SW_SHOWNA);
+        SetTimer(Some(square), 1, GetDoubleClickTime(), Some(over));
+    });
 }
 
 /// Alt or F10 pressed alone goes to a window's menu bar. The main window has none, but Windows
