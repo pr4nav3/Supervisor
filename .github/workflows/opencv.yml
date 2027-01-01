@@ -76,9 +76,10 @@ jobs:
           find build/webcam/licenses build/opencv -type f | sort
       - name: The same on photos too
         run: |
+          set -o pipefail
           python -m pip install -q --no-deps --target /tmp/official opencv-python-headless==4.14.0.94 --only-binary :all:
           python -m pip install -q --no-deps --target /tmp/ours build/opencv/*.whl
-          time python scripts/compare_opencv.py /tmp/official /tmp/ours /tmp/photos/*
+          time python scripts/compare_opencv.py /tmp/official /tmp/ours /tmp/photos/* | tee /tmp/photos.txt
       - name: Look at every file with Apple's tools
         if: always()
         run: |
@@ -86,28 +87,25 @@ jobs:
           while read -r f; do otool -L "$f"; done < /tmp/macho.txt | grep -v ':$' | awk '{print $1}' | sort | uniq -c | sort -rn
           while read -r f; do vtool -show-build "$f" | awk '/minos/{print $2}'; done < /tmp/macho.txt | sort | uniq -c
           while read -r f; do if strings -a "$f" | grep -qE 'libx26[45]|--enable-gpl|GPL version [23]|x26[45] - core'; then echo "GPL WORDS IN $f"; fi; done < /tmp/macho.txt; echo looked
-      - name: Sign it with a throwaway certificate
-        if: always()
-        env:
-          SUPERVISOR_KEYCHAIN_PASSWORD: throwaway
-        run: |
-          security authorizationdb write com.apple.trust-settings.user allow || true
-          perl -e 'alarm shift; exec @ARGV' 120 sh scripts/make_mac_dev_cert.sh "Throwaway" 2>&1 | tail -3
-          security unlock-keychain -p throwaway "$HOME/Library/Keychains/supervisor-dev.keychain-db"
-          sh scripts/sign_webcam_runtime.sh Throwaway 2>&1 | tail -5
-          cd build/webcam && for d in cpu gpu; do worker/supervisor-webcam-worker --self-test --device $d --models models; done
-      - name: Without the camera part it must be refused
-        if: always()
-        run: |
-          sed -i '' 's/-DWITH_AVIF=OFF"/-DWITH_AVIF=OFF -DWITH_AVFOUNDATION=OFF"/' scripts/build_mac_opencv.py; grep '^FLAGS' scripts/build_mac_opencv.py
-          mv build/opencv build/opencv-good
-          if python scripts/build_mac_opencv.py > /tmp/nocamera.txt 2>&1; then echo "NOT REFUSED"; exit 1; fi; tail -3 /tmp/nocamera.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: opencv-mac
           path: |
             trial/build/webcam/licenses
-            trial/build/opencv-good
-            /tmp/why.txt
+            trial/build/opencv/*.whl
+            /tmp/*.txt
           retention-days: 14
+      - name: Sign it ad hoc
+        if: always()
+        timeout-minutes: 10
+        run: |
+          sh scripts/sign_webcam_runtime.sh - 2>&1 | tail -5
+          cd build/webcam && codesign --verify --strict worker/supervisor-webcam-worker && codesign -dv worker/supervisor-webcam-worker 2>&1 | grep -E 'Signature|flags'
+          for d in cpu gpu; do worker/supervisor-webcam-worker --self-test --device $d --models models; done
+      - name: Without the camera part it must be refused
+        if: always()
+        run: |
+          sed -i '' 's/-DWITH_AVIF=OFF"/-DWITH_AVIF=OFF -DWITH_AVFOUNDATION=OFF"/' scripts/build_mac_opencv.py; grep '^FLAGS' scripts/build_mac_opencv.py
+          mv build/opencv build/opencv-good
+          if python scripts/build_mac_opencv.py > /tmp/nocamera.txt 2>&1; then echo "NOT REFUSED"; exit 1; fi; tail -3 /tmp/nocamera.txt

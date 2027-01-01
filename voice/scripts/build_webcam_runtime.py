@@ -22,6 +22,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "webcam_worker"))
 
 from download_models import REQUIRED, verify_models  # noqa: E402
+from licences import TEXTS, copy_licences  # noqa: E402
 
 WORKER_NAME = "supervisor-webcam-worker"
 WORKER_DIR = REPO / "webcam_worker"
@@ -68,6 +69,9 @@ def main() -> int:
     for name in REQUIRED:
         shutil.copy2(models[name], models_dir / name)
     shutil.copy2(WORKER_DIR / "LICENSE-DINOv2", models_dir / "LICENSE-DINOv2")
+    copy_licences(STAGED / "licenses")
+    if platform.system() == "Windows":  # its package, onnxruntime-directml, leaves them out
+        shutil.copytree(TEXTS / "DirectML", STAGED / "licenses" / "DirectML")
 
     exe = worker_dir / (WORKER_NAME + (".exe" if platform.system() == "Windows" else ""))
     for device in ("cpu", "gpu"):
