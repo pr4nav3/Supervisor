@@ -879,8 +879,10 @@ def job_rounds():
             time.sleep(280)
             pomodoro_round(1, 3, 40)
             if turn == 0:
-                click('[data-action="dismiss-moment"]', timer=True)
+                click('[data-action="dismiss-moment"]', timer=True, times=2, gap=0.2)
                 card_gone()
+                time.sleep(1)
+                check("a double click on Got it does only that", current()["status"] == "active" and current()["pomodoro"]["phase"] == "break", [current()["status"], current()["pomodoro"]["phase"]])
                 check("Break over comes", wait("Break over", lambda: "Break over" in text(timer=True), 80))
                 click('[data-action="resume"]', timer=True, times=2)
                 time.sleep(2)
@@ -923,7 +925,7 @@ def alt_alone():
     begin("Alt by itself")
     time.sleep(2)
     log("nothing pressed: timer still, main still, page answers:", frozen())
-    ways = {"Alt": lambda: key("alt"), "Alt and Shift": lambda: key("alt", "shift"), "F10": lambda: send_f10(),
+    ways = {"Alt": lambda: key("alt"), "Alt and Shift": lambda: key("alt", "shift"), "F10": lambda: send_f10(), "Alt and F": lambda: key("alt", "f"),
             "Alt after a click on the page": lambda: (click(".active-goal"), key("alt"))}
     ends = {"a click on the page": lambda: click_at(*[(a + b) // 2 for a, b in [(rect(window(MAIN))[0], rect(window(MAIN))[2]), (rect(window(MAIN))[1] + 640, rect(window(MAIN))[3])]]),
             "Escape": lambda: key("esc"), "Alt again": lambda: key("alt"), "another window": lambda: notepad()}
@@ -978,6 +980,9 @@ def round_ends_after_alt():
             click('[data-action="dismiss-moment"]', timer=True)
         end_from("main")
         time.sleep(1.5)
+        if there('[data-action="close-session-over"]'):
+            click('[data-action="close-session-over"]')
+            time.sleep(0.5)
 
 
 @step
@@ -1008,6 +1013,7 @@ def alt_tab():
     time.sleep(0.5)
     key("alt", "space"); time.sleep(0.6)
     picture("alt-space")
+    check("Alt+Space opens the window's own menu", u.FindWindowW("#32768", None) and u.IsWindowVisible(u.FindWindowW("#32768", None)))
     log("the window's own menu open:", frozen(3))
     key("esc"); time.sleep(0.6)
     still = frozen(3)
@@ -1039,7 +1045,9 @@ def stands_still_for_long():
 def job_alt():
     open_app()
     skip_first_run()
+    alt_alone()
     alt_tab()
+    round_ends_after_alt()
     stands_still_for_long()
     quit_app("Alt")
 
@@ -1049,7 +1057,7 @@ def double_on_the_card():
     """A double click on each of the card's buttons, with Supervisor's own window behind, where it opens by itself."""
     begin("Double clicks")
     kept = []
-    turns = [(button_name, gap) for button_name in ("dismiss-distraction", "allow-session") for gap in (0.1, 0.2, 0.35)]
+    turns = [(button_name, gap) for button_name in ("dismiss-distraction", "allow-session") for gap in (0.1, 0.2, 0.35, 0.15, 0.25, 0.4)]
     for turn, (name, gap) in enumerate(turns):
         bring(window(MAIN))  # behind the card, as after starting a session
         time.sleep(0.5)
@@ -1065,6 +1073,7 @@ def double_on_the_card():
         kept.append((name, gap, after["status"], front()))
         picture(f"after-double-{name}-{turn}")
         check(f"a double click on {name} ({gap} s apart) does only that", after["status"] == "active", f"session is {after['status']}, in front {front()}")
+        check(f"the keyboard stays where it was: {name}, {gap} s", "notepad" in front().lower(), front())
         if after["status"] != "active":
             click('[data-action="resume"], [data-action="toggle-mute"]')
             time.sleep(0.4)
@@ -1075,6 +1084,34 @@ def double_on_the_card():
     log("double clicks:", kept)
     end_from("main")
     report_of("Double clicks")
+
+
+@step
+def clicks_after_a_card():
+    """One click on the card, then an ordinary one on the main window behind: what it reaches, and when."""
+    begin("After a card")
+    for turn in range(3):
+        bring(window(MAIN))
+        time.sleep(0.5)
+        notepad()
+        if not card(45):
+            check("a card came", False)
+            continue
+        time.sleep(0.5)
+        x, y = click('[data-action="dismiss-distraction"]', timer=True, gap=0)
+        at, main, under = time.time(), window(MAIN), []
+        while time.time() < at + 1:
+            under.append((round(time.time() - at, 2), uncovered(x, y, main), uncovered(x, y - 120, main)))
+            time.sleep(0.03)
+        here = next((when for when, cover, _ in under if not cover), None)
+        beside = next((when for when, _, cover in under if not cover), None)
+        check("0.7 s after the card the spot under the pointer is the main window's again", here is not None and here < 0.7, here)
+        check("beside the pointer it is at once", beside is not None and beside < 0.3, beside)
+        log("under the pointer, and beside it:", under[:3], "... free after", here, beside)
+        work()
+        time.sleep(2)
+    end_from("main")
+    report_of("After a card")
 
 
 @step
@@ -1101,6 +1138,7 @@ def job_double():
     strict()
     add_app("Notepad")
     double_on_the_card()
+    clicks_after_a_card()
     under_the_card()
     quit_app("double")
 
@@ -1207,8 +1245,10 @@ def getting_started(go, browser):
     words = card(50)
     check("the practice's card came", words, (words or "").replace("\n", " / "))
     picture("practice-card")
-    click('[data-action="dismiss-distraction"]', timer=True, hold=1.4)
+    click('[data-action="dismiss-distraction"]', timer=True, times=2, gap=0.2)
     check("it brings Getting started to its last step", wait("the last step", lambda: there('[data-action="first-run-close"]'), 8), text("#first-run-title"))
+    time.sleep(1)
+    check("and a double click on the card leaves it there", there('[data-action="first-run-close"]'))
     picture("practice-done")
     if there('[data-action="first-run-close"]'):
         click('[data-action="first-run-close"]')
