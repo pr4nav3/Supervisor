@@ -51,8 +51,20 @@ let momentDismissed = "";
 /** Quit's question is in front, in the middle of the main window, where a card would cover it: a
  *  card, up already or not, waits and comes after Cancel if it is still due. */
 let quitAsked = false;
+let quitAnswered = 0;
+/** Cancel's second press, in a double click, would land on the button of a card that came at once:
+ *  it comes after the slowest double click Windows can be set to. */
 export function setQuitAsked(value: boolean): void {
-  quitAsked = value;
+  window.clearTimeout(quitAnswered);
+  if (value) {
+    quitAsked = true;
+    render();
+  } else if (quitAsked) {
+    quitAnswered = window.setTimeout(() => {
+      quitAsked = false;
+      render();
+    }, 900);
+  }
 }
 
 export function renderOverlay(current: CurrentSession | null): string {

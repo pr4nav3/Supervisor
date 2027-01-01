@@ -155,7 +155,11 @@ for (const [card, shown] of [["a reminder's card", onVideos(true)], ["a phone's 
       assert.equal(asked.at(-1), "timer");
       await look(running(7, shown));
       assert.equal(asked.at(-1), "timer", "over the question");
+      // Not under the second press of a double click on Cancel.
       await push("quit-question", false);
+      await wait(600);
+      assert.equal(asked.at(-1), "timer", "too soon after Cancel");
+      await wait(400);
       assert.equal(asked.at(-1), "card");
     });
   }
