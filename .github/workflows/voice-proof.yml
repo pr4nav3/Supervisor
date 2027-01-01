@@ -21,8 +21,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: |
-          python -m pip install -q -r voice/voice_worker/build-requirements.txt -r voice/voice_worker/requirements.txt
-          python -m pip freeze > freeze.txt; grep -iE 'kakasi|torch|gradio|transformers|numpy' freeze.txt
+          python -m pip install -q -r voice/voice_worker/build-requirements.txt -r voice/voice_worker/requirements.txt soxr==1.1.0  # the one in the published engine; 1.2.0 does not start once frozen
+          python -m pip freeze > freeze.txt; grep -iE 'kakasi|torch|gradio|transformers|numpy|soxr' freeze.txt
       - run: python scripts/voice-proof/proof.py build voice work
       - run: python scripts/voice-proof/proof.py speak voice work
       - run: |
