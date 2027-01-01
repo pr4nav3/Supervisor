@@ -3,14 +3,14 @@ name: webcam-proof
 on:
   push:
     branches: [webcam-parts-proof]
-    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/leftovers.py, proof/waiting_plan.py, proof/intel_plan.py, proof/gpu_compare.py, proof/cleanup.py, proof/gpu_disk.py, proof/telemetry.py]
+    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/leftovers.py, proof/waiting_plan.py, proof/intel_plan.py, proof/gpu_compare.py, proof/cleanup.py, proof/gpu_disk.py, proof/cache_patch.py, proof/telemetry.py]
 permissions:
   contents: read
 jobs:
   disk:
     strategy:
       matrix:
-        os: [macos-15]
+        os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -27,18 +27,21 @@ jobs:
           python -m venv .venv-webcam
           .venv-webcam/bin/pip install -q -r webcam_worker/requirements.txt pyinstaller==6.22.3 onnx==1.22.0
           .venv-webcam/bin/python proof/stand_in_models.py /tmp/v1-zip/Supervisor.app/Contents/Resources/webcam/models
-          .venv-webcam/bin/python scripts/build_webcam_runtime.py | tail -2
+          .venv-webcam/bin/python scripts/build_webcam_runtime.py | tail -2; mv build/webcam /tmp/today
+          python proof/cache_patch.py; git diff webcam_worker/detectors.py
+          .venv-webcam/bin/python -m unittest discover -s webcam_worker -p 'test_detectors.py' 2>&1 | tail -3
+          .venv-webcam/bin/python scripts/build_webcam_runtime.py | tail -2; mv build/webcam /tmp/kept
           python -m pip install -q --target /tmp/pictures scikit-image==0.25.2
-          for root in build/webcam /tmp/v1-zip/Supervisor.app/Contents/Resources/webcam; do
+          for root in /tmp/today /tmp/kept; do
             config="$(find "$root/worker" -path '*cv2/config-3*.py' | head -1)"
             cp "$(find /tmp/pictures -name astronaut.png | head -1)" "$(dirname "$config")/picture.png"
             cat proof/pictures.py >> "$config"
           done
           mkdir out; rm -rf "$HOME/Library/Caches/supervisor-webcam-worker"
-      - run: python proof/gpu_disk.py "$PWD/build/webcam" out/today.json
+      - run: python proof/gpu_disk.py /tmp/kept out/kept.json
       - run: |
           rm -rf "$HOME/Library/Caches/supervisor-webcam-worker"
-          python proof/gpu_disk.py /tmp/v1-zip/Supervisor.app/Contents/Resources/webcam out/v1.json
+          python proof/gpu_disk.py /tmp/today out/today.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
