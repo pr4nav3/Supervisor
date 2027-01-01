@@ -8,23 +8,32 @@ import sysconfig
 from importlib import metadata
 from pathlib import Path
 
+TEXTS = Path(__file__).resolve().parent / "licence-texts"
 TEXT = re.compile(r"(licen[cs]e|copying|notice|copyright|third.?party)[^/]*$", re.I)
 CODE = {".py", ".pyc", ".pyi", ".xml", ".json", ".js", ".html"}
-# They build the worker and are not in it.
-BUILD_TOOLS = {"pip", "wheel", "altgraph", "macholib", "pefile", "pywin32-ctypes", "pyinstaller-hooks-contrib"}
+# They build a worker and are not in it.
+BUILD_TOOLS = ["pip", "wheel", "altgraph", "macholib", "pefile", "pywin32-ctypes", "pyinstaller-hooks-contrib"]
 
 
-def copy_licences(dest: Path) -> list[str]:
-    """Copy them into dest, one folder a package. Returns the packages that bring no licence text."""
+def stated_licence(package: metadata.Distribution) -> str:
+    about = package.metadata
+    named = [line.split(" :: ")[-1] for line in about.get_all("Classifier") or [] if line.startswith("License ::")]
+    return about["License-Expression"] or ", ".join(named) or (about["License"] or "not stated").splitlines()[0]
+
+
+def copy_licences(dest: Path, left_out: list[str] = []) -> None:
+    """Copy them into dest, one folder a package, with PACKAGES.txt listing every package."""
     dest.mkdir(parents=True, exist_ok=True)
     # Where Python's own license() finds it, on Windows and elsewhere.
     places = [Path(sys.base_prefix), Path(sysconfig.get_path("stdlib"))]
     text = next(place / "LICENSE.txt" for place in places if (place / "LICENSE.txt").is_file())
     shutil.copy2(text, dest / f"Python-{sys.version_info.major}.{sys.version_info.minor}-LICENSE.txt")
-    without = []
+    # OpenSSL, libffi, expat, mpdecimal and the rest inside Python.
+    shutil.copy2(TEXTS / "Python-3.13-incorporated-software.rst", dest)
+    lines = []
     for package in metadata.distributions():
         name = package.metadata["Name"]
-        if name.lower() in BUILD_TOOLS:
+        if name.lower() in BUILD_TOOLS + left_out:
             continue
         texts = [file for file in package.files or [] if TEXT.search(file.name) and file.suffix not in CODE and ".." not in file.parts]
         for file in texts:
@@ -33,6 +42,5 @@ def copy_licences(dest: Path) -> list[str]:
             target = dest / f"{name}-{package.version}" / Path(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(file.locate(), target)
-        if not texts:
-            without.append(f"{name} {package.version}")
-    return sorted(without, key=str.lower)
+        lines.append(f"{name} {package.version}: {stated_licence(package)}{'' if texts else ' (the package brings no licence text)'}")
+    (dest / "PACKAGES.txt").write_text("\n".join(sorted(lines, key=str.lower)) + "\n", encoding="utf-8")
