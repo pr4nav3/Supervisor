@@ -87,7 +87,7 @@ jobs:
       matrix:
         include:
           # A click on the main window did not bring it forward with a card up: with and without one.
-          - { os: macos-15, app: between, accessibility: granted, scenarios: page_menu question_stays, script: browsers }
+          - { os: macos-15, app: between, accessibility: granted, scenarios: page_menu question_stays card_over_an_app, script: browsers }
           - { os: macos-15, app: no-reload, accessibility: granted, scenarios: page_menu, script: browsers }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
