@@ -218,14 +218,14 @@ function renderFirstRunBody(step: FirstRunStep, back: string): string {
   if (step === "access") {
     const missing = accessibilityMissing();
     return `
-      <p class="first-run-copy">That's how it tells YouTube from Google Docs. Supervisor reads only the address of the window in front, only while a session runs, never the page, and nothing leaves this Mac.</p>
+      <p class="first-run-copy">That's how it tells YouTube from Google Docs. Supervisor reads the app, title and address of the window in front, only while a session runs, never the page, and nothing leaves this Mac.</p>
       <section class="panel first-run-block">
         <div class="setting-row">
           <span>Accessibility</span>
           ${missing ? `<button type="button" data-action="onboard-accessibility">Open System Settings</button>` : `<span class="first-run-ok">Allowed</span>`}
         </div>
       </section>
-      <p class="first-run-where">${missing ? `${escapeHtml(accessibilityHowTo())} Then come back here. Without it, Supervisor can't tell one website from another.` : "macOS remembers this. You won't be asked again."}</p>
+      <p class="first-run-where">${missing ? `${escapeHtml(accessibilityHowTo())} Then come back here. Without it, Supervisor can't tell one website from another.` : "macOS remembers this. If it ever needs allowing again, Supervisor tells you."}</p>
       <div class="first-run-actions">${back}<button class="primary" type="button" data-action="first-run-next">Next</button></div>
     `;
   }
