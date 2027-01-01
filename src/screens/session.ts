@@ -570,10 +570,19 @@ export async function playSessionOver(): Promise<void> {
   if (Date.now() < practiceQuietUntil) {
     return;
   }
+  // Headphones can take seconds to wake. A card that comes after the user has gone on, perhaps to
+  // the next session, would take what they type and press. The second half of a double click on
+  // End session isn't going on.
+  let movedOn = false;
+  const onPress = (event: MouseEvent | KeyboardEvent) => {
+    movedOn ||= event.type === "keydown" || event.detail < 2;
+  };
+  window.addEventListener("mousedown", onPress, true);
+  window.addEventListener("keydown", onPress, true);
   const played = await playMomentLine("sessionover", lastSessionId);
-  // Headphones can take seconds to wake. By then the next session may be on its start screen or
-  // running, and the card would take the typing and the press on Start.
-  if (played && lastNudgeVoice?.line && !preflightOpen && !snapshot?.current) {
+  window.removeEventListener("mousedown", onPress, true);
+  window.removeEventListener("keydown", onPress, true);
+  if (played && lastNudgeVoice?.line && !movedOn) {
     const ended = history[0]?.id === lastSessionId ? history[0] : null;
     sessionOver = { voice: { ...lastNudgeVoice, speaking: !nudgeAudio?.paused }, session: ended };
     paintModalLayer();
