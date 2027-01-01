@@ -23,3 +23,20 @@ jobs:
           name: parts
           path: ${{ runner.temp }}/out
           retention-days: 14
+  wheels:
+    if: contains(github.event.head_commit.message, '[read wheels]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq llvm binutils > /dev/null
+          bash scripts/codecs/read_wheels.sh "$RUNNER_TEMP/out" 4.6.0.66 4.9.0.80 4.11.0.86 4.13.0.92 4.14.0.94 5.0.0.93 5.1.0.95
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: wheels
+          path: ${{ runner.temp }}/out
+          retention-days: 14
