@@ -1228,6 +1228,7 @@ def allowed_in_the_main_window():
     """The chip pressed while its card is up, and pressed again."""
     call("update_rules", rules=[rule for rule in call("get_rules") if rule["value"] == "Notepad"])  # the page shows only the first few chips
     begin("Allowed by its chip")
+    u.SetWindowPos(window(MAIN), None, 980, 121, 0, 0, 5)  # its chips out from under the card
     for turn in range(2):
         notepad()
         if not card(100):
