@@ -1739,11 +1739,11 @@ fn cloak(window: &tauri::WebviewWindow, on: bool) {
 fn catch_second_click(window: &tauri::WebviewWindow) {
     use windows::core::w;
     use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
+    use windows::Win32::System::SystemServices::SS_NOTIFY;
     use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, GetCursorPos, GetWindowRect, SetLayeredWindowAttributes, SetTimer, ShowWindow,
-        LWA_ALPHA, SS_NOTIFY, SW_SHOWNA, WINDOW_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_POPUP,
+        LWA_ALPHA, SW_SHOWNA, WINDOW_STYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
     const REACH: i32 = 20;
 
