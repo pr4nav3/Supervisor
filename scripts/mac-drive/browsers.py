@@ -440,7 +440,49 @@ def late_sound(mac):
     mac.check("the Session done card still comes, late, for who waits", who_waits)
 
 
-drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound)
+def round_about(mac):
+    """Two distractions, and a switch to the other in the last second before the reminder: it still
+    comes, on the one in front. Lost, the wait of 30 s starts over there."""
+    other = {"target": "app", "value": "Other"}
+
+    def forward(name):
+        bundle = mac.stage_app if name == "Neutral" else mac.other_app
+        subprocess.run(["open", str(bundle)], check=True, timeout=30)
+
+    def switched(first, then):
+        def test():
+            subprocess.run(["open", str(mac.other_app), "--args", "stage", "Other window", "900"], check=True, timeout=30)
+            drive.open_stage(mac)
+            forward(first)
+            mac.wait(f"{first} in front", lambda: mac.front() == first, 10)
+            mac.start_session(drive.STAGE, other)
+            forward(first)
+            until = time.time() + 60
+            while (waited := mac.focus().get("seconds_on_current_window") or 0) < 29:
+                if time.time() > until:
+                    raise RuntimeError(f"not tested: {first} never counted up to 29 s, {mac.focus()}")
+                time.sleep(0.05)
+            if waited > 29 or mac.text(".interrupt-alert h2", "overlay"):
+                raise RuntimeError(f"not tested: first seen at {waited} s, too late to switch before the reminder")
+            forward(then)
+            switch = time.time()
+            mac.wait("the card", lambda: mac.text(".interrupt-alert h2", "overlay"), 50)
+            after, words = time.time() - switch, mac.text(".interrupt-alert h2", "overlay")
+            mac.step(f"{first} to {then}")
+            if words == f"You opened {first}.":
+                raise RuntimeError(f"not tested: the reminder came before the switch, on {first}")
+            if after > 8 or words != f"You opened {then}.":
+                raise Failed(f"the card came {after:.1f} s after the switch and says {words!r}")
+            return f"{words} {after:.1f} s after the switch"
+        return test
+
+    for turn in range(3):
+        for first, then in (("Neutral", "Other"), ("Other", "Neutral")):
+            mac.check(f"a switch from {first} to {then} just before the reminder keeps it, {turn + 1}", switched(first, then), mac.end_session)
+            drive.close("Neutral", "Other")
+
+
+drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound, round_about=round_about)
 
 if __name__ == "__main__":
     sys.exit(drive.main())
