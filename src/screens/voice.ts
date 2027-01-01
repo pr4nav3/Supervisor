@@ -309,7 +309,7 @@ function renderVoiceHelpModal(): string {
         ${modalHead("voice-info-head", "voice-help-title", "Voices", "How voice cloning works", "close-voice-help")}
         <p>Supervisor reminds you with short spoken lines. Record anyone for about twenty seconds and generate their lines once. After that the lines are files on this computer, ready to play.</p>
         <ol class="voice-help-steps">
-          <li><strong>Record a voice.</strong> Download the voice engine, then press + New voice and read the prompt aloud. The starter voices come ready.</li>
+          <li><strong>Record a voice.</strong> Download the voice engine, then press +&nbsp;New voice and read the prompt aloud. The starter voices come ready.</li>
           <li><strong>Pick a personality.</strong> It's what the voice says, from Gentle to Stern, or one you write. Each has lines for when you get distracted, when your phone or watch shows up, and when a round or session ends.</li>
           <li><strong>Generate its lines.</strong> Press Generate under the lines. The first takes about ${FIRST_CLIP_SECONDS} seconds while the voice engine warms up, the rest about ${NEXT_CLIP_SECONDS} seconds each. It needs the voice engine installed and some free memory.</li>
           <li><strong>Select it.</strong> Once its back to work lines are generated, select the voice under Voices.</li>
@@ -378,7 +378,7 @@ function ramLockCopy(): string {
     return "Free memory couldn't be measured. Check again.";
   }
   const peak = system.last_peak_ram_bytes;
-  return peak ? `Plenty right now. Making a line has used up to ${formatBytes(peak)} here.` : `Plenty right now. ${ENGINE_RUNS}`;
+  return peak ? `Plenty right now. Making a line has used up to ${formatBytes(peak)} here.` : "Plenty right now. The voice engine gives it back about two minutes after the last line.";
 }
 
 /** The memory tile and popup follow the live numbers without a full render. */
@@ -1764,7 +1764,7 @@ function machineTooSmall(): boolean {
   return voiceBackend?.system.too_small === true;
 }
 
-const TOO_LITTLE_MEMORY = "This computer has too little memory to generate lines: that takes 8 GB.";
+const TOO_LITTLE_MEMORY = "Generating lines takes 8 GB of memory, more than this computer has.";
 
 export function ramLockMessage(): string {
   if (machineTooSmall()) {

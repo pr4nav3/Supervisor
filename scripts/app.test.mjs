@@ -1669,7 +1669,7 @@ test("the Voice page says when memory can't be read, and when no closing of apps
   assert.match(unread.memory, /Free memory unknown/);
   assert.match(unread.memory, /couldn.+t be measured/);
   assert.doesNotMatch(unread.memory, /Plenty|Enough/);
-  const small = /too little memory to generate lines: that takes 8 GB/;
+  const small = /takes 8 GB of memory, more than this computer has/;
   const little = await popups({ has_enough_ram: false, available_ram_bytes: 3e9, total_ram_bytes: 4e9, too_small: true }, false);
   assert.match(little.engine, small, "said before the download");
   assert.match(little.memory, small);
