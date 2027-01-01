@@ -1,0 +1,113 @@
+# Testing only, never for main. The branch webcam-codecs, copied to trial/, on GitHub's machines.
+name: opencv
+on:
+  push:
+    branches: [test-updater]
+permissions:
+  contents: read
+jobs:
+  # Linux ARM: finds mistakes in the scripts without a Mac. Its OpenCV is known to differ by one grey level.
+  linux:
+    if: contains(github.event.head_commit.message, '[opencv linux]')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: trial
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install -q numpy==2.4.6 opencv-python-headless==4.14.0.94 onnxruntime==1.29.0
+          python -m unittest scripts/test_build_webcam_runtime.py
+          python webcam_worker/download_models.py || true
+          bash ../scripts/codecs/photos.sh /tmp/photos
+      - name: The official package against itself
+        run: |
+          for s in a b; do python -m pip install -q --no-deps --target /tmp/$s opencv-python-headless==4.14.0.94; done
+          time python scripts/compare_opencv.py /tmp/a /tmp/b /tmp/photos/*
+      - name: The build, as far as Linux goes
+        run: |
+          cd scripts && time python - <<'EOF'
+          import subprocess, build_mac_opencv as b
+          try: b.build("4.14.0.94")
+          except subprocess.CalledProcessError as stopped: print("STOPPED:", stopped)
+          (source,) = (b.OPENCV / "work/source").iterdir()
+          b.copy_licences(source, b.OPENCV / "licenses")
+          for text in sorted((b.OPENCV / "licenses").iterdir()): print(text.stat().st_size, text.name)
+          EOF
+  mac:
+    if: contains(github.event.head_commit.message, '[opencv mac]')
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: trial
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Set up, with the public models of 1.0
+        run: |
+          curl -fsSL -o /tmp/v1.zip https://github.com/pr4nav3/Supervisor/releases/download/v1.0/Supervisor-macos-aarch64.zip
+          echo "652fc1d3cee13732c193b30e6586f0c5ca0988acdca33d3e9f9268be054edd16  /tmp/v1.zip" | shasum -a 256 -c
+          mkdir /tmp/v1-zip && ditto -xk /tmp/v1.zip /tmp/v1-zip
+          python -m pip install -q -r webcam_worker/build-requirements.txt onnx==1.22.0
+          python ../scripts/codecs/stand_in_models.py /tmp/v1-zip/Supervisor.app/Contents/Resources/webcam/models
+          bash ../scripts/codecs/photos.sh /tmp/photos
+          python -m unittest scripts/test_build_webcam_runtime.py
+      - name: OpenCV's own package must be refused
+        run: |
+          if python scripts/build_webcam_runtime.py > /tmp/refused.txt 2>&1; then echo "NOT REFUSED"; exit 1; fi
+          grep -A500 'cannot ship' /tmp/refused.txt > /tmp/why.txt; wc -l < /tmp/why.txt; head -12 /tmp/why.txt; tail -4 /tmp/why.txt
+      - name: Our OpenCV, and the worker with it
+        run: |
+          set -o pipefail
+          time python scripts/build_mac_opencv.py 2>&1 | tail -25
+          time python scripts/build_mac_opencv.py 2>&1 | tail -2
+          python scripts/build_webcam_runtime.py 2>&1 | tail -4
+          find build/webcam/licenses build/opencv -type f | sort
+      - name: The same on photos too
+        run: |
+          python -m pip install -q --no-deps --target /tmp/official opencv-python-headless==4.14.0.94 --only-binary :all:
+          python -m pip install -q --no-deps --target /tmp/ours build/opencv/*.whl
+          time python scripts/compare_opencv.py /tmp/official /tmp/ours /tmp/photos/*
+      - name: Look at every file with Apple's tools
+        if: always()
+        run: |
+          cd build/webcam; find . -type f | while read -r f; do file -b "$f" | grep -q Mach-O && echo "$f"; done > /tmp/macho.txt; wc -l < /tmp/macho.txt
+          while read -r f; do otool -L "$f"; done < /tmp/macho.txt | grep -v ':$' | awk '{print $1}' | sort | uniq -c | sort -rn
+          while read -r f; do vtool -show-build "$f" | awk '/minos/{print $2}'; done < /tmp/macho.txt | sort | uniq -c
+          while read -r f; do strings -a "$f" | grep -qE 'libx26[45]|--enable-gpl|GPL version [23]|x26[45] - core' && echo "GPL WORDS IN $f"; done < /tmp/macho.txt; echo looked
+      - name: Sign it with a throwaway certificate
+        if: always()
+        env:
+          SUPERVISOR_KEYCHAIN_PASSWORD: throwaway
+        run: |
+          security authorizationdb write com.apple.trust-settings.user allow || true
+          perl -e 'alarm shift; exec @ARGV' 120 sh scripts/make_mac_dev_cert.sh "Throwaway" 2>&1 | tail -3
+          security unlock-keychain -p throwaway "$HOME/Library/Keychains/supervisor-dev.keychain-db"
+          sh scripts/sign_webcam_runtime.sh Throwaway 2>&1 | tail -5
+          cd build/webcam && for d in cpu gpu; do worker/supervisor-webcam-worker --self-test --device $d --models models; done
+      - name: Without the camera part it must be refused
+        if: always()
+        run: |
+          sed -i '' 's/-DWITH_AVIF=OFF"/-DWITH_AVIF=OFF -DWITH_AVFOUNDATION=OFF"/' scripts/build_mac_opencv.py; grep '^FLAGS' scripts/build_mac_opencv.py
+          mv build/opencv build/opencv-good
+          if python scripts/build_mac_opencv.py > /tmp/nocamera.txt 2>&1; then echo "NOT REFUSED"; exit 1; fi; tail -3 /tmp/nocamera.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: opencv-mac
+          path: |
+            trial/build/webcam/licenses
+            trial/build/opencv-good
+            /tmp/why.txt
+          retention-days: 14

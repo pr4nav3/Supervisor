@@ -1,0 +1,28 @@
+{
+  "name": "supervisor",
+  "description": "The focus app that talks back: a voice you recorded tells you to get back to work.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pr4nav3/Supervisor.git"
+  },
+  "homepage": "https://supervisorfocus.com",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:ui": "vite build",
+    "check": "tsc && vite build && node --experimental-strip-types --test scripts/ui.test.mjs scripts/screens.test.mjs scripts/commands.test.mjs scripts/app.test.mjs scripts/main.test.mjs scripts/timer.test.mjs",
+    "dev:ui": "vite",
+    "bundle:mac-dev": "APPLE_SIGNING_IDENTITY='Supervisor Dev' tauri build --debug --bundles app --config '{\"bundle\":{\"active\":true,\"targets\":[\"app\"],\"macOS\":{\"entitlements\":\"Entitlements.plist\"}}}'"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6",
+    "typescript": "^5",
+    "vite": "^7"
+  }
+}
