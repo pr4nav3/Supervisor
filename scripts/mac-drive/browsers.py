@@ -396,8 +396,8 @@ def page_menu(mac):
 def late_sound(mac):
     """The Session done card waits for its line to sound, and headphones can take seconds to wake. It
     must not come over what the person has started meanwhile, and must come for who waits."""
-    def ended(seconds):
-        """A session ended by hand, whose closing line sounds that much later."""
+    def ended(seconds, *twice):
+        """A session ended by hand, whose closing line sounds that much later. `twice` is the gap of a double click."""
         mac.stop(), mac.start(), mac.skip_first_run()
         drive.bring_forward(mac)
         mac.start_session(goal="before")
@@ -405,7 +405,12 @@ def late_sound(mac):
         mac.js("const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () "
                f"{{ return new Promise((done) => setTimeout(done, {1000 * seconds})).then(() => play.call(this)); }};")
         mac.wait("End session", lambda: mac.text('[data-action="stop"]'), 5)
-        mac.click("stop", "main")
+        mac.js("window.driveCards = []; setInterval(() => { const up = !!document.querySelector('#session-over-title'), had = window.driveCards; "
+               "if (up !== !!had.at(-1)?.[0]) had.push([up, Date.now()]); }, 8);")
+        if twice:
+            mac.click("stop", "main", hold=twice, job="double")
+        else:
+            mac.click("stop", "main")
         mac.wait("the session over", lambda: not mac.session(), 5)
 
     def gone_on(seconds):
@@ -435,6 +440,20 @@ def late_sound(mac):
         mac.wait("the card", lambda: mac.text("#session-over-title"), 8)
         return f"the card came {time.time() - began:.1f} s after the session ended"
 
+    def pressed_twice(seconds, gap):
+        def test():
+            ended(seconds, gap)
+            time.sleep(seconds + 3)
+            went = [["came" if up else "went", at] for up, at in mac.js("return window.driveCards")]
+            if not went:
+                raise Failed("the card never came")
+            if [what for what, at in went] != ["came"]:
+                raise Failed(f"the card came and went, {went[1][1] - went[0][1]} ms later: {went}")
+            return "the card came and stayed"
+        return test
+
+    for seconds, gap in ((0, 0.1), (0, 0.2), (0, 0.35), (2, 0.2)):
+        mac.check(f"End session pressed twice, {gap} s apart, the closing line {seconds} s late: the card stays", pressed_twice(seconds, gap))
     for seconds in (2, 4):
         mac.check(f"the next session begins as typed, with the closing line {seconds} s late", gone_on(seconds), mac.end_session)
     mac.check("the Session done card still comes, late, for who waits", who_waits)
