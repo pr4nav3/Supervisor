@@ -560,6 +560,7 @@ test("Escape on the Quit question answers it, not the popup underneath", async (
 });
 
 test("the timer window hears whether Quit's question is in front", async () => {
+  const session = await import("../src/screens/session.ts");
   const told = [];
   const before = backend["plugin:event|emit"];
   backend["plugin:event|emit"] = ({ event, payload }) => void (event === "quit-question" && told.push(payload));
