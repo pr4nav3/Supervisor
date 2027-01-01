@@ -898,9 +898,10 @@ document.addEventListener("click", (event) => {
 /** Every listener for the markup inside `root`: the whole document after a full rebuild, or one
  *  slot after paintSlot, so a partial redraw is wired exactly like a full one. */
 export function bindEvents(root: ParentNode = document): void {
-  // The closing line's pop-up also goes away on a click outside it.
+  // The closing line's pop-up also goes away on a click outside it, but not on the second half of
+  // the double click on End session that brought it up.
   root.querySelector(".session-over-backdrop")?.addEventListener("click", (event) => {
-    if (event.target === event.currentTarget) {
+    if (event.target === event.currentTarget && (event as MouseEvent).detail < 2) {
       clearLastError();
       setSessionOver(null);
       paintModalLayer();

@@ -791,6 +791,18 @@ test("a microphone that opens after the recording dialog closed is stopped, and 
   assert.deepEqual([voice.recordingOpen, microphone], [false, false]);
 });
 
+test("the second half of a double click on End session leaves the Session done card up", async () => {
+  const session = await import("../src/screens/session.ts");
+  const backdrop = new EventTarget();
+  main.bindEvents({ querySelector: (selector) => (selector === ".session-over-backdrop" ? backdrop : null), querySelectorAll: () => [] });
+  const click = (detail) => backdrop.dispatchEvent(Object.assign(new Event("click"), { detail }));
+  session.setSessionOver({ voice: { name: "Elise", line: "Done.", speaking: false }, session: null });
+  click(2);
+  assert.ok(session.sessionOver);
+  click(1);
+  assert.equal(session.sessionOver, null);
+});
+
 test("Escape closes every popup, one at a time, from the top down", async () => {
   const load = (name) => import(`../src/screens/${name}.ts`);
   const [voice, session, preflight, overlay] = await Promise.all(["voice", "session", "preflight", "overlay"].map(load));
