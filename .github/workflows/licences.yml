@@ -33,6 +33,8 @@ jobs:
           python -c 'from licences import copy_licences; from pathlib import Path; print("WITHOUT A TEXT:", copy_licences(Path("../../out")))'
           cd ../..; find out -type f | wc -l; du -sk out; find out -type f | sort | awk '{print length($0), $0}' | sort -rn | head -3; ls out | tr '\n' ' '
       - if: matrix.worker == 'webcam'
+        run: python -c "import cv2; print(cv2.getBuildInformation())"
+      - if: matrix.worker == 'webcam'
         run: |
           curl -fsSL -o dml.zip https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg
           python -I -c 'import zipfile; z = zipfile.ZipFile("dml.zip"); print([n for n in z.namelist() if "/" not in n]); [z.extract(n, "out/directml") for n in z.namelist() if n.lower().startswith(("license", "thirdparty", "notice"))]'
