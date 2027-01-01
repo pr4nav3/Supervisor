@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import type {
   AppRule, CurrentSession, NudgeVoice, PhraseMoment, PomodoroStatus, RecapApp,
   SessionReport, SessionSummary,
@@ -648,6 +649,7 @@ export async function sessionAction(action: string, source?: HTMLElement): Promi
   }
   if (action === "cancel-quit") {
     clearLastError();
+    void emit("quit-question", false);
     quitConfirmOpen = false;
     paintModalLayer();
     return;

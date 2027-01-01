@@ -140,21 +140,34 @@ for (const looksBetween of [true, false]) {
   });
 }
 
-for (const [card, shown] of [["a reminder's card", onVideos(true)], ["a Round 1 done card", roundOver]]) {
-  test(`${card} makes way for the question Quit asks`, async () => {
-    await look(null);
-    await look(running(7, shown));
-    assert.equal(asked.at(-1), "card");
-    await pushes["quit-requested"]({ event: "quit-requested", id: 0, payload: null });
+const phone = { camera: { phone: true, phone_distracted: true } };
+for (const [card, shown] of [["a reminder's card", onVideos(true)], ["a phone's card", phone], ["a Round 1 done card", roundOver]]) {
+  const push = async (name, payload = null) => {
+    await pushes[name]({ event: name, id: 0, payload });
     await wait(20);
-    assert.equal(asked.at(-1), "timer");
-    // Cancelled: the card stays away until something new brings one.
-    await look(running(7, shown));
-    assert.equal(asked.at(-1), "timer");
-    await look(running(7, { ...onVideos(true), metrics: { focused_seconds: 5, nudges: 1 } }));
-    assert.equal(asked.at(-1), "card");
-  });
+  };
+  for (const up of [true, false]) {
+    test(`${card} ${up ? "makes way" : "waits"} for the question Quit asks, and comes after Cancel`, async () => {
+      await look(null);
+      await look(running(7, up ? shown : {}));
+      assert.equal(asked.at(-1), up ? "card" : "timer");
+      await push("quit-requested");
+      assert.equal(asked.at(-1), "timer");
+      await look(running(7, shown));
+      assert.equal(asked.at(-1), "timer", "over the question");
+      await push("quit-question", false);
+      assert.equal(asked.at(-1), "card");
+    });
+  }
 }
+
+test("a question the session's end took away holds no card back in the next session", async () => {
+  await look(null);
+  await look(running(7));
+  await pushes["quit-requested"]({ event: "quit-requested", id: 0, payload: null });
+  await next(running(8, onVideos(true)));
+  assert.equal(asked.at(-1), "card");
+});
 
 test("a card goes once its distraction is allowed in the main window", async () => {
   const videos = onVideos(true);

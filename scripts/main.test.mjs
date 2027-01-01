@@ -41,6 +41,7 @@ Object.assign(backend, {
   stop_webcam_preview: () => null,
   list_cameras: () => [],
   "plugin:event|listen": () => 0,
+  "plugin:event|emit": () => null,
   window_painted: () => { asksToShow += 1; },
 });
 let asksToShow = 0;
@@ -556,6 +557,28 @@ test("Escape on the Quit question answers it, not the popup underneath", async (
   assert.ok(layer.indexOf("quit-confirm-title") > layer.indexOf("app-edit-title"));
   history.setAppEdit(null);
   session.setQuitConfirmOpen(false);
+});
+
+test("the timer window hears whether Quit's question is in front", async () => {
+  const session = await import("../src/screens/session.ts");
+  const told = [];
+  const before = backend["plugin:event|emit"];
+  backend["plugin:event|emit"] = ({ event, payload }) => void (event === "quit-question" && told.push(payload));
+  try {
+    does("blur");
+    does("focus");
+    assert.deepEqual(told, [], "no question, nothing to say");
+    session.setQuitConfirmOpen(true);
+    does("blur");
+    assert.equal(told.at(-1), false);
+    does("focus");
+    assert.equal(told.at(-1), true);
+    await session.sessionAction("cancel-quit");
+    assert.equal(told.at(-1), false);
+  } finally {
+    backend["plugin:event|emit"] = before;
+    session.setQuitConfirmOpen(false);
+  }
 });
 
 test("a form left open on a Settings page doesn't outlive the page", async () => {
