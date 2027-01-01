@@ -175,7 +175,10 @@ class Fake(drive.Mac):
         if body==drive.WRITE_CLICKS_DOWN: self.mainclicks=[]; return
         if body=='return window.driveClicks' and window=='main': return getattr(self,'mainclicks',[])
         if 'elementFromPoint' in body: return ['DIV','modal-backdrop'] if getattr(self,'over',False) else ['BUTTON','primary']
-        if 'data-tab' in body: return
+        if 'data-tab' in body:
+            if 'close-session-over' in body: self.over=False
+            return
+        if body.startswith('return document.querySelector("[data-action='): return 'Pause' if self.cur else None
         if 'open-preflight' in body and 'getBoundingClientRect' not in body: self.pre=True; return
         if 'driveQuits = 0' in body: self.asks=0; return
         if 'driveQuits' in body: return self.asks

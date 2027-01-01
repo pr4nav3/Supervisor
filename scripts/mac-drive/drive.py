@@ -1154,7 +1154,9 @@ def double_click(mac):
         if place == "the app":
             open_stage(mac)
             return lambda: next(w for w in mac.windows() if w["app"] == "Neutral"), app_got
-        mac.js("document.querySelector('[data-tab=\"session\"]').click()")
+        # What the last check's session left: "Session done." lies over the buttons a person has there.
+        mac.js("document.querySelector('[data-action=\"close-session-over\"]')?.click(); document.querySelector('[data-tab=\"session\"]').click()")
+        mac.wait("the session's buttons in the main window", lambda: mac.text('[data-action="pause"]') and not mac.text("#session-over-title"), 5)
         open_stage(mac, "corner")
         mac.js(WRITE_CLICKS_DOWN)
         return mac.main_window, main_got
