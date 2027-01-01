@@ -304,7 +304,7 @@ def page_menu(mac):
         return test
 
     def menu(place, way="right-click"):
-        window(way, *place)
+        look(way, *place)
         time.sleep(1)
         found = look("menu", mac.pid(), *place).get("items")
         mac.step(f"after a {way}")
@@ -332,14 +332,15 @@ def page_menu(mac):
 
     def pasted():
         half_typed()
-        key(0, "cmd"), key(8, "cmd"), key(124)
+        key(0, "cmd"), key(8, "cmd"), key(7)
+        equal(typed(), "x", "the name typed over")  # a right click selects the word, so Paste replaces it
         place = spot("document.querySelector('#rule-name')")
         look("right-click", *place)
         time.sleep(1)
         items = look("menu", mac.pid(), *place, "Paste")
         time.sleep(1)
         name = typed()
-        if name != "xyzxyz":
+        if name != "xyz":
             look("key", 53)
             raise Failed(f"after Paste in the menu {items} the name is {name!r}")
         return items
