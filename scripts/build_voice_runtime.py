@@ -28,6 +28,11 @@ HIDDEN_IMPORTS = [
 COPY_METADATA = [
     "requests",
 ]
+# Chatterbox needs pykakasi (GPL-3.0-or-later) only to read Japanese, with its multilingual model.
+# This engine has the English one.
+LEFT_OUT = [
+    "pykakasi",
+]
 
 
 def runtime_target() -> str:
@@ -93,6 +98,8 @@ def build_runtime(output: Path) -> None:
         command.extend(["--hidden-import", module])
     for package in COPY_METADATA:
         command.extend(["--copy-metadata", package])
+    for module in LEFT_OUT:
+        command.extend(["--exclude-module", module])
     command.append(str(worker))
 
     subprocess.run(
