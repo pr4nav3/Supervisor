@@ -593,8 +593,9 @@ def quit_in_session():
                 spot = place('[data-action="confirm-quit"]')
                 hidden = uncovered(spot[0], spot[1], spot[3])
                 check("the quit question can be seen while a card is up", not hidden, hidden)
-                click('[data-action="dismiss-distraction"]', timer=True)
-                card_gone()
+                if hidden:
+                    click('[data-action="dismiss-distraction"]', timer=True)
+                    card_gone()
                 time.sleep(0.5)
                 picture("quit-question-after-the-card")
                 end = time.time()
@@ -1186,6 +1187,218 @@ def locked():
     time.sleep(20)
     end = end_from("main")
     report_of(goal, end - at)
+    check("once it is saved in full, nothing says it may be missing from History", not there(".notice-storage"), text(".notice-storage"))
+
+
+@step
+def quit_under_a_card():
+    """Quit asked three times while a card is up, cancelled, and the card that comes after."""
+    begin("Quit under a card")
+    for turn, way in enumerate(["Alt+F4", "the tray's Quit", "the X"]):
+        notepad()
+        if not card(100):
+            check("a card came", False)
+            continue
+        if way == "the tray's Quit":
+            start("--quit")
+        else:
+            bring(window(MAIN))
+            time.sleep(0.3)
+            if way == "Alt+F4":
+                key("alt", "f4")
+            else:
+                left, top, right, _ = rect(window(MAIN))
+                click_at(right - 30, top + 16)
+        asked = wait("the question", lambda: place('[data-action="confirm-quit"]'), 4)
+        time.sleep(0.6)
+        picture(f"quit-asked-{turn}")
+        spot = place('[data-action="confirm-quit"]')
+        check(f"the question can be seen with a card up: {way}", spot and not uncovered(spot[0], spot[1], spot[3]), spot and uncovered(spot[0], spot[1], spot[3]))
+        key("esc")
+        time.sleep(0.6)
+        check(f"cancelled, the session goes on: {way}", current() and not there('[data-action="confirm-quit"]'))
+        if there('[data-action="dismiss-distraction"]', timer=True):
+            click('[data-action="dismiss-distraction"]', timer=True)
+        check(f"the timer is back in its corner: {way}", seen(window(TIMER)) and there(".overlay-actions", timer=True))
+        work()
+        time.sleep(2)
+    end_from("main")
+    report_of("Quit under a card")
+
+
+@step
+def allowed_in_the_main_window():
+    """The chip pressed while its card is up, and pressed again."""
+    begin("Allowed by its chip")
+    for turn in range(2):
+        notepad()
+        if not card(100):
+            check("a card came", False)
+            continue
+        names = js("return [...document.querySelectorAll('.session-rule-chips .rule-chip')].map((c) => c.innerText.toLowerCase())")
+        index = next(i for i, name in enumerate(names) if "notepad" in name)
+        click(f'.session-rule-chips [data-rule-index="{index}"]')
+        gone = card_gone(3)
+        picture(f"chip-pressed-{turn}")
+        check("its card goes when it is allowed in the main window", gone)
+        notepad()
+        check("and doesn't come back while it is allowed", not wait("no card", lambda: there(".overlay-interrupt", timer=True), 20, quiet=True))
+        click(f'.session-rule-chips [data-rule-index="{index}"]')
+        time.sleep(1)
+        log("counted again; a card at once:", there(".overlay-interrupt", timer=True))
+        work()
+        time.sleep(2)
+    notepad()
+    check("counted again, it has its card again", card(100))
+    click('[data-action="dismiss-distraction"]', timer=True)
+    end_from("main")
+    report_of("Allowed by its chip")
+
+
+@step
+def quit_under_a_round():
+    """The same under Round 1 done."""
+    call("start_session", input={"source": "start screen", "goal": "Quit under a round", "duration_minutes": 25, "strictness": "normal", "exceptions": [],
+                                 "pomodoro": {"work_minutes": 5, "break_minutes": 1, "rounds": 2}})
+    work()
+    time.sleep(285)
+    check("Round 1 done shows", card(40, moment=True))
+    bring(window(MAIN))
+    key("alt", "f4")
+    time.sleep(1.5)
+    picture("quit-asked-under-a-round")
+    spot = place('[data-action="confirm-quit"]')
+    check("the question can be seen under Round 1 done", spot and not uncovered(spot[0], spot[1], spot[3]), spot and uncovered(spot[0], spot[1], spot[3]))
+    key("esc")
+    check("Break over still comes", wait("Break over", lambda: "Break over" in text(timer=True), 90))
+    click('[data-action="resume"]', timer=True)
+    time.sleep(1)
+    check("and round 2 starts from it", current()["pomodoro"]["round"] == 2 and current()["status"] == "active")
+    end_from("main")
+
+
+def job_cards():
+    open_app()
+    skip_first_run()
+    strict()
+    add_app("Notepad")
+    quit_under_a_card()
+    allowed_in_the_main_window()
+    quit_under_a_round()
+    time.sleep(1)
+    if there('[data-action="close-session-over"]'):
+        click('[data-action="close-session-over"]')
+    quit_app("cards")
+
+
+def menu_up():
+    u.FindWindowW.restype = w.HWND
+    hwnd = u.FindWindowW("#32768", None)
+    return bool(hwnd and u.IsWindowVisible(hwnd))
+
+
+@step
+def timer_keyboard():
+    """Whether the timer window ever has the keyboard, and what Alt and F10 do there."""
+    begin("The timer's keyboard")
+    time.sleep(1)
+    timer = window(TIMER)
+    log("the timer window's styles:", hex(u.GetWindowLongW(timer, -16) & 0xFFFFFFFF), hex(u.GetWindowLongW(timer, -20) & 0xFFFFFFFF))
+    left, top, right, bottom = rect(timer)
+
+    def try_keys(how):
+        mine = u.GetForegroundWindow() == timer
+        log(f"{how}: in front is", front(), "| the timer has the keyboard:", mine)
+        if mine:
+            for name, press in {"Alt": lambda: key("alt"), "F10": send_f10}.items():
+                press()
+                time.sleep(0.6)
+                still = frozen(4)
+                picture(f"timer-{name}")
+                check(f"{name} with the timer in front leaves the app running ({how})", not still[0] and still[2], still)
+                key("esc")
+                time.sleep(0.5)
+        return mine
+
+    got = []
+    notepad()
+    click_at((left + right) // 2, top + 14)
+    time.sleep(0.5)
+    got.append(("a click on its title bar", try_keys("a click on its title bar")))
+    notepad()
+    click_at((left + right) // 2, top + 60)
+    time.sleep(0.5)
+    got.append(("a click on its page", try_keys("a click on its page")))
+    notepad()
+    click('[data-action="toggle-overlay-more"]', timer=True)
+    time.sleep(0.5)
+    got.append(("a click on More", try_keys("a click on More")))
+    notepad()
+    move((left + right) // 2, top + 14); button(True); time.sleep(0.2)
+    move((left + right) // 2 - 80, top + 60); time.sleep(0.2); button(False); time.sleep(0.5)
+    got.append(("dragged by its title bar", try_keys("dragged by its title bar")))
+    # Alt+Tab, going one further each time, and a picture of what it offers.
+    for steps in range(1, 6):
+        notepad()
+        send(Input(1, Either(key=Key(vk=18)))); time.sleep(0.05)
+        for _ in range(steps):
+            key("tab"); time.sleep(0.15)
+        if steps == 1:
+            time.sleep(0.6)
+            picture("alt-tab-offers")
+        send(Input(1, Either(key=Key(vk=18, flags=2)))); time.sleep(0.8)
+        got.append((f"Alt+Tab {steps}", try_keys(f"Alt+Tab {steps}")))
+    u.SetForegroundWindow(timer)
+    bring(timer)
+    time.sleep(0.5)
+    got.append(("put in front by another program", try_keys("put in front by another program")))
+    log("the timer had the keyboard after:", [how for how, mine in got if mine])
+    end_from("main")
+    report_of("The timer's keyboard")
+
+
+@step
+def window_menu(way):
+    """Alt+Space opened `way`: does the app go on while the menu is open, and after Escape? Does it still work?"""
+    begin(f"Alt+Space {way}")
+    time.sleep(1)
+    for turn in range(2):
+        bring(window(MAIN))
+        time.sleep(0.5)
+        key("alt", "space"); time.sleep(0.7)
+        picture(f"menu-{way}-{turn}")
+        up, still = menu_up(), frozen(4)
+        key("esc"); time.sleep(0.6)
+        after, gone = frozen(4), not menu_up()
+        log(f"RESULT {way} {turn}: menu up {up}; while open (timer still, main still, page answers) {still}; Escape closed it {gone}; after it {after}")
+        if after[0]:
+            key("esc"); time.sleep(0.4)
+    key("alt", "space"); time.sleep(0.6)
+    key("n"); time.sleep(0.8)
+    log(f"RESULT {way}: Alt+Space and N minimises: {bool(u.IsIconic(window(MAIN)))}")
+    bring(window(MAIN)); time.sleep(0.6)
+    key("alt", "space"); time.sleep(0.6)
+    key("x"); time.sleep(0.8)
+    log(f"RESULT {way}: Alt+Space and X makes it full size: {bool(u.IsZoomed(window(MAIN)))}")
+    key("alt", "space"); time.sleep(0.6)
+    picture(f"menu-{way}-full-size")
+    key("r"); time.sleep(0.8)
+    log(f"RESULT {way}: Alt+Space and R brings its size back: {not u.IsZoomed(window(MAIN))}")
+    key("esc")
+    end_from("main")
+    report_of(f"Alt+Space {way}")
+
+
+def job_keys():
+    for way in ("plain", "post", "track", "posttrack", "mouse", "postmouse"):
+        os.environ["SUPERVISOR_ALTSPACE"] = way
+        open_app()
+        if way == "plain":
+            skip_first_run()
+            timer_keyboard()
+        time.sleep(1)
+        window_menu(way)
+        quit_app(way, expect=["alt.space"])
 
 
 def job_locked():
@@ -1310,7 +1523,9 @@ def in_the_browser(go, browser):
     check("Add to distractions adds it once", len([rule for rule in call("get_rules") if rule["value"] == "example.com"]) == 1, call("get_rules")[-3:])
     nudged = current()["metrics"]["nudges"]
     end = end_from("timer")
-    report_of("Read the docs", end - at)
+    docs = report_of("Read the docs", end - at)
+    marked = [event for event in call("get_session_report", id=docs)["events"] if event["kind"] == "marked_distracting"]
+    check("the report says once that example.com was added", len(marked) == 1, marked)
     begin("Edge closed under the card")
     go("reddit.com")
     check("a card", card(50))
