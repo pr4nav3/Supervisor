@@ -570,7 +570,10 @@ export async function playSessionOver(): Promise<void> {
   if (Date.now() < practiceQuietUntil) {
     return;
   }
-  if ((await playMomentLine("sessionover", lastSessionId)) && lastNudgeVoice?.line) {
+  const played = await playMomentLine("sessionover", lastSessionId);
+  // Headphones can take seconds to wake. By then the next session may be on its start screen or
+  // running, and the card would take the typing and the press on Start.
+  if (played && lastNudgeVoice?.line && !preflightOpen && !snapshot?.current) {
     const ended = history[0]?.id === lastSessionId ? history[0] : null;
     sessionOver = { voice: { ...lastNudgeVoice, speaking: !nudgeAudio?.paused }, session: ended };
     paintModalLayer();
