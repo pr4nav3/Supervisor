@@ -11,8 +11,8 @@ on:
         description: Only these scenarios, by name (all of them if empty)
         default: ""
   push:
-    branches: [mac-harness]
-    paths: [src/**, src-tauri/**, scripts/mac-drive/drive.py, scripts/mac-drive/pretend.py, scripts/mac-drive/grant.py, scripts/mac-drive/sign.sh, scripts/mac-drive/look.m, .github/workflows/mac-app.yml]
+    branches: [test-mac-chrome]
+    paths: [src/**, src-tauri/**, scripts/mac-drive/drive.py, scripts/mac-drive/browsers.py, scripts/mac-drive/pretend.py, scripts/mac-drive/grant.py, scripts/mac-drive/sign.sh, scripts/mac-drive/look.m, .github/workflows/mac-app.yml]
 
 permissions:
   contents: read
@@ -40,9 +40,9 @@ jobs:
       matrix:
         include:
           # main
-          - { app: main, commit: 26b080de7aa66e4382a44163337f870a2735921d }
-          # main, and nothing behind a card gets the second click
-          - { app: double, commit: c1cf554ffd02231d39efa76d25a2e0a8dd3e307b }
+          - { app: main, commit: 0600edc135e85fb2a3f08442fbcbc249cedb9255 }
+          # main, and each read of a browser's address says what its calls answered
+          - { app: told, commit: b4f0f247d5d3a6fbaf83075d458f6b6b26814a97 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -87,10 +87,10 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # A double click on the card, before and after its repair; and that single clicks still do all they did.
-          - { os: macos-15, app: main, accessibility: granted, scenarios: double_click }
-          - { os: macos-15, app: double, accessibility: granted, scenarios: double_click card_buttons }
-          - { os: macos-26, app: double, accessibility: granted, scenarios: double_click card_buttons }
+          # Google Chrome and the other browsers a hosted Mac has, and a window pulled by its title bar.
+          - { os: macos-15, app: main, accessibility: granted, scenarios: chrome_only own_warning pulls }
+          - { os: macos-26, app: told, accessibility: granted, scenarios: browsers own_warning pulls }
+          - { os: macos-15, app: main, accessibility: missing, scenarios: notice }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
@@ -106,7 +106,7 @@ jobs:
         run: |
           ditto -x -k "$RUNNER_TEMP/app/Supervisor.zip" "$RUNNER_TEMP/app"
           sh scripts/mac-drive/sign.sh "$RUNNER_TEMP/app/Supervisor.app" src-tauri/Entitlements.plist
-      - run: python3 scripts/mac-drive/drive.py "$RUNNER_TEMP/app/Supervisor.app" "$RUNNER_TEMP/out" ${{ matrix.accessibility }} $SCENARIOS
+      - run: python3 scripts/mac-drive/browsers.py "$RUNNER_TEMP/app/Supervisor.app" "$RUNNER_TEMP/out" ${{ matrix.accessibility }} $SCENARIOS
         env:
           SCENARIOS: ${{ inputs.scenarios || matrix.scenarios }}
       - if: always()
