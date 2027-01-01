@@ -2936,19 +2936,30 @@ def leaves(browser, name, how, act, wanted):
     key("esc"); key("esc")
     key("ctrl", "1")
     time.sleep(1)
-    site(browser, "example.com")
+    key("ctrl", "l")
+    key("ctrl", "a")  # an address left in the bar isn't always selected
+    type_text("https://example.com/")
+    key("delete")
+    key("enter")
+    time.sleep(5)
+    area = rect(browser)
+    click_at(area[0] + 14, area[3] - 60)
     time.sleep(2)
     bring(browser)
     key("ctrl", "l")
     type_text("youtub")
     time.sleep(3)
-    for _ in range(11):
-        if "youtube.com" in str(bar_says(browser, name).get("bar")):
+    for _ in range(14):  # past what the browser fills in by itself, onto a line of the list
+        state = bar_says(browser, name)
+        if "youtube.com" in str(state.get("bar")) and (name == "chrome" or not state.get("bar has the keyboard")):
             break
         key("down")
         time.sleep(0.8)
     time.sleep(2)
-    on_it = [bar_says(browser, name).get("bar"), place_now()[0]]
+    state = bar_says(browser, name)
+    log(f"  before {how}:", json.dumps(state, ensure_ascii=False))
+    check(f"{name}: the keyboard is on a line of the list before {how}", name == "chrome" or (not state.get("bar has the keyboard") and state.get("the keyboard is on", [0])[0] == 50007), state)
+    on_it = [state.get("bar"), place_now()[0]]
     check(f"{name}: example.com while on the suggestion, before {how}", "youtube.com" in str(on_it[0]) and "example.com" in str(on_it[1]), on_it)
     began = time.time()
     act()
@@ -2975,7 +2986,6 @@ def stick(name):
         page()
     leaves(browser, name, "Enter", lambda: key("enter"), "youtube")
     leaves(browser, name, "Escape", leave_with_escape, "example.com")
-    leaves(browser, name, "a click into the page", page, "example.com")
     leaves(browser, name, "the other tab", lambda: key("ctrl", "2"), "reddit")
     def another_window():
         key("ctrl", "n")
@@ -2986,6 +2996,8 @@ def stick(name):
     leaves(browser, name, "another window", another_window, "reddit")
     key("alt", "f4")
     time.sleep(2)
+    # The browser keeps the address in its bar after this click, and the app goes by the bar, before the repair too.
+    leaves(browser, name, "a click into the page, the address left in the bar", page, "youtube")
     serve()
     site(browser, "localhost:8123/heavy.html")
     time.sleep(10)
