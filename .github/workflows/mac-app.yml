@@ -113,6 +113,7 @@ jobs:
             ${{ runner.temp }}/out
             !${{ runner.temp }}/out/look
             !${{ runner.temp }}/out/Neutral.app
+            !${{ runner.temp }}/out/Other.app
           retention-days: 14
 
   build-intel:

@@ -12,7 +12,7 @@ SCREEN=(1024,768)
 class Fake(drive.Mac):
     def __init__(self, out, granted, faults=()):
         drive.App.__init__(self, out); self.granted=granted; self.row=granted; self.f=set(faults)
-        self.look_tool='look'; self.app=drive.Path('/x/Supervisor.app'); self.stage_app=drive.Path('/x/Neutral.app')
+        self.look_tool='look'; self.app=drive.Path('/x/Supervisor.app'); self.stage_app=drive.Path('/x/Neutral.app'); self.other_app=drive.Path('/x/Other.app'); self.other=False; self.want=''
         self.running=False; self.unhid=False; self.cur=None; self.frontapp='Finder'; self.since=0; self.site=None; self.rules=[]
         self.dismissed=False; self.quitask=False; self.first=True; self.hidden=False; self.washidden=False; self.minimized=False; self.timeroff=False; self.db=[]; self.asleep=False; self.locked=False; self.full=False; self.typed=drive.Path(out)/'typed.txt'; self.focused=0; self.tick=0
         self.secs={}; self.reports=[]; self.desk=False; self.aside=False; self.tray=False; self.page=0; self.at=[0,0]; self.chrome=False; self.windowless=None; self.began=clock[0]; self.present,self.attended=True,0; self.lastinput=clock[0]-900; self.notice=not granted
@@ -76,6 +76,7 @@ class Fake(drive.Mac):
             if 'unhides' in self.f and self.hidden and self.carded(): self.hidden=False
             if self.running and not self.hidden and (not self.full or 'fakefull' in self.f): out.append(mk(7,'Supervisor',50,30,920,788,0))
             if self.desk or (self.frontapp=='Neutral' and self.windowless is None) or (self.full and self.frontapp in ('Safari','Google Chrome','TextEdit')): out.insert(0 if ('covered' in self.f and self.full) or ('buried' in self.f and not self.full) else len(out), mk(9,'Neutral' if self.desk else self.frontapp,(0 if not (self.desk and self.aside) else 900)+getattr(self,'sat',[0,0])[0],0+getattr(self,'sat',[0,0])[1],*((1024,768) if self.full else (760,480)),0))
+            if self.other: out.append(mk(13,'Other',80,140,760,508,0))
             if self.frontapp=='Safari' and not self.full: out.append(mk(10,'Safari',100,40,800,600,0))
             if self.chrome or (self.frontapp=='Google Chrome' and not self.full): out.append(mk(11,'Google Chrome',0,0,800,600,0))
             if not (self.full and 'fakefull' not in self.f): out.append(mk(1,'Window Server',0,0,1024,30,24)); out[-1]['title']='Menubar'
@@ -120,8 +121,10 @@ class Fake(drive.Mac):
                 if 'doublepauses' in self.f: self.cur['status']='paused'
                 if 'doublefront' in self.f: self.frontapp='Supervisor'
             return
-        if w[0]=='click' and w[2]>700:
-            if not ('clickstays' in self.f and self.carded()): self.go('Supervisor'); self.raised=True
+        if w[0]=='active': return dict(active=self.frontapp=='Supervisor')
+        if w[0]=='click' and self.want is None and w[1:]==(790,608): self.go('Other'); return
+        if w[0]=='click' and (self.quitask or self.want is None):
+            if w[2]!=260 and not ('clickstays' in self.f and self.carded()): self.go('Supervisor'); self.raised=True
             return
         if w[0]=='click' and w[1:]==(40,300): self.frontapp='Finder'; self.desk=True; return
         if w[0]=='click':
@@ -184,7 +187,7 @@ class Fake(drive.Mac):
     def js(self, body, window='main', timeout=15):
         self.upd(); clock[0]+=0.2
         if not self.running: raise drive.Failed('no app')
-        if body==drive.WRITE_CLICKS_DOWN: self.mainclicks=[]; return
+        if body==drive.WRITE_CLICKS_DOWN: self.mainclicks=[]; self.want=None; return
         if body=='return window.driveClicks' and window=='main': return getattr(self,'mainclicks',[])
         if 'elementFromPoint' in body: return ['DIV','modal-backdrop'] if getattr(self,'over',False) else ['BUTTON','primary']
         if 'data-tab' in body:
@@ -270,7 +273,8 @@ def run_cmd(cmd,**k):
     elif c==['open','-a','Safari']: m.go('Safari'); m.site='start'
     elif c==['open',str(m.stage_app)]: m.go('Neutral')
     elif c[0]=='open':
-        if 'Neutral' in c: m.go('Neutral')
+        if 'Other window' in c: m.other=True; m.go('Other')
+        elif 'Neutral' in c: m.go('Neutral')
         elif 'trusted-watch' in c: i=c.index('trusted-watch'); want=c[i+3]=='1'; drive.Path(c[i+1]).write_text(json.dumps(dict(accessibility=want if 'sysgrant' not in m.f else not want,seconds=2)))
         elif 'Neutral.app' in c[-1] or any('Neutral.app' in x for x in c): m.go('Neutral'); m.full='full' in c and 'nostagefull' not in m.f
         elif 'TextEdit' in c: m.go('TextEdit'); m.full=False
@@ -278,6 +282,7 @@ def run_cmd(cmd,**k):
         else: m.go('Supervisor'); m.hidden=False
     elif c[0]=='pkill' and c[1]=='-f': pass
     elif c[0]=='pkill':
+        if c[2]=='Other': m.other=False
         if m.frontapp==c[2]: m.go('Finder'); m.full=False
     elif c[0]=='osascript': m.quit_(ask='dockquits' not in m.f, twice='docktwice' in m.f)
     elif c[0]=='pmset': m.asleep=True
@@ -321,7 +326,7 @@ for g in (True,False):
     if g: whole=[r['check'] for r in res]
 halves=[go(True,names=names) for names in drive.HALVES.values()]; ok=all(code==0 for code,_ in halves) and [r['check'] for _,res in halves for r in res]==whole; bad+=not ok; print('ok ' if ok else 'BAD','two halves are the whole',[len(res) for _,res in halves])
 for g,fault,expect in [(1,'nosize','card'),(1,'nosize','timer is on screen'),(1,'offscreen','timer is on screen'),(1,'covered','full-screen'),(1,'notoverfull','full-screen'),(1,'nocard','card over an app'),(1,'slowlaunch','once its page'),
-  (1,'stealskeys','typing'),(1,'deadclick','real click'),(1,'clickstays','with a card up, brings it forward'),(1,'cardcovers',"ends under Quit's open question"),(1,'heldback','left behind another app holds no card'),(1,'staysup','by the Dock, the card steps aside'),(1,'staysup','by a click on its window'),(1,'cardlost','after Cancel'),(1,'cardstays','with a card up puts the question'),(1,'questionunder','with a card up puts the question'),(1,'doublethrough','presses nothing in the app behind the card'),(1,'doublemain','presses nothing in our main window behind the card'),(1,'doublepauses','presses nothing in our main window'),(1,'doublefront','presses nothing in our main window'),(1,'blindstage','on the app itself is seen twice'),(1,'blindmain','on our main window itself is seen twice'),(1,'trayquits',"tray's Quit"),(1,'dockquits',"Dock's Quit, sent as its event, asks"),(1,'docktwice','one quit event asks to quit once'),(1,'cmdw','Cmd-W'),(1,'losesspans','killed'),(1,'twocopies','second copy'),(1,'countslocked','locked screen'),(1,'countslocked','sleeping'),
+  (1,'stealskeys','typing'),(1,'deadclick','real click'),(1,'clickstays','with a card never touched, a click on the main window'),(1,'cardcovers',"ends under Quit's open question"),(1,'heldback','left behind another app holds no card'),(1,'staysup','by the Dock, the card steps aside'),(1,'staysup','by a click on its window'),(1,'cardlost','after Cancel'),(1,'cardstays','with a card up puts the question'),(1,'questionunder','with a card up puts the question'),(1,'doublethrough','presses nothing in the app behind the card'),(1,'doublemain','presses nothing in our main window behind the card'),(1,'doublepauses','presses nothing in our main window'),(1,'doublefront','presses nothing in our main window'),(1,'blindstage','on the app itself is seen twice'),(1,'blindmain','on our main window itself is seen twice'),(1,'trayquits',"tray's Quit"),(1,'dockquits',"Dock's Quit, sent as its event, asks"),(1,'docktwice','one quit event asks to quit once'),(1,'cmdw','Cmd-W'),(1,'losesspans','killed'),(1,'twocopies','second copy'),(1,'countslocked','locked screen'),(1,'countslocked','sleeping'),
   (1,'timerstays','timer goes'),(1,'buried','without taking the keyboard'),(1,'grabs','without taking the keyboard'),(1,'ghost','window was closed'),(1,'ghost','window was minimized'),(1,'desktoplost','still in view'),(1,'flicker','from app to app'),(1,'asksfinder','ask about Finder'),(1,'unhides','main window hidden'),(1,'unhides','out of sight again'),(1,'timerout','timer hides with'),(1,'timerout','out of sight again'),(1,'timerlost','comes back with'),(1,'timerback','no timer comes back'),(1,'restartlost','a session started at once'),(1,'switchlost2','turned off and on'),(1,'heldlost','held over a reminder'),(1,'noax','VoiceOver can press'),(1,'notab','the keyboard can go to'),(1,'traytwice',"tray's Quit asks to quit once"),(1,'raisesmain','still in front after Back to my task, 1'),(1,'raisesmain','Allow once with the main window minimized brings nothing else up, 1'),(1,'raisesmain','Back to my task with their app in full screen'),(1,'stuckbox','a real click works in the main window'),(1,'blindstart','a real click works in the main window'),(1,'latespace','the card comes along'),(1,'latespace','the timer comes along'),(1,'escnothing','with Supervisor in use'),(1,'blinks','card that grows'),(1,'nogrow','card that grows'),(1,'blindwatch','seen to go'),(1,'emptybar','bar shows'),(1,'deafpage','with Supervisor in use'),(1,'deadtimer','with another app in use'),(1,'clickactivates','with another app in use'),(1,'nocycle','the keyboard can go to'),(1,'nocycle','the keyboard comes to the card 2 s after Supervisor is in front, 12'),(1,'notab','the keyboard comes to the card as soon as'),(1,'alwayskey','stays with the main window without'),(1,'notoverfull','over full-screen Safari, 1'),(1,'nodrag','moved by its title bar'),(1,'sleepmoves','keeps its place'),(1,'crashquit','no crash report'),(1,'silentcrash','a crash does leave'),(1,'fourth','still in front after Allow once, 2 of 4'),(1,'desktoplost','with Finder in front'),(1,'stuckpage','walked through'),(1,'twice','asks to quit once'),(1,'lostlist','counts the distractions'),(0,'lostlist','missing permission is still said'),(1,'clickactivates','still in front'),(1,'flash','corner window first'),(1,'stuckgrant','taken away'),(0,'stuckgrant','given during'),(1,'noinput','stand in for a person'),(1,'notoverfull','full-screen Safari'),(0,'leaky','no permission, no site'),(0,'blindlabel','over a website the timer'),(0,'alwaysblind','over another app it says On task'),(0,'alwaysblind','with the permission given the timer'),(0,'countsblind','counts all of it as work'),(0,'nonotice','says why'),(0,'wrongaccess','Accessibility is')]:
     code,res=go(bool(g),*fault.split('+')); red=[r['check'] for r in res if r['verdict']=='failed']; br=[(r['check'],str(r['detail'])[-300:]) for r in res if r['verdict']=='broken']
     ok=code==1 and any(expect in c for c in red) and all('not tested' in d for _,d in br)

@@ -392,6 +392,7 @@ int main(int argc, const char **argv) {
         if ([job isEqual:@"windows"]) say(windows([args containsObject:@"all"]));
         else if ([job isEqual:@"desktop"]) say(desktop());
         else if ([job isEqual:@"front"]) say(front());
+        else if ([job isEqual:@"active"] && argc > 2) say(@{@"active": @([NSRunningApplication runningApplicationWithProcessIdentifier:args[2].intValue].active)});
         else if ([job isEqual:@"session"]) say(session());
         else if ([job isEqual:@"screens"]) say(screens());
         else if ([job isEqual:@"idle"]) say(@{@"seconds": @(CGEventSourceSecondsSinceLastEventType(

@@ -240,17 +240,18 @@ class Mac(App):
             ["clang", "-O", "-fobjc-arc", "-framework", "Cocoa", "-framework", "ApplicationServices",
              "-o", str(self.look_tool), str(HERE / "look.m")], check=True)
         # A neutral app of our own, so a full-screen window is one we control.
-        self.stage_app = self.out / "Neutral.app"
+        self.stage_app, self.other_app = self.out / "Neutral.app", self.out / "Other.app"
         self.typed = self.out / "typed.txt"
-        inside = self.stage_app / "Contents/MacOS"
-        inside.mkdir(parents=True, exist_ok=True)
-        (inside / "Neutral").write_bytes(self.look_tool.read_bytes())
-        (inside / "Neutral").chmod(0o755)
-        for key, value in {"CFBundleIdentifier": "test.macdrive.neutral", "CFBundleExecutable": "Neutral",
-                           "CFBundleName": "Neutral", "CFBundlePackageType": "APPL"}.items():
-            subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Add :{key} string {value}",
-                            str(self.stage_app / "Contents/Info.plist")], check=True, capture_output=True)
-        subprocess.run(["codesign", "--force", "--sign", "-", str(self.stage_app)], check=True, capture_output=True)
+        for bundle in (self.stage_app, self.other_app):
+            name, inside = bundle.stem, bundle / "Contents/MacOS"
+            inside.mkdir(parents=True, exist_ok=True)
+            (inside / name).write_bytes(self.look_tool.read_bytes())
+            (inside / name).chmod(0o755)
+            for key, value in {"CFBundleIdentifier": f"test.macdrive.{name.lower()}", "CFBundleExecutable": name,
+                               "CFBundleName": name, "CFBundlePackageType": "APPL"}.items():
+                subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Add :{key} string {value}",
+                                str(bundle / "Contents/Info.plist")], check=True, capture_output=True)
+            subprocess.run(["codesign", "--force", "--sign", "-", str(bundle)], check=True, capture_output=True)
 
     # Reading and touching the machine
     def look(self, *words):
@@ -1946,34 +1947,67 @@ def bring_forward(mac):
 
 def main_clicked(mac):
     """A click on our main window brings it to the front, as with any app. With a card up it did not,
-    once: here with and without a card, in the window's middle and at its edge, where the card,
-    a round's or a distraction's, leaves it bare."""
-    def clicked(place, carded):
+    once. So: without a card, with one never touched and with one clicked before; and the same
+    click on another app's window behind, which says whether it is the click."""
+    def known():
+        return {"in front": mac.front(), "our app is active": mac.look("active", mac.pid())["active"],
+                "has the keyboard": [page for page in ("main", "overlay") if mac.js("return document.hasFocus()", page)]}
+
+    def comes(name, at):
+        """What is in front for 4 s after a click there."""
+        mac.look("click", *at)
+        until, front = time.time() + 4, []
+        while time.time() < until:
+            front.append(mac.front())
+            time.sleep(0.5)
+        return name in front, front
+
+    def set_up(card):
+        mac.start_session(*([STAGE] if card else []))
+        open_stage(mac, "corner")
+        if card:
+            up = card_up(mac, "Neutral")["window"]
+            if card == "a card clicked before":
+                mac.js(WRITE_CLICKS_DOWN, "overlay")
+                mac.look("click", up["x"] + up["w"] / 2, up["y"] + 60)
+        time.sleep(3)  # no click before this one is near enough to make it a double click
+
+    def clicked(card, place):
         def test():
-            mac.start_session(*([STAGE] if carded else []))
-            open_stage(mac, "corner")
-            if carded:
-                card_up(mac, "Neutral")
-            time.sleep(3)
+            set_up(card)
             window = mac.main_window()
+            x, y = {"its lower right": (window["w"] - 60, window["h"] - 20), "its lower middle": (window["w"] / 2, window["h"] - 60),
+                    "its title bar": (window["w"] / 2 - 120, 12)}[place]
+            at = window["x"] + x, window["y"] + y
             mac.js(WRITE_CLICKS_DOWN)
-            x, y = {"its lower right": (window["w"] - 60, window["h"] - 20), "its lower middle": (window["w"] / 2, window["h"] - 60)}[place]
-            mac.look("click", window["x"] + x, window["y"] + y)
-            until, front = time.time() + 5, []
-            while time.time() < until:
-                front.append(mac.front())
-                time.sleep(0.5)
-            seen = {"in front": front, "our page got": mac.js("return window.driveClicks"), "windows": [(w["app"], w["w"]) for w in mac.windows()]}
-            if "Supervisor" not in front:
-                raise Failed(f"Supervisor did not come to the front: {seen}")
-            return seen
+            seen = {"before": known()}
+            came, seen["in front after"] = comes("Supervisor", at)
+            seen.update({"after": known(), "our page got": mac.js("return window.driveClicks")})
+            if came:
+                return seen
+            seen["a second click brings it"] = comes("Supervisor", at)[0]
+            raise Failed(f"Supervisor did not come to the front: {seen}")
         return test
 
-    for turn in (1, 2):
-        for carded in (False, True):
-            for place in ("its lower right", "its lower middle"):
-                mac.check(f"a click on the main window, at {place}, {'with' if carded else 'without'} a card up, brings it forward, {turn} of 2",
-                          clicked(place, carded), lambda: (mac.end_session(), close("Neutral")))
+    def other_app():
+        subprocess.run(["open", str(mac.other_app), "--args", "stage", "Other window", "900"], check=True, timeout=30)
+        mac.wait("the other app's window", lambda: any(w["app"] == "Other" for w in mac.windows()), 30)
+        set_up("a card never touched")
+        window = next(w for w in mac.windows() if w["app"] == "Other")
+        seen = {"before": known()}
+        came, seen["in front after"] = comes("Other", (window["x"] + window["w"] - 50, window["y"] + window["h"] - 40))
+        if not came:
+            raise Failed(f"Other did not come to the front either, so it is the click: {seen}")
+        return seen
+
+    def tidy():
+        mac.end_session()
+        close("Neutral", "Other")
+
+    for card in ("no card", "a card never touched", "a card clicked before"):
+        for place in ("its lower right", "its lower middle", "its title bar"):
+            mac.check(f"with {card}, a click on the main window at {place} brings it forward", clicked(None if card == "no card" else card, place), tidy)
+    mac.check("with a card never touched, a click on another app's window behind brings that forward", other_app, tidy)
 
 
 def question_in_view(mac):
