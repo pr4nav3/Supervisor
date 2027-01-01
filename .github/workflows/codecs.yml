@@ -72,7 +72,7 @@ jobs:
           retention-days: 30
   # main's worker frozen as the release does it, with OpenCV's own package and with a way out.
   frozen:
-    if: contains(github.event.head_commit.message, '[try frozen')
+    if: contains(github.event.head_commit.message, '[try frozen]')
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -101,23 +101,25 @@ jobs:
           bash scripts/codecs/trial.sh official out app/webcam_worker/models /tmp/shots/astronaut.png /tmp/shots/coffee.png
           bash scripts/codecs/gone.sh /tmp/official 'libx26[45]' | tee -a out/official.txt
           bash scripts/codecs/gone.sh /tmp/official 'lib(av[cdfu]|sw|x26|postproc)' | tee -a out/official.txt
-      - name: Stand-ins for FFmpeg
-        if: contains(github.event.head_commit.message, 'stand-ins')
+      - name: FFmpeg without the GPL parts, under OpenCV's own package
+        if: always()
         run: |
-          mkdir -p /tmp/c && python scripts/codecs/stand_ins.py /tmp/c | tee out/stand-ins-made.txt
-          bash scripts/codecs/trial.sh stand-ins out app/webcam_worker/models /tmp/shots/astronaut.png /tmp/shots/coffee.png
-          python scripts/codecs/same_numbers.py compare out/official.npz out/stand-ins.npz | tee -a out/stand-ins.txt
+          set -o pipefail; date
+          bash scripts/codecs/ffmpeg_lgpl.sh /tmp/ffmpeg 2>&1 | tee out/lgpl-made.txt; date
+          python scripts/codecs/swap_ffmpeg.py /tmp/ffmpeg/lib | tee -a out/lgpl-made.txt
+          bash scripts/codecs/trial.sh lgpl out app/webcam_worker/models /tmp/shots/astronaut.png /tmp/shots/coffee.png
+          python scripts/codecs/same_numbers.py compare out/official.npz out/lgpl.npz | tee -a out/lgpl.txt
       - name: Our own build
-        if: contains(github.event.head_commit.message, 'own')
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "$(cat scripts/codecs/wheel-run.txt)" -R "$GITHUB_REPOSITORY" -n opencv-wheel -D /tmp/wheel
+          gh run download 53157637108 -R "$GITHUB_REPOSITORY" -n opencv-wheel -D /tmp/wheel
           python -m pip install -q --no-deps --force-reinstall /tmp/wheel/*.whl
           bash scripts/codecs/trial.sh own out app/webcam_worker/models /tmp/shots/astronaut.png /tmp/shots/coffee.png
           python scripts/codecs/same_numbers.py compare out/official.npz out/own.npz | tee -a out/own.txt
           diff out/official-opencv.txt out/own-opencv.txt | tee out/own-opencv-diff.txt | head -60
-      - run: rm -f out/*.npz
+      - run: rm -f out/*.npz; mkdir -p out/ffmpeg-lgpl; cp -P /tmp/ffmpeg/lib/*.dylib /tmp/ffmpeg/ffmpeg-7.1.1/COPYING.LGPLv2.1 out/ffmpeg-lgpl/
         if: always()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
