@@ -4,7 +4,7 @@ The focus app that talks back. Start a session, and when you open a distraction 
 
 Everything runs on your computer. No account, no servers, nothing uploaded. Download it at [supervisorfocus.com](https://supervisorfocus.com). Free, for macOS and Windows.
 
-The Windows installer is not signed, so Windows shows "Windows protected your PC" when you open it; click "More info", then "Run anyway". Uninstalling leaves your data: on Windows, sessions in `%APPDATA%\app.supervisor.desktop` and voices with the voice engine (about 2.7 GB) in `%LOCALAPPDATA%\app.supervisor.desktop`; on the Mac, all of it in `~/Library/Application Support/app.supervisor.desktop`; unless you tick "Delete the application data" in the uninstaller.
+The Windows installer is not signed, so Windows shows "Windows protected your PC" when you open it; click "More info", then "Run anyway". Uninstalling leaves your data: on Windows, sessions in `%APPDATA%\app.supervisor.desktop` and voices with the voice engine (about 2.7 GB) in `%LOCALAPPDATA%\app.supervisor.desktop`, unless you tick "Delete the application data" in the uninstaller. A Mac has no uninstaller: move the app to the Trash, and delete `~/Library/Application Support/app.supervisor.desktop` too if you want your data gone.
 
 ## How it works
 
@@ -15,7 +15,7 @@ The Windows installer is not signed, so Windows shows "Windows protected your PC
 
 ## Privacy
 
-Nothing leaves your computer. There is no account, no analytics, no crash reporting and no remote font. The only network calls the app makes are for updates: downloading the voice engine the first time you turn voices on, and a once-a-day check for a newer voice engine and a newer Supervisor. A new Supervisor installs only when you click Update. Voice generation and phone detection run as local processes on your machine.
+Nothing leaves your computer. There is no account, no analytics, no crash reporting and no remote font. The only network calls the app makes are for updates: downloading the voice engine when you click Download voice engine, and a once-a-day check for a newer voice engine and a newer Supervisor. A newer voice engine downloads by itself; a new Supervisor installs only when you click Update. Voice generation and phone detection run as local processes on your machine.
 
 ## Repo layout
 
@@ -38,14 +38,14 @@ npm ci
 npm run dev
 ```
 
-On a Mac, `npm run dev` hands the Accessibility and Camera grants to the terminal, not the app. Run `sh scripts/make_mac_dev_cert.sh` once, then `npm run bundle:mac-dev` and `open src-tauri/target/debug/bundle/macos/Supervisor.app`.
+On a Mac, `npm run dev` hands the Accessibility and Camera grants to the terminal, not the app. Run `SUPERVISOR_KEYCHAIN_PASSWORD=... sh scripts/make_mac_dev_cert.sh` once, with a password you choose, then `security unlock-keychain supervisor-dev.keychain-db`, `npm run bundle:mac-dev` and `open src-tauri/target/debug/bundle/macos/Supervisor.app`.
 
 `npm run check` type-checks and builds the UI and runs the UI tests in `scripts/ui.test.mjs`. `cargo test` in `src-tauri/` runs the Rust tests. CI runs both on macOS and Windows on every push, plus the Python tests of the two workers' scripts; on macOS it also bundles the app and lays out every screen in WebKit with `scripts/mac-ui-check/check.sh`.
 
 The two workers need their own Python environments and model files, which are not in git. Without them the app still runs; it just can't generate lines or watch the webcam.
 
 - Voice: `voice_worker/requirements.txt` into a Python 3.11 environment, plus the voice engine's model files. `scripts/build_voice_runtime.py` builds the runtime zip the app downloads.
-- Webcam (Python 3.12): `webcam_worker/README.md` has the five commands, including fetching the model. `scripts/build_webcam_runtime.py` builds it into `build/webcam/`, which the installer bundles.
+- Webcam (Python 3.12): `webcam_worker/README.md` has the five commands, and how to get the two phone models, which they don't fetch. `scripts/build_webcam_runtime.py` builds it into `build/webcam/`, which the installer bundles.
 
 ## Contributing
 
