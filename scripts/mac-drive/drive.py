@@ -1883,8 +1883,14 @@ def quitting(mac):
         mac.look("key", 125)  # down, to its only item
         mac.look("key", 36)  # return
 
+    def by_event():
+        # What the Dock's Quit sends. The Dock's own menu is not opened here. Its answer doesn't
+        # count: an app that does quit can be gone before it gives one.
+        subprocess.run(["osascript", "-e", f'tell application id "{IDENTIFIER}" to quit'], capture_output=True, timeout=30)
+
     ways = {
         "the tray's Quit": by_tray,
+        "the Dock's Quit, sent as its event,": by_event,
         "Cmd-Q": lambda: by_key(12),
         "the red button": by_red_button,
         "Cmd-W": lambda: by_key(13),
@@ -1898,7 +1904,7 @@ def quitting(mac):
             mac.start_session()
 
     # Audit B85.
-    for name, ask in (("Cmd-Q", lambda: by_key(12)), ("press of the tray's Quit", by_tray)):
+    for name, ask in (("Cmd-Q", lambda: by_key(12)), ("press of the tray's Quit", by_tray), ("quit event", by_event)):
         def once():
             times = quits_asked(mac, ask)
             mac.press("cancel-quit")
@@ -1922,15 +1928,13 @@ def quitting(mac):
     if not mac.pid():
         mac.start()
 
-    mac.start_session()
-    time.sleep(5)
-    subprocess.run(["osascript", "-e", f'tell application id "{IDENTIFIER}" to quit'], capture_output=True, timeout=30)
-    time.sleep(4)
-    alive = mac.pid() is not None
-    mac.note("the Dock's Quit during a session (known: does not ask)", {"still running": alive} if alive else mac.last_session())
-    if not alive:
+    def event_without_a_session():
+        by_event()
+        mac.gone(10)
+        return "exited"
+    mac.check("the Dock's Quit, sent as its event, with no session quits at once", event_without_a_session)
+    if not mac.pid():
         mac.start()
-    mac.end_session()
 
 
 def recovery(mac):
