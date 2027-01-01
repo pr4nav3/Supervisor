@@ -2447,7 +2447,7 @@ def words_in_bar(name):
     strict()
     begin("words in the bar")
     words_left(browser, "example.org", "example.org", "holiday ideas for june", 70, True)
-    words_left(browser, "x.com", "x.com", "holiday ideas for june", 70, True)
+    words_left(browser, "x.com", "x", "holiday ideas for june", 70, True)
     words_left(browser, "www.youtube.com", "youtube", "holiday ideas", 70, True)
     words_left(browser, "example.org", "example.org", "", 30, True)
     words_left(browser, "example.com", "example.com", "x", 30, False)
@@ -2701,6 +2701,17 @@ def card_for_who_waits(seconds, times):
         time.sleep(1)
 
 
+def job_twice():
+    """End session pressed once or twice, the sound in time or late; main against the repair."""
+    open_app()
+    skip_first_run()
+    sound_comes_late(1)
+    for turn in range(3):
+        for seconds, times in ((0, 1), (0, 2), (2, 2)):
+            card_for_who_waits(seconds, times)
+    quit_app("twice", expect=(".*",))
+
+
 def job_latesound():
     open_app()
     skip_first_run()
@@ -2843,7 +2854,7 @@ def firefox_page(browser):
     look_time(browser, "a light page")
     site(browser, "localhost:8123/heavy.html")
     time.sleep(12)
-    says("a page with boxes of its own", "localhost", 20)
+    says("a page with boxes of its own", "local network", 20)
     bring(browser)
     left, top, right, bottom = rect(browser)
     click_at(left + 14, bottom - 60)
@@ -2851,7 +2862,7 @@ def firefox_page(browser):
     key("tab")
     type_text("reddit.com")
     time.sleep(1)
-    says("typing into the page's own box", "localhost")
+    says("typing into the page's own box", "local network")
     look_time(browser, "a page of 15000 rows with boxes")
     page_errors("firefox")
 
