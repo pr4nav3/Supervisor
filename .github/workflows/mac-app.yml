@@ -35,14 +35,12 @@ jobs:
       - run: python3 scripts/mac-drive/pretend.py
 
   build-apple:
-    # Intel only: that is where the keyboard did not seem to reach the card.
-    if: false
     needs: pretend
     strategy:
       matrix:
         include:
-          # main with the timer that always comes with a session
-          - { app: main, commit: e4261e8265447813d80c60d0e259e4c771747d55 }
+          # main
+          - { app: main, commit: 26b080de7aa66e4382a44163337f870a2735921d }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -87,9 +85,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # A session started at once, the timer off and on, and two apps in full screen.
-          - { os: macos-26, app: main, accessibility: granted, scenarios: quick_restart timer_switch comes_along }
-          - { os: macos-15, app: main, accessibility: granted, scenarios: quick_restart timer_switch comes_along }
+          # Quit from the Dock, and a double click on the card: new, so tried before the long pass.
+          - { os: macos-15, app: main, accessibility: granted, scenarios: quitting double_click }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
@@ -119,6 +116,7 @@ jobs:
           retention-days: 14
 
   build-intel:
+    if: false
     needs: pretend
     strategy:
       max-parallel: 1
