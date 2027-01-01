@@ -2302,10 +2302,275 @@ def job_checkmain(): gpu("main", "check")
 def job_checkbranch(): gpu("branch", "check")
 
 
+# --- three repairs the release note names, main against 1.0 -----------------------------------
+BROWSERS = {"edge": (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "Edge"),
+            "chrome": (r"C:\Program Files\Google\Chrome\Application\chrome.exe", "Chrome"),
+            "firefox": (r"C:\Program Files\Mozilla Firefox\firefox.exe", "Firefox")}
+
+
+def browser_at(name, *addresses):
+    exe, word = BROWSERS[name]
+    folder = OUT.parent / f"{name}-profile"
+    if name == "firefox":
+        folder.mkdir()
+        (folder / "user.js").write_text('user_pref("browser.aboutwelcome.enabled", false);\nuser_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);\n'
+                                        'user_pref("browser.shell.checkDefaultBrowser", false);\nuser_pref("termsofuse.bypassNotification", true);\n')
+        subprocess.Popen([exe, "-no-remote", "-profile", str(folder), *addresses])
+    else:
+        subprocess.Popen([exe, f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", "--disable-sync", *addresses])
+    hwnd = wait(word, lambda: next((h for h in windows() if u.IsWindowVisible(h) and program(owner(h)).lower() == exe.lower() and word in title(h)), None), 60)
+    time.sleep(8)
+    u.SetWindowPos(hwnd, None, 40, 40, 1100, 820, 4)
+    return hwnd
+
+
+def place_now():
+    """What the app says is in front, and whether it counts against the session."""
+    session = current() or {}
+    focus = session.get("focus") or {}
+    activity = focus.get("activity") or {}
+    return [activity.get("label") or activity.get("key"), bool(focus.get("distracting")), session.get("metrics", {}).get("nudges")]
+
+
+def card_up():
+    return there(".interrupt-alert h2", timer=True) and text(".interrupt-alert", timer=True).replace("\n", " / ")
+
+
+def close_card():
+    click('[data-action="dismiss-distraction"]', timer=True)
+    card_gone()
+
+
+def begin_normal(goal):
+    call("update_settings", update={"default_strictness": "normal"})
+    return begin(goal)
+
+
+@step
+def round_about(goal, browser, tabs, seconds, each=10):
+    """From one distraction to the next with Ctrl and a number, never back to work."""
+    bring(browser)
+    key("ctrl", "1")
+    begin_normal(goal)
+    bring(browser)
+    time.sleep(4)
+    began, turn, cards, last = time.time(), 0, [], None
+    while time.time() - began < seconds:
+        bring(browser)
+        key("ctrl", str(tabs[turn % len(tabs)]))
+        turn += 1
+        until = began + turn * each
+        while time.time() < until:
+            words = card_up()
+            if words:
+                cards.append(round(time.time() - began, 1))
+                picture(f"{goal}-card")
+                log(f"  {cards[-1]} s: a reminder:", words[:150])
+                close_card()
+                bring(browser)
+            now_at = place_now()
+            if now_at != last:
+                log(f"  {time.time() - began:.1f} s in front, a distraction, reminders:", now_at)
+                last = now_at
+            time.sleep(0.5)
+    log(goal, "| every", each, "s another of", len(tabs), "| reminders after", cards, "s of", seconds)
+    check(f"a reminder came while going round: {goal}", cards, cards)
+    end_from("main")
+    time.sleep(1)
+
+
+def around(version):
+    browser = browser_at("edge", "https://example.com", "https://www.youtube.com", "https://www.reddit.com", "https://x.com")
+    open_app()
+    skip_first_run()
+    picture("tabs")
+    round_about("three of them", browser, [2, 3, 4], 200)
+    round_about("two of them", browser, [2, 3], 130)
+    quit_app("round about", expect=(".*",))
+
+
+def site(browser, address):
+    bring(browser)
+    key("esc")
+    key("ctrl", "l")
+    type_text(address)
+    key("enter")
+    time.sleep(5)
+    left, top, right, bottom = rect(browser)
+    click_at(left + 14, bottom - 60)
+
+
+@step
+def words_left(browser, address, named, draft, seconds, distraction):
+    """The address bar holds words nobody entered, and the cursor stays in it."""
+    what = f"{draft!r} left over {address}"
+    site(browser, address)
+    before = wait(f"{named} in front", lambda: (lambda p: p[0] and named in str(p[0]).lower() and p)(place_now()), 12) or place_now()
+    log("the site opened:", title(browser), "| the app says:", before)
+    bring(browser)
+    key("ctrl", "l")
+    key("del") if not draft else type_text(draft)
+    began, said, came = time.time(), [], None
+    while time.time() - began < seconds:
+        spot = place_now()
+        if not said or said[-1][1:] != spot[:2]:
+            said.append([round(time.time() - began, 1), *spot[:2]])
+        if card_up():
+            came = round(time.time() - began, 1)
+            picture("card over " + address)
+            break
+        time.sleep(0.4)
+    picture("draft over " + address)
+    log(what, "| [s, in front, a distraction]:", said, "| a reminder after", came, "| the window:", title(browser))
+    check(f"it stays {named}: {what}", all(named in str(row[1]).lower() and row[2] == distraction for row in said), said)
+    if distraction and seconds > 40:
+        check(f"and its reminder comes: {what}", came, came)
+    if came:
+        close_card()
+
+
+def words_in_bar(name):
+    if not pathlib.Path(BROWSERS[name][0]).exists():
+        return log(name, "is not on this machine")
+    browser = browser_at(name, "https://example.com")
+    open_app()
+    skip_first_run()
+    add_app("example.org")
+    strict()
+    begin("words in the bar")
+    words_left(browser, "example.org", "example.org", "holiday ideas for june", 70, True)
+    words_left(browser, "x.com", "x.com", "holiday ideas for june", 70, True)
+    words_left(browser, "www.youtube.com", "youtube", "holiday ideas", 70, True)
+    words_left(browser, "example.org", "example.org", "", 30, True)
+    words_left(browser, "example.com", "example.com", "x", 30, False)
+    bring(browser)
+    key("esc")
+    end_from("main")
+    time.sleep(1)
+    quit_app("words in the bar", expect=(".*",))
+
+
+def sounds():
+    """Every audio file the test app has for its voices."""
+    found = {}
+    for root in (LOCAL / IDENTIFIER, ROAMING / IDENTIFIER):
+        for file in (root / "voice").rglob("*.wav"):
+            found[str(file.relative_to(root)).replace("\\", "/")] = file
+    return found
+
+
+def what_went(what, before, wanted):
+    now_there = sounds()
+    gone = sorted(set(before) - set(now_there))
+    log(what, "| audio files before:", len(before), "after:", len(now_there), "| gone:", gone, "| new:", sorted(set(now_there) - set(before)))
+    check(f"{what}: its audio is gone in every voice, and nothing else", gone == sorted(wanted), {"gone": gone, "should be": sorted(wanted)})
+    return now_there
+
+
+def own_line(words):
+    click('[data-action="add-line"]')
+    wait("the editor", lambda: there("#phrase-editor-text"), 4)
+    type_text(words)
+    click('[data-action="save-line"]')
+    time.sleep(1)
+    line = next((line for line in call("get_phrase_library")["custom_phrases"] if line["text"] == words), None)
+    check(f"the line is added: {words}", line, line)
+    return line["id"]
+
+
+def delete_line(ident):
+    click(f'[data-action="open-phrase-editor"][data-phrase-id="{ident}"]')
+    wait("the editor", lambda: there("#phrase-editor-text"), 4)
+    click('[data-action="delete-phrase"]')
+    time.sleep(0.6)
+    picture("delete-line-asks")
+    if there('[data-action="delete-phrase"]'):
+        click('[data-action="delete-phrase"]', last=True)
+    time.sleep(1.5)
+    check("the line is gone from the page", not there(f'[data-phrase-id="{ident}"]'), text(".feedback-toast"))
+
+
+@step
+def deleted_audio():
+    """The voice engine is not here: after the lines are made by hand, files named as it names them are put beside the app's own."""
+    voice_page()
+    mine, near = own_line("Tea first, then the page."), own_line("Tea first, then the page. Again.")
+    click('[data-action="new-tone"]')
+    wait("the popup", lambda: there("#new-tone-input"), 4)
+    type_text("Coach")
+    click("#new-tone-from")
+    key("end")
+    key("enter")
+    click('#new-tone button[type="submit"]')
+    time.sleep(1)
+    picture("new-personality")
+    coach = [own_line("Up and at it."), own_line("One more push.")]
+    log("the library:", call("get_phrase_library")["custom_phrases"])
+    quit_app("lines made", expect=(".*",))
+    clips = sorted({file.parent for name, file in sounds().items() if "/clips/" in name})
+    log("voices with audio:", [str(folder) for folder in clips])
+    sample = next(iter(sorted(clips[0].glob("*.wav"))))
+    recorded = clips[0].parents[1] / "nan"
+    (recorded / "clips").mkdir(parents=True)
+    shutil.copy(sample, recorded / "reference.wav")
+    clips.append(recorded / "clips")
+    for folder in clips:
+        for ident in [mine, near, *coach]:
+            shutil.copy(sample, folder / f"01_{ident}.wav")
+    open_app()
+    voice_page()
+    picture("lines-with-audio")
+    at = {name: name for name in sounds()}
+    files = lambda ident: [name for name in at if name.endswith(f"/01_{ident}.wav")]
+    log("put there for the line:", files(mine))
+    check("the app sees the audio: lines of Coach can be played", js("return [...document.querySelectorAll('[data-action=\"play-clip\"]')].filter((b) => /up_and_at_it/.test(b.dataset.clipPath)).length"))
+    tone = next(line["tone"] for line in call("get_phrase_library")["custom_phrases"] if line["id"] == mine)
+    click(f'[data-action="use-tone"][data-tone="{tone}"]')
+    time.sleep(1)
+    picture("first-personality")
+    before = sounds()
+    delete_line(mine)
+    before = what_went("a line deleted", before, files(mine))
+    click('[data-action="use-tone"][data-tone="Coach" i]')
+    time.sleep(1)
+    click('[data-action="toggle-tone-menu"]')
+    click('[data-action="arm-delete-tone"]')
+    time.sleep(0.5)
+    picture("delete-personality-asks")
+    click('[data-action="delete-tone"]')
+    time.sleep(1.5)
+    check("the personality is gone from the page", not there('[data-action="use-tone"][data-tone="Coach" i]'), text(".feedback-toast"))
+    picture("personality-deleted")
+    before = what_went("a personality deleted", before, files(coach[0]) + files(coach[1]))
+    quit_app("audio deleted", expect=(".*",))
+    open_app()
+    voice_page()
+    what_went("after a restart", before, [])
+
+
+def audio():
+    open_app()
+    skip_first_run()
+    deleted_audio()
+    quit_app("audio", expect=(".*",))
+
+
+def job_aroundnew(): around("new")
+def job_aroundold(): around("old")
+def job_edgenew(): words_in_bar("edge")
+def job_edgeold(): words_in_bar("edge")
+def job_chromenew(): words_in_bar("chrome")
+def job_chromeold(): words_in_bar("chrome")
+def job_firefoxnew(): words_in_bar("firefox")
+def job_firefoxold(): words_in_bar("firefox")
+def job_audionew(): audio()
+def job_audioold(): audio()
+
+
 try:
     log("job", JOB, "on", shell("(Get-CimInstance Win32_OperatingSystem).Caption"))
     big_screen()
-    install("1.1.0")
+    install("old" if JOB.endswith("old") else "1.1.0")
     globals()[f"job_{JOB}"]()
 except Exception:
     check(f"the job {JOB} ran to its end", False, traceback.format_exc()[-1500:])

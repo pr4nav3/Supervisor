@@ -77,8 +77,29 @@ jobs:
       - run: cat workers/alone.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: workers, path: workers, retention-days: 3 }
+  old:
+    needs: build
+    if: contains(needs.build.outputs.jobs, 'old')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: made
+        with: { path: old, key: "old-app-${{ hashFiles('scripts/windows-pass/old_app.sh') }}" }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.made.outputs.cache-hit != 'true'
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: steps.made.outputs.cache-hit != 'true'
+      - if: steps.made.outputs.cache-hit != 'true'
+        run: git show HEAD:scripts/windows-pass/old_app.sh > "$RUNNER_TEMP/old_app.sh" && bash "$RUNNER_TEMP/old_app.sh"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: old, path: old, retention-days: 3 }
   drive:
-    needs: [build, workers]
+    needs: [build, workers, old]
     if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
@@ -95,6 +116,9 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.workers.result == 'success'
         with: { name: workers, path: workers }
+      - uses: actions/download-artifact@v4
+        if: endsWith(matrix.job, 'old')
+        with: { name: old, path: built }
       - run: pip install -q pillow psutil
       - run: python scripts/windows-pass/drive.py ${{ matrix.job }} "$env:RUNNER_TEMP/out" built
         env: { PYTHONUTF8: "1" }
