@@ -44,6 +44,9 @@ if what == "build":
     files = {kind: {p.relative_to(work / kind).as_posix() for p in (work / kind).rglob("*") if p.is_file()} for kind in ("with", "without")}
     print("only with:", sorted(files["with"] - files["without"])); print("only without:", sorted(files["without"] - files["with"]))
     print("still named pykakasi:", [f for f in files["without"] if "kakasi" in f.lower()])
+    texts = sorted(f for f in files["without"] if f.startswith("licenses/"))
+    print("licence texts:", len(texts), "longest path", max(map(len, files["without"])), "longest licence path", max(map(len, texts)))
+    print((work / "without/licenses/PACKAGES.txt").read_text(encoding="utf-8"))
     with urllib.request.urlopen(f"{RELEASE}/voice-runtime-manifest.json", timeout=60) as answer: manifest = json.load(answer)
     engine = next(e for e in manifest["runtimes"] if e["target"] == ("macos-arm64" if MAC else "windows-x64"))
     fetch(engine["url"], work / "published.zip", engine["sha256"]); unpack(work / "published.zip", work / "published")
