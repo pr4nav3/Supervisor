@@ -454,8 +454,8 @@ function renderWeekHero(weekStart: string, recap: WeekRecap | null, animate: boo
           ${note ? `<p class="week-hero-note">${escapeHtml(note)}</p>` : ""}
         </div>
         <div class="week-hero-stats">
-          ${flipStat("week-hero-stat", "Longest stretch", longest, empty ? "Longest run of work in one go, once there is one." : "Longest run of work without a distraction or stepping away.")}
-          ${flipStat("week-hero-stat", "Recovery", recovery, recovery === "None" ? `No distraction ${current ? "this" : "that"} week, so nothing to recover from.` : "Typical time back to work after a distraction.")}
+          ${flipStat("week-hero-stat", "Longest stretch", longest, empty ? "Longest run of work in one go, once there is one." : "Longest run of work without a distraction or, with the webcam on, stepping away.")}
+          ${flipStat("week-hero-stat", "Recovery", recovery, recovery === "None" ? `No return to work after a distraction ${current ? "this" : "that"} week.` : "Typical time back to work after a distraction.")}
         </div>
       </div>
       <div class="recap-bars week-hero-bars ${animate ? "is-animated" : ""}" style="grid-template-columns: repeat(${buckets.length}, minmax(0, 1fr))">
@@ -633,10 +633,13 @@ function renderWeekAppsPane(recap: WeekRecap | null): string {
     return `<section class="panel"><p class="empty">No sessions ${shownWeekWords()}, so there are no apps and sites to show yet.</p></section>`;
   }
   if (!recap.apps.some((app) => app.group !== "Away")) {
-    return `<section class="panel"><p class="empty">Sessions ran, but Supervisor couldn't name any app or site. Time on the desktop or in a window it couldn't read isn't listed.</p></section>`;
+    return `<section class="panel"><p class="empty">Sessions ran, but Supervisor couldn't name any app or site. Time in a window it couldn't read isn't listed.</p></section>`;
   }
   return `<section class="panel week-apps">${renderAppColumns(recap.apps, null, "week")}</section>`;
 }
+
+/** What the Focused figure counts, on a session in History and on the one running. */
+export const FOCUSED_HINT = "Time on work, not on a distraction. With the webcam on, time on your phone or watch and time away don't count either.";
 
 function renderHistoryItem(item: SessionSummary): string {
   const time = new Date(item.started_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -649,7 +652,7 @@ function renderHistoryItem(item: SessionSummary): string {
       </div>
       <div class="history-item-stats">
         <dl>
-          <div title="Time on work: not on a distraction, your phone or watch, or away"><dt>Focused</dt><dd>${formatSpan(item.focus_seconds)}</dd></div>
+          <div title="${attr(FOCUSED_HINT)}"><dt>Focused</dt><dd>${formatSpan(item.focus_seconds)}</dd></div>
           <div title="How long the session ran"><dt>Duration</dt><dd>${formatSpan(item.duration_seconds)}</dd></div>
           <div title="Times Supervisor spoke up about a distraction"><dt>Reminders</dt><dd>${item.nudges}</dd></div>
         </dl>
@@ -693,7 +696,7 @@ export function renderAppColumns(apps: RecapApp[], sessionId: number | null, per
   return `
     <div class="week-app-cols">
       ${column("Work", work, noWork)}
-      ${column("Distractions", distractions, period === "week" ? `Nothing from the distractions list came up ${shownWeekWords()}.` : "Nothing from the distractions list came up.")}
+      ${column("Distractions", distractions, period === "week" ? `Nothing counted as a distraction ${shownWeekWords()}.` : "Nothing counted as a distraction.")}
     </div>
     ${awayLine || editable ? `<div class="week-app-foot">${awayLine ? `<span>${escapeHtml(awayLine)}</span>` : ""}${editable ? `<span>Click a row to rename it or change how it counts.</span>` : ""}</div>` : ""}
   `;
@@ -733,7 +736,7 @@ function renderAppEdit(): string {
   const counts = edit.listable === false
     ? `<p class="app-edit-note">A browser counts by the sites open in it, so it can't be a distraction by itself.</p>`
     : `
-      ${edit.allowed ? `<p class="app-edit-note">Allowed once this session, so its time counted as work. It's still on your distractions list.</p>` : ""}
+      ${edit.allowed ? `<p class="app-edit-note">Allowed once this session, so its time counted as work.</p>` : ""}
       <div class="app-edit-field">
         <span>Counts as</span>
         <div class="mode-tabs" role="group" aria-label="Counts as">
