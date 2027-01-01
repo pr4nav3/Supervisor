@@ -670,23 +670,26 @@ def corner_timer(mac):
     mac.check("the session timer is on screen, whole", shown)
 
     def dragged():
-        """Against an ordinary window: the same drag has to move both the same way."""
-        open_stage(mac)
-        stage = lambda: next(w for w in mac.windows() if w["app"] == "Neutral")
+        """Against an ordinary window: the same drag has to move both the same way. macOS holds a
+        window at the edge of another, so nothing of ours or another's stands in either's way."""
+        mac.script(f'tell application "System Events" to tell (first process whose bundle identifier is "{IDENTIFIER}") '
+                   'to set value of attribute "AXMinimized" of (first window whose name is "Supervisor") to true')
+        mac.wait("the main window out of the way", lambda: mac.main_window() is None, 10)
+        time.sleep(2)
         moved = {}
-        for name, window, by in (("Neutral", stage, (150, -100)), ("the timer", mac.timer_window, (-300, 200))):
+        def pull(name, window, by):
             before = window()
             x, y = before["x"] + before["w"] / 2, before["y"] + 12
             pointer = mac.look("drag", x, y, x + by[0], y + by[1])
             time.sleep(3)
             after = window()
             moved[name] = {"pointer": [round(pointer["to"][i] - pointer["from"][i]) for i in (0, 1)], "window": [after["x"] - before["x"], after["y"] - before["y"]]}
-        short = {name: [abs(m["pointer"][i]) - abs(m["window"][i]) for i in (0, 1)] for name, m in moved.items()}
+        pull("the timer", mac.timer_window, (-300, 200))
+        open_stage(mac)
+        pull("Neutral", lambda: next(w for w in mac.windows() if w["app"] == "Neutral"), (150, -90))
+        bring_forward(mac)
         # macOS lets go of the first few points of a drag; how many, the ordinary window says.
-        # And it stops a window at the edge of another, as the timer did beside the main window.
-        beside = mac.main_window()
-        if beside and abs(mac.timer_window()["x"] - (beside["x"] + beside["w"])) <= 2:
-            short["the timer"][0] = short["Neutral"][0]
+        short = {name: [abs(m["pointer"][i]) - abs(m["window"][i]) for i in (0, 1)] for name, m in moved.items()}
         if any(abs(short["the timer"][i] - short["Neutral"][i]) > 5 for i in (0, 1)):
             raise Failed(f"the timer follows the pointer otherwise than an ordinary window: {moved}")
         return moved
@@ -2109,9 +2112,34 @@ def question_stays(mac):
         window = next(w for w in mac.windows() if w["app"] == "Other")
         return window["x"] + window["w"] - 50, window["y"] + window["h"] - 40
 
+    def cancel_twice(gap):
+        """A double click on Cancel, with the card held back by the question: the card that comes
+        must not get the second press."""
+        def test():
+            if not mac.text("#quit-confirm-title"):
+                quit_event()
+            bring_forward(mac)
+            mac.wait("the card out of the way", lambda: not round_card(), 5)
+            time.sleep(1)
+            mac.js(WRITE_CLICKS_DOWN, "overlay")
+            x, y = mac.click("cancel-quit", "main", hold=(gap,), job="double")
+            time.sleep(3)
+            card, window = round_card(), mac.timer_window()
+            seen = {"clicked at": [round(x), round(y)], "the card": window, "the card's page got": mac.js("return window.driveClicks", "overlay")}
+            if window:
+                seen["the card lies there"] = window["x"] < x < window["x"] + window["w"] and window["y"] < y < window["y"] + window["h"]
+                seen["its part there"] = mac.js(f"const top = document.elementFromPoint({x - window['x']}, {y - window['y'] - window['h']} + innerHeight);"
+                                                "return top && [top.tagName, top.closest('[data-action]')?.dataset.action ?? top.className]", "overlay")
+            if mac.text("#quit-confirm-title"):
+                raise Failed(f"the question is still there: {seen}")
+            if not card or any(press[0] == "click" for press in seen["the card's page got"] or []):
+                raise Failed(f"the second click went to the card: {seen}")
+            return seen
+        return test
+
     def after_cancel():
         if not mac.text("#quit-confirm-title"):
-            raise RuntimeError("not tested: no question to cancel")
+            quit_event()
         mac.press("cancel-quit")
         return mac.wait("the round's card", round_card, 8)
 
@@ -2129,6 +2157,8 @@ def question_stays(mac):
               at_once("Other", True, other_between, its_corner), lambda: close("Neutral", "Other"))
     mac.check("right after another app came forward, a click on our window under a card brings it forward",
               at_once("Supervisor", True, lambda: open_stage(mac), our_corner), lambda: close("Neutral"))
+    for gap in (0.1, 0.2, 0.35):
+        mac.check(f"a double click on Cancel, {gap} s apart, presses nothing on the card that comes", cancel_twice(gap))
     mac.check("after Cancel the round's card comes", after_cancel)
     mac.check("Got it closes it", got_it, lambda: mac.end_session())
     mac.check("right after another app came forward, a click on our window without a card brings it forward",
