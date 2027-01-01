@@ -1546,8 +1546,10 @@ def job_reload():
 GAPS = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4)
 
 
-def cancel_twice(what, still, gap):
-    """Asks to quit and presses Cancel twice; `still` says whether the card under it was left alone."""
+def cancel_twice(what, still, gap, over=None):
+    """Asks to quit and presses Cancel twice; `still` says whether the card under it was left alone.
+    With `over`, the main window lies where Cancel is over that button of the card."""
+    button_at = over and place(over, timer=True)
     bring(window(MAIN))
     time.sleep(0.3)
     key("alt", "f4")
@@ -1556,6 +1558,11 @@ def cancel_twice(what, still, gap):
         return None
     time.sleep(0.5)
     spot = place('[data-action="cancel-quit"]')
+    if button_at:
+        left, top, _, _ = rect(window(MAIN))
+        u.SetWindowPos(window(MAIN), None, int(left + button_at[0] - spot[0]), int(top + button_at[1] - spot[1]), 0, 0, 5)
+        time.sleep(0.5)
+        spot = place('[data-action="cancel-quit"]')
     click('[data-action="cancel-quit"]', times=2, gap=gap)
     time.sleep(1.5)
     alone = bool(still())
@@ -1572,8 +1579,8 @@ def buttons_of_the_card():
 @step
 def cancel_twice_over_a_distraction():
     begin("Cancel twice")
-    for turn in range(2):
-        for gap in GAPS:
+    for over in (None, '[data-action="allow-session"]', '[data-action="dismiss-distraction"]'):
+        for gap in (0.08, 0.15, 0.25, 0.4):
             if not there(".interrupt-alert h2", timer=True):
                 work()
                 time.sleep(2)
@@ -1585,7 +1592,7 @@ def cancel_twice_over_a_distraction():
                 time.sleep(0.5)
                 log("the card at", rect(window(TIMER)), "its buttons:", buttons_of_the_card())
             still = lambda: there(".interrupt-alert h2", timer=True) and not current()["exceptions"] and current()["status"] == "active"
-            cancel_twice("a distraction", still, gap)
+            cancel_twice("a distraction" + (", over " + over[14:-2] if over else ""), still, gap, over)
             for rule in current()["exceptions"]:
                 call("set_session_exception", rule=rule, allowed=False)
     end_from("main")
@@ -1600,10 +1607,11 @@ def cancel_twice_over_a_round():
     check("Round 1 done shows", card(40, moment=True))
     time.sleep(1)
     log("the card at", rect(window(TIMER)), "its buttons:", buttons_of_the_card())
-    for gap in GAPS:
+    for over, gap in [(None, gap) for gap in (0.08, 0.2, 0.4)] + [('[data-action="dismiss-moment"]', gap) for gap in (0.08, 0.15, 0.25, 0.4)]:
         if not there(".moment-round-over", timer=True):
             break
-        cancel_twice("Round 1 done", lambda: there(".moment-round-over", timer=True), gap)
+        cancel_twice("Round 1 done" + (", over Got it" if over else ""), lambda: there(".moment-round-over", timer=True), gap, over)
+    u.SetWindowPos(window(MAIN), None, 500, 121, 0, 0, 5)
     check("Break over shows", wait("Break over", lambda: there(".moment-break-over", timer=True), 150))
     time.sleep(1)
     log("the card at", rect(window(TIMER)), "its buttons:", buttons_of_the_card())
