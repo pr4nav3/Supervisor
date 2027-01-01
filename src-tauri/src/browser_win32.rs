@@ -16,8 +16,8 @@ use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCondition, IUIAutomationElement,
     IUIAutomationTreeWalker, IUIAutomationValuePattern, TreeScope_Descendants,
-    UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
-    UIA_ValuePatternId,
+    UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
+    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ValuePatternId,
 };
 
 /// A hung browser must not stall the 1 s session tick.
@@ -65,6 +65,10 @@ impl Reader {
         }
         let edit = automation
             .CreatePropertyCondition(UIA_ControlTypePropertyId, &variant_i32(UIA_EditControlTypeId.0))?;
+        // Firefox's address bar is a combo box with no Edit in it (seen in 162).
+        let firefox_bar = automation
+            .CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(BSTR::from("urlbar-input")))?;
+        let edit = automation.CreateOrCondition(&edit, &firefox_bar)?;
         // What Chrome and Edge call their address bar.
         let omnibox = automation
             .CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from(BSTR::from("OmniboxViewViews")))?;
@@ -108,7 +112,7 @@ impl Reader {
     }
 
     /// By name where it has one: in Edge's F11, or with Chrome's find box open, the first Edit
-    /// is some other box. Elsewhere, the first Edit in the window that is not inside the page.
+    /// is some other box. Elsewhere, the first Edit, or Firefox's bar, that is not inside the page.
     /// Toolbars come before page content in the tree, so both stop early on a normal window.
     unsafe fn find_address_bar(&self, hwnd: HWND, named_bar: bool) -> Option<IUIAutomationElement> {
         let root = self.automation.ElementFromHandle(hwnd).ok()?;
