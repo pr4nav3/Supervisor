@@ -3,6 +3,7 @@ that looks closer at each likely phone, on CPU or GPU."""
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -10,7 +11,13 @@ from typing import Dict, List, Tuple
 
 import cv2
 import numpy as np
-import onnxruntime as ort
+
+# onnxruntime reports its use to Microsoft unless told not to. On a Mac only this variable stops
+# that, and only if it is there before the import; on Windows only the call does.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+import onnxruntime as ort  # noqa: E402
+
+ort.disable_telemetry_events()
 
 # COCO class indices (Ultralytics / YOLO training order).
 PERSON_CLASS = 0

@@ -290,6 +290,8 @@ export interface RuleEditor {
 export interface VoiceModelStatus {
   installed: boolean;
   installed_bytes: number;
+  /** Any file of the engine is there, a canceled download's included: there is something to delete. */
+  on_disk: boolean;
   required_bytes: number;
 }
 
