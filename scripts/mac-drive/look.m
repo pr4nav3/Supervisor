@@ -164,6 +164,30 @@ static NSDictionary *pressNamed(pid_t pid, NSString *name) {
     return @{@"windows": @([windows count]), @"buttons": names, @"roles": roles};
 }
 
+// The menu that came up beside that point: its items, and PRESS pressed if it is one of them.
+static NSDictionary *menuAt(pid_t pid, CGPoint at, NSString *press) {
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(app, 2);
+    for (int way = 1; way >= -1; way -= 2) {
+        AXUIElementRef found = NULL;
+        AXUIElementCopyElementAtPosition(app, at.x + 20, at.y + way * 16, &found);
+        id element = CFBridgingRelease(found);
+        for (int up = 0; element && up < 3; up++) {
+            if ([attribute((__bridge AXUIElementRef)element, kAXRoleAttribute, nil) isEqual:@"AXMenu"]) {
+                NSMutableArray *items = [NSMutableArray array];
+                for (id item in attribute((__bridge AXUIElementRef)element, kAXChildrenAttribute, nil)) {
+                    NSString *title = attribute((__bridge AXUIElementRef)item, kAXTitleAttribute, nil);
+                    if ([title isKindOfClass:NSString.class] && title.length) [items addObject:title];
+                    if (press && [title isEqual:press]) AXUIElementPerformAction((__bridge AXUIElementRef)item, kAXPressAction);
+                }
+                return @{@"items": items};
+            }
+            element = attribute((__bridge AXUIElementRef)element, kAXParentAttribute, nil);
+        }
+    }
+    return @{};
+}
+
 // Input as the hardware would make it: the app tells a person who is away by hardware input.
 static CGEventSourceRef hardware(void) {
     static CGEventSourceRef source;
@@ -444,6 +468,19 @@ int main(int argc, const char **argv) {
             mouse(kCGEventMouseMoved, at);
             mouse(kCGEventRightMouseDown, at);
             mouse(kCGEventRightMouseUp, at);
+        } else if ([job isEqual:@"ctrl-click"] && argc > 3) {
+            CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
+            mouse(kCGEventMouseMoved, at);
+            for (int down = 1; down >= 0; down--) {
+                CGEventRef event = CGEventCreateMouseEvent(hardware(), down ? kCGEventLeftMouseDown : kCGEventLeftMouseUp, at, kCGMouseButtonLeft);
+                CGEventSetFlags(event, kCGEventFlagMaskControl);
+                CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
+                CGEventPost(kCGHIDEventTap, event);
+                CFRelease(event);
+                usleep(80000);
+            }
+        } else if ([job isEqual:@"menu"] && argc > 4) {
+            say(menuAt(args[2].intValue, CGPointMake(args[3].doubleValue, args[4].doubleValue), argc > 5 ? args[5] : nil));
         } else if ([job isEqual:@"double"] && argc > 4) {
             CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
             mouse(kCGEventMouseMoved, at);

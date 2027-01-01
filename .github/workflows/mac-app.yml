@@ -41,6 +41,7 @@ jobs:
         include:
           # The next main: the double click, and the question Quit asks
           - { app: between, commit: 5c7bbd7ac2cdad567b3b7d9962cfe6ba5787c0d5 }
+          - { app: no-reload, commit: 4c5435f2e407a48195cec5d82b2059dba11185d0 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -86,7 +87,8 @@ jobs:
       matrix:
         include:
           # A click on the main window did not bring it forward with a card up: with and without one.
-          - { os: macos-15, app: between, accessibility: granted, scenarios: question_stays }
+          - { os: macos-15, app: between, accessibility: granted, scenarios: page_menu question_stays, script: browsers }
+          - { os: macos-15, app: no-reload, accessibility: granted, scenarios: page_menu, script: browsers }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150

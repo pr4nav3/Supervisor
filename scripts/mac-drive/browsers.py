@@ -262,7 +262,134 @@ def notice(mac):
         mac.start()
 
 
-drive.SCENARIOS.update(browsers=browsers, notice=notice)
+def page_menu(mac):
+    """The page is never loaded again by a key, and the browser's own menu, which can load it again,
+    comes only for text. In this file because the pretend Mac of pretend.py has no such menus."""
+    look = mac.look
+
+    def spot(find, page="main"):
+        """The middle on the screen of what `find`, in the page, gives."""
+        outside = mac.main_window() if page == "main" else mac.timer_window()
+        at = mac.js(f"const it = {find}; it.scrollIntoView?.({{ block: 'nearest' }}); const r = it.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, innerHeight]", page)
+        return outside["x"] + at[0], outside["y"] + outside["h"] - at[2] + at[1]
+
+    def typed():
+        return mac.js("return document.querySelector('#rule-name')?.value ?? null")
+
+    def key(code, *held):
+        look("key", code, *held)
+        time.sleep(0.4)
+
+    def half_typed():
+        drive.bring_forward(mac)
+        mac.js("window.driveStays = 1; document.querySelector('[data-tab=\"settings\"]').click();")
+        time.sleep(1)
+        mac.js("document.querySelector('[data-rule-action=\"add\"]').click()")
+        time.sleep(1)
+        look("click", *spot("document.querySelector('#rule-name')"))
+        for code in (7, 16, 6):
+            key(code)
+        equal(typed(), "xyz", "the name as typed")
+
+    def kept(*pressed):
+        def test():
+            half_typed()
+            key(*pressed)
+            time.sleep(3)
+            stays, name = mac.js("return window.driveStays ?? null"), typed()
+            if (stays, name) != (1, "xyz"):
+                raise Failed(f"the page was loaded again or the text is gone: {stays}, {name!r}")
+        return test
+
+    def menu(place, way="right-click"):
+        window(way, *place)
+        time.sleep(1)
+        found = look("menu", mac.pid(), *place).get("items")
+        mac.step(f"after a {way}")
+        look("key", 53)
+        time.sleep(0.5)
+        return found
+
+    def none_at(find, page="main", before=lambda: None):
+        def test():
+            before()
+            seen = {way: menu(spot(find, page), way) for way in ("right-click", "ctrl-click")}
+            if any(seen.values()):
+                raise Failed(f"a menu came: {seen}")
+            return seen
+        return test
+
+    def for_text(find, needs, before=lambda: None):
+        def test():
+            before()
+            items = menu(spot(find))
+            if any("reload" in item.lower() for item in items or []) or (needs and needs not in (items or [])):
+                raise Failed(f"the menu has {items}")
+            return items
+        return test
+
+    def pasted():
+        half_typed()
+        key(0, "cmd"), key(8, "cmd"), key(124)
+        place = spot("document.querySelector('#rule-name')")
+        look("right-click", *place)
+        time.sleep(1)
+        items = look("menu", mac.pid(), *place, "Paste")
+        time.sleep(1)
+        name = typed()
+        if name != "xyzxyz":
+            look("key", 53)
+            raise Failed(f"after Paste in the menu {items} the name is {name!r}")
+        return items
+
+    def edited():
+        half_typed()
+        seen = []
+        for held in ((0, 8), (124, 9), (0, 7), (6,)):  # all and copy; to the end and paste; all and cut; undo
+            for code in held:
+                key(code, *(() if code == 124 else ("cmd",)))
+            seen.append(typed())
+        equal(seen, ["xyz", "xyzxyz", "", "xyzxyz"], "the name after copy, paste, cut and undo")
+        where = "return document.activeElement?.id || document.activeElement?.textContent?.trim()"
+        before = mac.js(where)
+        key(48)
+        after_tab = mac.js(where)
+        if after_tab == before:
+            raise Failed(f"Tab stays on {before}")
+        look("click", *spot("document.querySelector('#rule-name')"))
+        key(36)
+        return {"Tab goes to": after_tab, "after Enter the dialog says": mac.js("return document.querySelector('[data-rule-form]')?.innerText ?? null")}
+
+    def go(tab):
+        return lambda: (drive.bring_forward(mac), mac.js(f"document.querySelector('[data-tab=\"{tab}\"]').click()"), time.sleep(1))
+
+    def start_screen():
+        go("session")()
+        mac.press("open-preflight")
+        time.sleep(1)
+
+    def selected():
+        go("session")()
+        mac.js("const it = document.querySelector('.share-hint'), all = document.createRange(); all.selectNodeContents(it); getSelection().removeAllRanges(); getSelection().addRange(all);")
+
+    for name, pressed in (("Cmd-R", (15, "cmd")), ("Cmd-Shift-R", (15, "cmd", "shift")), ("F5", (96,))):
+        mac.check(f"{name} keeps the page and the text", kept(*pressed))
+    mac.check("the Name field has its menu, and Paste in it works", pasted)
+    mac.check("the Name field's menu cannot load the page again", for_text("document.querySelector('#rule-name')", "Paste", half_typed))
+    mac.check("copy, paste, cut, undo, Tab and Enter work", edited)
+    mac.stop(), mac.start(), mac.skip_first_run()
+    mac.check("no menu on empty space", none_at("({ getBoundingClientRect: () => ({ x: innerWidth - 30, y: innerHeight - 30, width: 4, height: 4 }) })", before=go("session")))
+    mac.check("no menu on a button", none_at("document.querySelector('[data-tab=\"session\"]')", before=go("session")))
+    mac.check("selected text has its menu with Copy, without Reload", for_text("document.querySelector('.share-hint')", "Copy", selected))
+    mac.check("a word that is not selected has no menu that loads the page again", for_text("document.querySelector('.share-hint')", None, go("session")))
+    mac.check("no menu on the minutes slider", none_at("document.querySelector('#preflight-duration')", before=start_screen))
+    mac.stop(), mac.start(), mac.skip_first_run()
+    mac.start_session()
+    time.sleep(3)
+    mac.check("no menu on the session timer", none_at("document.querySelector('.overlay-shell')", "overlay"), mac.end_session)
+
+
+drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu)
 
 if __name__ == "__main__":
     sys.exit(drive.main())
