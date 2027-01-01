@@ -48,9 +48,10 @@ for (const [rule, value] of Object.entries(RULES)) {
   try {
     let f = await open("?done=1"); look(f, "four", false);
     const derek = f.contentDocument.querySelector(".voice-card:has(.voice-card-line) .voice-play");
+    const press = async (on) => { derek.click(); for (let i = 0; derek.closest(".voice-card").classList.contains("is-speaking") !== on; i++) { if (i === 50) throw new Error("no hello"); await sleep(100); } await sleep(200); };
     for (const turn of ["hello", "second hello"]) {
-      derek.click(); await sleep(400); look(f, turn, true);
-      derek.click(); await sleep(400); look(f, `${turn} over`, false);
+      await press(true); look(f, turn, true);
+      await press(false); look(f, `${turn} over`, false);
     }
     f.remove();
     f = await open("?done=1&dad=1"); look(f, "five", true); await fresh(f); look(f, "five afresh", true);

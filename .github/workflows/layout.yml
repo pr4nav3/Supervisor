@@ -64,39 +64,3 @@ jobs:
           path: ${{ runner.temp }}/out
           retention-days: 7
 
-  edge:
-    if: ${{ !contains(github.event.head_commit.message, '[mac]') }}
-    runs-on: windows-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: |
-          (npx vite --host 127.0.0.1 --port 1420 --strictPort >vite.log 2>&1 &)
-          for i in $(seq 1 150); do curl -sf -o /dev/null http://127.0.0.1:1420/scripts/mac-ui-check/mock.html && break; sleep 0.2; done
-          mkdir -p "$RUNNER_TEMP/edge"
-          for when in after before; do
-            [ $when = before ] && git checkout -q 950216d -- src && sleep 4
-            for size in "920 760" "920 600"; do
-              out="$RUNNER_TEMP/edge/$when-${size/ /x}.json"
-              node scripts/mac-ui-check/edge-check.mjs $size light "$out" || true
-              python scripts/mac-ui-check/assert.py "$out" || true
-            done
-          done
-          for size in 920x760 920x600; do cmp "$RUNNER_TEMP/edge/before-$size.json" "$RUNNER_TEMP/edge/after-$size.json" && echo "EDGE $size: every size the same before and after" || echo "EDGE $size: not the same"; done
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: edge
-          path: ${{ runner.temp }}/edge
-          retention-days: 7
