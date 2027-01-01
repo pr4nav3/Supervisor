@@ -1875,24 +1875,26 @@ def a_dropped_file():
     time.sleep(1.5)
     picture("before-the-drop")
     left, top, right, bottom = rect(window(MAIN))
-    move(265, 236)
-    button(True)
-    time.sleep(0.3)
-    for part in range(1, 26):
-        u.SetCursorPos(int(265 + (left + 600 - 265) * part / 25), int(236 + (bottom - 120 - 236) * part / 25))
-        send(Input(0, Either(mouse=Mouse(flags=1))))
-        time.sleep(0.04)
-    time.sleep(0.5)
-    picture("over-the-window")
-    button(False)
-    time.sleep(3)
-    picture("after-the-drop")
-    try:
-        same = js("return window.__before === true && !!document.querySelector('#rule-name')", timeout=8)
-    except (RuntimeError, TimeoutError) as error:
-        same = False
-        log("the page does not answer:", error)
-    check("a file dropped on the window leaves the app where it was", same)
+    for what, x, y in (("a field", left + 400, top + 560), ("empty space", left + 13, top + 600), ("the name at the top", left + 250, top + 60)):
+        move(265, 236)
+        button(True)
+        time.sleep(0.3)
+        for part in range(1, 26):
+            u.SetCursorPos(int(265 + (x - 265) * part / 25), int(236 + (y - 236) * part / 25))
+            send(Input(0, Either(mouse=Mouse(flags=1))))
+            time.sleep(0.04)
+        time.sleep(0.5)
+        picture("over-" + what.replace(" ", "-"))
+        button(False)
+        time.sleep(3)
+        picture("dropped-on-" + what.replace(" ", "-"))
+        try:
+            same = js("return window.__before === true && document.querySelector('#rule-name')?.value", timeout=8)
+        except (RuntimeError, TimeoutError) as error:
+            same = f"the page does not answer: {error}"
+        check(f"a file dropped on {what} leaves the app where it was", same and "Still here" in str(same), same)
+        bring(hwnd)
+        time.sleep(0.5)
 
 
 def job_keys():
