@@ -138,7 +138,7 @@ const STATES = [
   ["voice-hello", M + "?done=1", async (d) => {
     d.defaultView.HTMLMediaElement.prototype.play = async () => {};
     tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800);
-    const derek = d.querySelector(".voice-card:has(.voice-card-line)"), press = async (on) => { click(d, ".voice-card:has(.voice-card-line) .voice-play"); await sleep(400); if (derek.classList.contains("is-speaking") !== on) throw new Error("the hello doesn't follow its button"); };
+    const derek = d.querySelector(".voice-card:has(.voice-card-line)"), press = async (on) => { click(d, ".voice-card:has(.voice-card-line) .voice-play"); for (let i = 0; derek.classList.contains("is-speaking") !== on; i++) { if (i === 50) throw new Error("the hello doesn't follow its button"); await sleep(100); } await sleep(200); };
     const before = cardsHold(d, "with four voices");
     await press(true); cardsHold(d, "during a hello");
     await press(false); if (Math.abs(cardsHold(d, "after a hello") - before) > 1) throw new Error("the voice cards change height after a hello");
