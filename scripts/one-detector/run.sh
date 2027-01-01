@@ -31,7 +31,7 @@ M=one/webcam_worker/models
 "$PY" scripts/one-detector/same_answers.py old/webcam_worker one/webcam_worker $M/phone_detector.onnx $M/face_detection_yunet_2023mar.onnx photos
 say "the comparison notices another threshold"
 cp -R one/webcam_worker other; sed -i.bak 's/^PHONE_SCORE = 0.36/PHONE_SCORE = 0.5/' other/run_tracker.py
-if "$PY" scripts/one-detector/same_answers.py old/webcam_worker other $M/phone_detector.onnx $M/face_detection_yunet_2023mar.onnx photos > other.txt; then cat other.txt; echo "NOT NOTICED"; exit 1; fi; tail -1 other.txt
+if AT_MOST=60 "$PY" scripts/one-detector/same_answers.py old/webcam_worker other $M/phone_detector.onnx $M/face_detection_yunet_2023mar.onnx photos > other.txt; then cat other.txt; echo "NOT NOTICED"; exit 1; fi; tail -1 other.txt
 say "tests, with the models there"
 cd one
 "$PY" -m unittest discover -s webcam_worker; "$PY" -m unittest discover -s webcam_worker/train
