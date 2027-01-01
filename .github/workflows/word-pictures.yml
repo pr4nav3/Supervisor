@@ -1,0 +1,33 @@
+# Testing branch only, never merged: each screen whose words changed on true-words, before and after, at 920x600.
+name: word-pictures
+on:
+  push:
+    branches: [test-site-pictures]
+permissions:
+  contents: read
+jobs:
+  pictures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: The app before and after, and a browser for this machine only
+        run: |
+          git worktree add ../before 68d9090
+          git worktree add ../after origin/true-words
+          (cd ../before && npm ci && (npx vite --port 1421 --strictPort > /tmp/before.log 2>&1 &))
+          (cd ../after && npm ci && (npx vite --port 1422 --strictPort > /tmp/after.log 2>&1 &))
+          cd scripts/word-pictures && echo '{"private":true}' > package.json
+          npm i playwright && npx playwright install --with-deps chromium
+      - run: node pictures.mjs ../../../after
+        working-directory: scripts/word-pictures
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: word-pictures
+          path: scripts/word-pictures/out/
