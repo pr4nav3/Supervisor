@@ -1944,6 +1944,89 @@ def bring_forward(mac):
     mac.wait("Supervisor in front", lambda: mac.look("front")["bundle"] == IDENTIFIER, 10)
 
 
+def question_in_view(mac):
+    """Quit's question is asked in the main window, and nothing lies over it."""
+    if not mac.text("#quit-confirm-title"):
+        raise Failed("the question is gone")
+    timer = mac.timer_window()
+    if mac.text(".interrupt-alert h2", "overlay") or (timer and timer["w"] == CARD_WIDTH):
+        raise Failed(f"a card is up with the question asked: {timer}")
+    window, everything = mac.main_window(), mac.windows()
+    if not window:
+        raise Failed("the main window with the question is not on the screen")
+    # The timer stays, in its corner or wherever it was dragged to.
+    over = [w["app"] for w in everything[:next(i for i, w in enumerate(everything) if w["id"] == window["id"])]
+            if w["pid"] != window["pid"] and overlaps(w, window)]
+    equal(over, [], "windows over the question")
+    return "asked, and nothing over it"
+
+
+def question_stays(mac):
+    """A round that ends while Quit's question is open: its card waits for Cancel, or for the
+    question to be left behind another app. The page goes by its window's focus and blur."""
+    def quit_event():
+        subprocess.run(["osascript", "-e", f'tell application id "{IDENTIFIER}" to quit'], capture_output=True, timeout=30)
+        mac.wait("the question", lambda: mac.text("#quit-confirm-title"), 8)
+
+    def round_card():
+        timer = mac.timer_window()
+        return mac.text(".moment-round-over h2", "overlay") if timer and timer["w"] == CARD_WIDTH else None
+
+    def phase():
+        return mac.session()["pomodoro"]["phase"]
+
+    def ends_under_it():
+        mac.call("start_session", input={"goal": "The question stays", "duration_minutes": 25, "strictness": "normal", "exceptions": [], "source": "mac check",
+                                         "pomodoro": {"work_minutes": 5, "break_minutes": 5, "rounds": 2}})
+        mac.js("document.dispatchEvent(new Event('visibilitychange'))")
+        ask_at = time.time() + 270
+        open_stage(mac)
+        mac.wait("the last half minute of the round", lambda: time.time() > ask_at, 300)
+        quit_event()
+        equal(phase(), "work", "the round as the question is asked")
+        mac.wait("the round's end", lambda: phase() == "break", 60)
+        time.sleep(4)
+        return question_in_view(mac)
+
+    def left_behind():
+        open_stage(mac)
+        return mac.wait("the round's card over the other app", round_card, 8)
+
+    def back_at_it(come_back):
+        def test():
+            if not round_card():
+                raise RuntimeError("not tested: no card was up to step aside")
+            come_back()
+            time.sleep(2)
+            return question_in_view(mac)
+        return test
+
+    def click_it():
+        # A corner of the main window that neither the other app nor the card covers.
+        window = mac.main_window()
+        mac.look("click", window["x"] + window["w"] - 60, window["y"] + window["h"] - 20)
+        mac.wait("Supervisor in front", lambda: mac.look("front")["bundle"] == IDENTIFIER, 5)
+
+    def after_cancel():
+        if not mac.text("#quit-confirm-title"):
+            raise RuntimeError("not tested: no question to cancel")
+        mac.press("cancel-quit")
+        return mac.wait("the round's card", round_card, 8)
+
+    def got_it():
+        mac.click("dismiss-moment")
+        mac.wait("the card gone", lambda: not round_card(), 5)
+        return equal(mac.session()["status"], "active", "the session")
+
+    mac.check("a round that ends under Quit's open question puts no card over it", ends_under_it)
+    mac.check("the question left behind another app holds no card back", left_behind)
+    mac.check("back at the question by the Dock, the card steps aside", back_at_it(lambda: bring_forward(mac)))
+    mac.check("the question left behind once more holds no card back", left_behind)
+    mac.check("back at the question by a click on its window, the card steps aside", back_at_it(click_it))
+    mac.check("after Cancel the round's card comes", after_cancel)
+    mac.check("Got it closes it", got_it, lambda: (mac.end_session(), close("Neutral")))
+
+
 def quitting(mac):
     def by_key(code):
         bring_forward(mac)
@@ -2003,16 +2086,7 @@ def quitting(mac):
         mac.wait("the question", lambda: mac.text("#quit-confirm-title"), 8)
         time.sleep(1)
         mac.step("the question asked over a card")
-        timer = mac.timer_window()
-        if mac.text(".interrupt-alert h2", "overlay") or (timer and timer["w"] == CARD_WIDTH):
-            raise Failed(f"the card is still up with the question asked: {timer}")
-        window, everything = mac.main_window(), mac.windows()
-        if not window:
-            raise Failed("the main window with the question is not on the screen")
-        # The timer stays, in its corner or wherever it was dragged to.
-        over = [w["app"] for w in everything[:next(i for i, w in enumerate(everything) if w["id"] == window["id"])]
-                if w["pid"] != window["pid"] and overlaps(w, window)]
-        equal(over, [], "windows over the question")
+        question_in_view(mac)
         mac.press("cancel-quit")
         return equal(mac.session()["status"], "active", "the session after Cancel")
     mac.check("the Dock's Quit, sent as its event, with a card up puts the question in view and the card away", over_a_card, lambda: close("Neutral"))
@@ -2221,7 +2295,7 @@ SCENARIOS = {
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
     "desktop_clicked": desktop_clicked,
-    "quitting": quitting, "history_off": history_off, "permission_changes": permission_changes,
+    "quitting": quitting, "question_stays": question_stays, "history_off": history_off, "permission_changes": permission_changes,
     "recovery": recovery, "one_copy": one_copy, "runs_out": runs_out, "chrome": chrome,
     "after_sleep": after_sleep, "quits_clean": quits_clean, "screen_off": screen_off,
 }

@@ -29,7 +29,15 @@ class Fake(drive.Mac):
         return bool(self.cur) and any(r['value']==self.key() for r in self.rules) and not any(r['value']==self.key() for r in self.cur['exceptions'])
     def carded(self):
         lat = 'nocard' not in self.f and self.matched() and clock[0]-self.since>=30 and not self.dismissed
-        return lat
+        return lat or self.rounded() or ('cardstays' in self.f and self.asked())
+    def asked(self): return self.quitask and self.frontapp=='Supervisor'
+    def phase(self): return 'break' if self.cur and self.cur['round'] and clock[0]-self.cur['t0']>=self.cur['round']*60 else 'work'
+    def rounded(self):
+        """Round 1 done: held back while the question is in front."""
+        if self.phase()!='break' or self.cur.get('gotit'): return False
+        if self.asked(): return 'cardcovers' in self.f or ('staysup' in self.f and bool(self.cur.get('seen')))
+        if 'heldback' in self.f and self.quitask or 'cardlost' in self.f and not self.quitask: return False
+        self.cur['seen']=True; return True
     def upd(self):
         dt=clock[0]-self.tick; self.tick=clock[0]
         if self.cur and ((not self.asleep and not self.locked) or 'countslocked' in self.f): self.focused+=dt
@@ -112,6 +120,7 @@ class Fake(drive.Mac):
                 if 'doublepauses' in self.f: self.cur['status']='paused'
                 if 'doublefront' in self.f: self.frontapp='Supervisor'
             return
+        if w[0]=='click' and self.quitask and w[2]>700: self.go('Supervisor'); self.raised=True; return
         if w[0]=='click' and w[1:]==(40,300): self.frontapp='Finder'; self.desk=True; return
         if w[0]=='click':
             if 'deadclick' in self.f: return
@@ -121,7 +130,7 @@ class Fake(drive.Mac):
                 if 'heldlost' in self.f: return
             self.clicked()
     def quit_(self, ask=True, twice=False):
-        if self.cur and ask: self.quitask=True; self.dismissed=self.dismissed or 'cardstays' not in self.f; self.raised='questionunder' not in self.f; self.asks=getattr(self,'asks',0)+(2 if 'twice' in self.f or twice else 1)
+        if self.cur and ask: self.quitask=True; self.dismissed=self.dismissed or 'cardstays' not in self.f; self.raised='questionunder' not in self.f; self.frontapp='Supervisor' if self.raised else self.frontapp; self.asks=getattr(self,'asks',0)+(2 if 'twice' in self.f or twice else 1)
         else: self.end('stopped'); self.running=False; self.crashed()
     def crashed(self):
         if 'crashquit' in self.f: (drive.CRASHES/f'supervisor-{clock[0]}.ips').write_text('')
@@ -133,6 +142,7 @@ class Fake(drive.Mac):
             elif not ('blindstart' in self.f and self.db): self.pre=True
             return
         if self.want=='heading': return
+        if self.want=='dismiss-moment': self.cur['gotit']=True; return
         if self.want in('toggle-overlay-more','pause','resume'):
             if 'deadtimer' in self.f: return
             if self.want=='toggle-overlay-more': self.more=not getattr(self,'more',False)
@@ -167,7 +177,7 @@ class Fake(drive.Mac):
         self.upd()
         if not self.running: raise drive.Failed('no app')
         if not self.cur: return None
-        return dict(status=self.cur.get('status','active'),exceptions=self.cur['exceptions'],metrics=dict(focused_seconds=self.focused),
+        return dict(pomodoro=dict(phase=self.phase()),status=self.cur.get('status','active'),exceptions=self.cur['exceptions'],metrics=dict(focused_seconds=self.focused),
                     focus=dict(state='idle' if clock[0]-self.lastinput>120 else 'focused',activity=dict(key=self.key()),distracting=self.matched(),next_nudge_in_seconds=90-int(clock[0]-self.since-30)%90 if self.carded() else None))
     def js(self, body, window='main', timeout=15):
         self.upd(); clock[0]+=0.2
@@ -209,7 +219,8 @@ class Fake(drive.Mac):
         if 'close-preflight' in body: self.pre=False; return
         if 'activeElement' in body: return 'BODY' if 'notab' in self.f or not getattr(self,'cardkey',False) else 'dismiss-distraction'
         if '.interrupt-alert h2' in body and 'getBounding' in body: self.want='heading'; return dict(x=100,y=100,h=272)
-        if '.interrupt-alert h2' in body: return f'You opened {self.key()}.' if self.carded() else None
+        if '.moment-round-over h2' in body: return 'Round 1 done' if self.rounded() else None
+        if '.interrupt-alert h2' in body: return 'Round 1 done' if self.rounded() else f'You opened {self.key()}.' if self.carded() else None
         if '.notice-access' in body and self.off() and 'lostlist' in self.f: return None
         if '.notice-access' in body: return 'macOS hasn\'t allowed Accessibility.' if not self.row and 'nonotice' not in self.f else None
         if 'splice(0)' in body: return ([[True,228]]*3 if 'flash' in self.f else [])+[[True,312 if 'nosize' in self.f else 420]]*30 if self.carded() else []
@@ -229,7 +240,7 @@ class Fake(drive.Mac):
         if 'return window.driveClicks' in body: return [['mousedown',0,'x']]
         if 'getBoundingClientRect' in body and 'open-preflight' in body: self.want='main'; return dict(x=100,y=200,right=200,bottom=220,w=920,h=760)
         if 'getBoundingClientRect' in body:
-            self.want=next(k for k in ('close-session-over','allow-session','dismiss-distraction','toggle-overlay-more','pause','resume') if k in body)
+            self.want=next(k for k in ('close-session-over','dismiss-moment','allow-session','dismiss-distraction','toggle-overlay-more','pause','resume') if k in body)
             return dict(x=100,y=200,right=200,bottom=220,w=420,h=272)
         if 'session-over-title' in body: return 'Session done.' if getattr(self,'over',False) else None
         if 'innerText' in body: return ''
@@ -239,7 +250,7 @@ class Fake(drive.Mac):
         if c=='get_session_snapshot': return dict(storage_notice=dict(kind='off') if self.off() else None)
         if c=='get_rules': return [1]
         if c=='update_rules': self.rules=a['rules']
-        elif c=='start_session': self.timeroff='restartlost' in self.f and clock[0]-getattr(self,'endedat',-9)<0.1; self.pre=False; self.cur=dict(goal=a['input']['goal'],min=a['input']['duration_minutes'],t0=clock[0],exceptions=[]); self.focused=0
+        elif c=='start_session': self.timeroff='restartlost' in self.f and clock[0]-getattr(self,'endedat',-9)<0.1; self.pre=False; self.cur=dict(goal=a['input']['goal'],min=a['input']['duration_minutes'],t0=clock[0],exceptions=[],round=a['input'].get('pomodoro',{}).get('work_minutes')); self.focused=0
         elif c=='stop_session': self.end('stopped')
         elif c=='set_status_window_enabled': self.timeroff=not a['enabled'] or ('switchlost2' in self.f and self.timeroff)
         elif c=='get_capture_access': return dict(permissions=dict(accessibility='granted' if self.row!=('wrongaccess' in self.f) else 'missing'))
@@ -308,7 +319,7 @@ for g in (True,False):
     if g: whole=[r['check'] for r in res]
 halves=[go(True,names=names) for names in drive.HALVES.values()]; ok=all(code==0 for code,_ in halves) and [r['check'] for _,res in halves for r in res]==whole; bad+=not ok; print('ok ' if ok else 'BAD','two halves are the whole',[len(res) for _,res in halves])
 for g,fault,expect in [(1,'nosize','card'),(1,'nosize','timer is on screen'),(1,'offscreen','timer is on screen'),(1,'covered','full-screen'),(1,'notoverfull','full-screen'),(1,'nocard','card over an app'),(1,'slowlaunch','once its page'),
-  (1,'stealskeys','typing'),(1,'deadclick','real click'),(1,'cardstays','with a card up puts the question'),(1,'questionunder','with a card up puts the question'),(1,'doublethrough','presses nothing in the app behind the card'),(1,'doublemain','presses nothing in our main window behind the card'),(1,'doublepauses','presses nothing in our main window'),(1,'doublefront','presses nothing in our main window'),(1,'blindstage','on the app itself is seen twice'),(1,'blindmain','on our main window itself is seen twice'),(1,'trayquits',"tray's Quit"),(1,'dockquits',"Dock's Quit, sent as its event, asks"),(1,'docktwice','one quit event asks to quit once'),(1,'cmdw','Cmd-W'),(1,'losesspans','killed'),(1,'twocopies','second copy'),(1,'countslocked','locked screen'),(1,'countslocked','sleeping'),
+  (1,'stealskeys','typing'),(1,'deadclick','real click'),(1,'cardcovers',"ends under Quit's open question"),(1,'heldback','left behind another app holds no card'),(1,'staysup','by the Dock, the card steps aside'),(1,'staysup','by a click on its window'),(1,'cardlost','after Cancel'),(1,'cardstays','with a card up puts the question'),(1,'questionunder','with a card up puts the question'),(1,'doublethrough','presses nothing in the app behind the card'),(1,'doublemain','presses nothing in our main window behind the card'),(1,'doublepauses','presses nothing in our main window'),(1,'doublefront','presses nothing in our main window'),(1,'blindstage','on the app itself is seen twice'),(1,'blindmain','on our main window itself is seen twice'),(1,'trayquits',"tray's Quit"),(1,'dockquits',"Dock's Quit, sent as its event, asks"),(1,'docktwice','one quit event asks to quit once'),(1,'cmdw','Cmd-W'),(1,'losesspans','killed'),(1,'twocopies','second copy'),(1,'countslocked','locked screen'),(1,'countslocked','sleeping'),
   (1,'timerstays','timer goes'),(1,'buried','without taking the keyboard'),(1,'grabs','without taking the keyboard'),(1,'ghost','window was closed'),(1,'ghost','window was minimized'),(1,'desktoplost','still in view'),(1,'flicker','from app to app'),(1,'asksfinder','ask about Finder'),(1,'unhides','main window hidden'),(1,'unhides','out of sight again'),(1,'timerout','timer hides with'),(1,'timerout','out of sight again'),(1,'timerlost','comes back with'),(1,'timerback','no timer comes back'),(1,'restartlost','a session started at once'),(1,'switchlost2','turned off and on'),(1,'heldlost','held over a reminder'),(1,'noax','VoiceOver can press'),(1,'notab','the keyboard can go to'),(1,'traytwice',"tray's Quit asks to quit once"),(1,'raisesmain','still in front after Back to my task, 1'),(1,'raisesmain','Allow once with the main window minimized brings nothing else up, 1'),(1,'raisesmain','Back to my task with their app in full screen'),(1,'stuckbox','a real click works in the main window'),(1,'blindstart','a real click works in the main window'),(1,'latespace','the card comes along'),(1,'latespace','the timer comes along'),(1,'escnothing','with Supervisor in use'),(1,'blinks','card that grows'),(1,'nogrow','card that grows'),(1,'blindwatch','seen to go'),(1,'emptybar','bar shows'),(1,'deafpage','with Supervisor in use'),(1,'deadtimer','with another app in use'),(1,'clickactivates','with another app in use'),(1,'nocycle','the keyboard can go to'),(1,'nocycle','the keyboard comes to the card 2 s after Supervisor is in front, 12'),(1,'notab','the keyboard comes to the card as soon as'),(1,'alwayskey','stays with the main window without'),(1,'notoverfull','over full-screen Safari, 1'),(1,'nodrag','moved by its title bar'),(1,'sleepmoves','keeps its place'),(1,'crashquit','no crash report'),(1,'silentcrash','a crash does leave'),(1,'fourth','still in front after Allow once, 2 of 4'),(1,'desktoplost','with Finder in front'),(1,'stuckpage','walked through'),(1,'twice','asks to quit once'),(1,'lostlist','counts the distractions'),(0,'lostlist','missing permission is still said'),(1,'clickactivates','still in front'),(1,'flash','corner window first'),(1,'stuckgrant','taken away'),(0,'stuckgrant','given during'),(1,'noinput','stand in for a person'),(1,'notoverfull','full-screen Safari'),(0,'leaky','no permission, no site'),(0,'blindlabel','over a website the timer'),(0,'alwaysblind','over another app it says On task'),(0,'alwaysblind','with the permission given the timer'),(0,'countsblind','counts all of it as work'),(0,'nonotice','says why'),(0,'wrongaccess','Accessibility is')]:
     code,res=go(bool(g),*fault.split('+')); red=[r['check'] for r in res if r['verdict']=='failed']; br=[(r['check'],str(r['detail'])[-300:]) for r in res if r['verdict']=='broken']
     ok=code==1 and any(expect in c for c in red) and all('not tested' in d for _,d in br)
