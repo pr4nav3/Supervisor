@@ -1,5 +1,7 @@
 """Test only: a phone check of the real one's shape and size with random weights, and the same graph with others.
 full_size.py <dinov2 checkout> <out folder>"""
+import os
+if os.environ.get("GITHUB_ACTIONS") != "true": raise SystemExit("only on GitHub's machines")
 import sys
 from pathlib import Path
 import numpy as np, onnx, torch

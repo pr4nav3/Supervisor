@@ -1,4 +1,6 @@
 """The trained models are not public. Detector: the public one inside 1.0. Phone check: a tiny model of the same shape."""
+import os
+if os.environ.get("GITHUB_ACTIONS") != "true": raise SystemExit("only on GitHub's machines")
 import hashlib, re, shutil, sys
 from pathlib import Path
 import onnx

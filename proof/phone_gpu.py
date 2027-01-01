@@ -1,5 +1,7 @@
 """Test only. Does a phone check of the real one's shape start in GPU mode on a Mac, how much of it runs there, how
 far is it from the processor, and how fast? phone_gpu.py <out.json>; the child part is one start."""
+import os
+if os.environ.get("GITHUB_ACTIONS") != "true": raise SystemExit("only on GitHub's machines")
 import json, re, subprocess, sys, time
 import numpy as np
 if sys.argv[1] == "child":

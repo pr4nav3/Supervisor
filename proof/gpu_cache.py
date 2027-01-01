@@ -1,5 +1,7 @@
 """Test only. Does a start with a proposal give what a start today gives, also with a changed, damaged, locked or half
 written folder? gpu_cache.py <out.json>; the child part runs one start."""
+import os
+if os.environ.get("GITHUB_ACTIONS") != "true": raise SystemExit("only on GitHub's machines")
 import json, os, shutil, signal, subprocess, sys, time
 from pathlib import Path
 import numpy as np

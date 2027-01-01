@@ -1,6 +1,8 @@
 """Test only: writes /tmp/v/<variant>/ with webcam_worker as it is today and with each proposal in detectors.py.
 kept: CoreML's prepared copy is kept and used again. own: both leftovers go in a folder that is emptied at the
 next start. shared: kept in one folder for every model, the mistake to be seen."""
+import os
+if os.environ.get("GITHUB_ACTIONS") != "true": raise SystemExit("only on GitHub's machines")
 import shutil, sys
 from pathlib import Path
 today = Path("webcam_worker/detectors.py").read_text(encoding="utf-8")
