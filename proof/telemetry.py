@@ -8,6 +8,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true":
 
 HOME = Path.home()
 STORE = HOME / "Library/Application Support/Microsoft/DeveloperTools"
+USED = Path("/tmp/used-before")
 HOST = "events.data.microsoft.com"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|ms)\b")
 
@@ -51,8 +52,10 @@ def family(pid):
 
 
 def one(step):
-    if step.get("home") == "fresh":
+    if "home" in step:
         shutil.rmtree(STORE, ignore_errors=True)
+    if step.get("home") == "used":  # what one earlier run of 1.0 left, the same for every such run
+        shutil.copytree(USED, STORE)
     result = {**step, "before": on_disk(), "started": time.time()}
     child = subprocess.Popen(step["command"], env=environment(step.get("env", {})), cwd=step.get("cwd"), stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, start_new_session=True)
@@ -82,6 +85,8 @@ def one(step):
     result.update(ended=time.time(), exit=child.returncode, pids=sorted(pids), sockets=sorted(sockets), identifier_seen_after=first_id,
                   detections=sum('"detected": true' in line for line in lines), lines=len(lines),
                   first_lines=[line.strip()[:300] for line in lines[:3]], last_line=(lines or [""])[-1].strip()[:300], after=on_disk())
+    if step.get("keep"):
+        shutil.copytree(STORE, USED)
     return result
 
 
@@ -116,7 +121,7 @@ def main():
     plan, out = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
     capture = Path("/tmp/telemetry.pcapng")
-    dump = subprocess.Popen(["sudo", "tcpdump", "-i", "pktap,all", "-s", "0", "-U", "-w", str(capture), "port 53 or port 443 or port 80"],
+    dump = subprocess.Popen(["sudo", "tcpdump", "-i", "pktap,all", "-s", "0", "-B", "65536", "-U", "-w", str(capture), "port 53 or port 443 or port 80"],
                             stdout=subprocess.DEVNULL, stderr=open(out / "tcpdump.txt", "w"))
     time.sleep(5)
     results = []
@@ -132,6 +137,7 @@ def main():
         print(f"\n## {r['name']}\n   exit {r['exit']}, {round(r['ended'] - r['started'])} s, {r['detections']} detections, last line {r['last_line'][:120]}"
               f"\n   disk before {json.dumps(r['before'])}\n   disk after  {json.dumps(r['after'])}"
               f"\n   packets {r['packets']}, names {r['names']}, Microsoft's server first after {r['microsoft_after']} s\n   bytes {r['payload_bytes']}\n   sockets {r['sockets']}")
+    print("\ntcpdump:", (out / "tcpdump.txt").read_text())
     controls = [r for r in results if r["name"].startswith("control that must show")]
     if not controls or not all(any(HOST in n for n in r["names"]) and r["packets"] for r in controls):
         sys.exit("The control did not show up every time, so a run where nothing was seen proves nothing.")
