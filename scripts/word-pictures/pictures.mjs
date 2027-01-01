@@ -24,16 +24,16 @@ const shots = [
   ["access-allowed", "Getting started on a Mac, allowed", "empty=1&mac=1", `get_capture_access: () => ({ platform: "macos", permissions: { screen_recording: "granted", accessibility: "granted" }, accessibility_lost: false })`, (p) => go(p, act("onboard-show")), ".first-run-panel"],
   ["browser", "A browser that can't be read", "live=1&unreadable=1", "", null, ".notice-access"],
   ["engine-none", "Voice engine, not installed", "done=1&nomodel=1", "", (p) => voicePage(p, act("open-model-info")), ".voice-popup"],
-  ["engine-none-small", "Voice engine, not installed, 4 GB computer", "done=1&nomodel=1&lowram=1", sys("total_ram_bytes: 4e9, available_ram_bytes: 2e9, too_small: true"), (p) => voicePage(p, act("open-model-info")), ".voice-popup"],
+  ["engine-none-small", "Voice engine, not installed, 4 GB computer", "done=1&nomodel=1", sys("total_ram_bytes: 4e9, available_ram_bytes: 2e9, has_enough_ram: false, too_small: true"), (p) => voicePage(p, act("open-model-info")), ".voice-popup"],
   ["engine", "Voice engine, installed", "done=1", "", (p) => voicePage(p, act("open-model-info")), ".voice-popup"],
   ["memory", "Memory, no line made yet", "done=1", "", (p) => voicePage(p, act("open-memory-info")), ".voice-popup"],
   ["memory-peak", "Memory, after lines were made", "done=1", sys("last_peak_ram_bytes: 3.1e9"), (p) => voicePage(p, act("open-memory-info")), ".voice-popup"],
   ["memory-unknown", "Memory that can't be read", "done=1", sys("available_ram_bytes: null, has_enough_ram: null"), (p) => voicePage(p, act("open-memory-info")), ".voice-popup"],
-  ["memory-small", "Memory, 4 GB computer", "done=1&lowram=1", sys("total_ram_bytes: 4e9, available_ram_bytes: 2e9, too_small: true"), (p) => voicePage(p, act("open-memory-info")), ".voice-popup"],
-  ["small-page", "Voice page, 4 GB computer", "done=1&lowram=1", sys("total_ram_bytes: 4e9, available_ram_bytes: 2e9, too_small: true"), (p) => voicePage(p), ".voice-grid"],
+  ["memory-small", "Memory, 4 GB computer", "done=1", sys("total_ram_bytes: 4e9, available_ram_bytes: 2e9, has_enough_ram: false, too_small: true"), (p) => voicePage(p, act("open-memory-info")), ".voice-popup"],
+  ["small-page", "Voice page, 4 GB computer", "done=1", sys("total_ram_bytes: 4e9, available_ram_bytes: 2e9, has_enough_ram: false, too_small: true"), (p) => voicePage(p), ".voice-grid"],
   ["help", "How voice cloning works", "done=1", "", (p) => voicePage(p, act("open-voice-help")), ".voice-popup"],
-  ["checking", "Check for updates", "done=1", `get_voice_model_download: (a, base) => base().then((d) => ({ ...d, phase: "checking" }))`, (p) => voicePage(p, act("open-model-info"), act("download-model-pack")), ".busy-panel"],
-  ["cancelling", "Canceling a download", "done=1&nomodel=1", `get_voice_model_download: (a, base) => base().then((d) => ({ ...d, phase: "cancelling", step: "downloading", downloaded_bytes: 7e8, total_bytes: 2.25e9 }))`, async (p) => { await voicePage(p, act("open-model-info"), act("download-model-pack")); await wait(p, 1500); }, ".busy-panel"],
+  ["checking", "Check for updates", "done=1", `get_voice_model_download: (a, base) => base().then((d) => (d.phase === "idle" ? d : { ...d, phase: "checking" }))`, (p) => voicePage(p, act("open-model-info"), act("download-model-pack")), ".busy-panel"],
+  ["cancelling", "Canceling a download", "done=1&nomodel=1", `get_voice_model_download: (a, base) => base().then((d) => (d.phase === "idle" ? d : { ...d, phase: "cancelling", step: "downloading", downloaded_bytes: 7e8, total_bytes: 2.25e9 }))`, async (p) => { await voicePage(p, act("open-model-info"), act("download-model-pack")); await wait(p, 1500); }, ".busy-panel"],
   ["canceled", "After canceling, with finished parts", "done=1&nomodel=1", `get_voice_backend_status: (a, base) => base().then((s) => ({ ...s, model: { ...s.model, installed: false, installed_bytes: 8e8 }, runtime: { ...s.runtime, installed: true } })), get_voice_model_download: (a, base) => base().then((d) => ({ ...d, phase: window.__asked ? "idle" : "idle" }))`, async (p) => { await voicePage(p, act("open-model-info"), act("download-model-pack")); await p.waitForFunction(() => document.querySelector(".feedback-toast")?.textContent, null, { timeout: 5000 }); }, ".feedback-toast"],
   ["gap-phone", "A voice without Phone down lines", `done=1&tone=mom&clips=${mom("nudge", "roundover", "sessionover")}`, "", (p) => voicePage(p, `${act("select-voice")}[aria-label="Select Mum"]`), ".notice-voice-gap"],
   ["gap-all", "A voice with back to work lines only", `done=1&tone=mom&clips=${mom("nudge")}`, "", (p) => voicePage(p, `${act("select-voice")}[aria-label="Select Mum"]`), ".notice-voice-gap"],
@@ -59,6 +59,7 @@ for (const [name, title, query, over, steps, part] of shots) {
     const page = await context.newPage();
     page.on("pageerror", (e) => report.push(`${name} ${side} page error: ${e.message}`));
     await page.addInitScript(`{
+      localStorage.setItem("review.lastOffered", "100000");
       const over = { ${over.replace("DAMAGED", DAMAGED[side])} };
       let held;
       Object.defineProperty(window, "__TAURI_INTERNALS__", { get: () => held, set: (v) => {
