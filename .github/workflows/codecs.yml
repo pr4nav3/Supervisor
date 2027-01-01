@@ -60,7 +60,8 @@ jobs:
           set -o pipefail
           export CMAKE_BUILD_PARALLEL_LEVEL=$(sysctl -n hw.ncpu)
           echo "opencv-python-headless==4.14.0.94 --hash=sha256:4afa2ea1214453648be88259f035712454faa9039b686de7753569ba8eec1577" > pin.txt
-          mkdir out; date; time python -m pip wheel -v --no-deps --require-hashes --no-binary opencv-python-headless -r pin.txt -w out > out/log.txt 2>&1 || { tail -60 out/log.txt; exit 1; }
+          echo "scikit-build==0.18.1" > tools.txt
+          mkdir out; date; time python -m pip wheel -v --no-deps --require-hashes --build-constraint tools.txt --no-binary opencv-python-headless -r pin.txt -w out > out/log.txt 2>&1 || { tail -60 out/log.txt; exit 1; }
           date; sysctl -n hw.ncpu; ls -l out; xcodebuild -version | head -1
           grep -E '^ *(FFMPEG|AVIF|AVFoundation|To be built|Baseline|KleidiCV|C\+\+ Compiler|JPEG|PNG|TIFF|WEBP|GStreamer|Lapack|Eigen|Custom HAL):?' out/log.txt | sort -u | cut -c1-200
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -161,7 +162,8 @@ jobs:
         run: |
           export CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)
           echo "opencv-python-headless==4.14.0.94 --hash=sha256:4afa2ea1214453648be88259f035712454faa9039b686de7753569ba8eec1577" > pin.txt
-          mkdir out; time python -m pip wheel -v --no-deps --require-hashes --no-binary opencv-python-headless -r pin.txt -w out > out/log.txt 2>&1 || { tail -60 out/log.txt; exit 1; }
+          echo "scikit-build==0.18.1" > tools.txt
+          mkdir out; time python -m pip wheel -v --no-deps --require-hashes --build-constraint tools.txt --no-binary opencv-python-headless -r pin.txt -w out > out/log.txt 2>&1 || { tail -60 out/log.txt; exit 1; }
           ls -l out; python -m pip install -q --no-deps --force-reinstall out/*.whl
           python -c 'import cv2;print(cv2.getBuildInformation())' | grep -E 'FFMPEG|AVIF|To be built|JPEG|PNG'
           python scripts/codecs/same_numbers.py make own.npz app/webcam_worker/models /tmp/shots/*.png
