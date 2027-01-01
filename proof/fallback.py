@@ -1,5 +1,5 @@
 """Test only: GPU mode on, and a phone check that doesn't start in it. What a person sees and gets, with workers
-that can't start, start slowly or never finish loading. fallback.py <mac-drive folder> <out>"""
+that can't start, start slowly or never finish loading. fallback.py <mac-drive folder> <out> [split]"""
 import json, os, subprocess, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -38,7 +38,9 @@ SESSION, PAGE = "a session", "the webcam page"
 # 70 s for its models in GPU mode, `stuck` never has them.
 PLAN = [("old", "before", [(SESSION, 75), (PAGE, 60)]), ("old", "worded", [(SESSION, 75), (PAGE, 60)]), ("old", "slow", [(SESSION, 150)]),
         ("new", "tip", [(SESSION, 75), (SESSION, 45), (PAGE, 45)]), ("new", "slow", [(SESSION, 120), (PAGE, 100)]), ("new", "stuck", [(SESSION, 345), (PAGE, 345)])]
-for version, worker, watching in PLAN:
+# `broken`: the detector itself is refused by CoreML.
+SPLIT = [("new", "split", [(SESSION, 45), (PAGE, 45), (SESSION, 30)]), ("new", "broken", [(SESSION, 75), (PAGE, 60)])]
+for version, worker, watching in SPLIT if sys.argv[3:] == ["split"] else PLAN:
     which, app = f"{version} app, {worker}", f"/tmp/{version}/Supervisor.app"
     subprocess.run(["rsync", "-a", "--delete", f"/tmp/w-{version}-{worker}/", f"{app}/Contents/Resources/webcam/"], check=True)
     subprocess.run(["sh", f"{sys.argv[1]}/sign.sh", app, os.environ["RIGHTS"]], check=True)
