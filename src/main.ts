@@ -47,7 +47,7 @@ import {
 } from "./screens/lines";
 import {
   announceNudge, bindVoicePreview, bindVoiceWaveforms, dismissDownloadModal, ensureSelectedVoice,
-  fitVoiceCardNames, modelDeleteOpen, normalizeStoredVoiceId, nudgeAudio, paintPlayingClip, recordedVoice,
+  fitVoiceCardNames, fitVoiceRow, modelDeleteOpen, normalizeStoredVoiceId, nudgeAudio, paintPlayingClip, recordedVoice,
   recordingOpen, refreshVoiceDownload, refreshVoiceStatus, renderVoiceDialogs, stopClip, voiceAction,
   voiceBusy, voiceDeleteTargetId, voiceDialog, voiceDownload, voiceError, voiceInfoId,
 } from "./screens/voice";
@@ -723,6 +723,7 @@ window.addEventListener("resize", () =>
   requestAnimationFrame(() => {
     fitShareStats();
     fitQuote();
+    fitVoiceRow();
   }),
 );
 
