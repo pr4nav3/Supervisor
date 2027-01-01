@@ -186,6 +186,24 @@ static NSDictionary *menuAt(pid_t pid, CGPoint at, NSString *press) {
     return @{};
 }
 
+// Where FILE stands in a window of that app (Finder): the middle of its icon, or of its name.
+static NSDictionary *item(id element, NSString *file, int depth) {
+    for (id name in @[@"AXFilename", @"AXTitle", @"AXValue", @"AXDescription"]) {
+        id value = attribute((__bridge AXUIElementRef)element, (__bridge CFStringRef)name, nil);
+        if (![value isKindOfClass:NSString.class] || ![value isEqual:file]) continue;
+        id place = attribute((__bridge AXUIElementRef)element, kAXPositionAttribute, nil), size = attribute((__bridge AXUIElementRef)element, kAXSizeAttribute, nil);
+        CGPoint at; CGSize big;
+        if (place && size && AXValueGetValue((__bridge AXValueRef)place, kAXValueTypeCGPoint, &at) && AXValueGetValue((__bridge AXValueRef)size, kAXValueTypeCGSize, &big))
+            return @{@"x": @(at.x + big.width / 2), @"y": @(at.y + big.height / 2), @"by": name};
+    }
+    if (depth < 12)
+        for (id child in attribute((__bridge AXUIElementRef)element, kAXChildrenAttribute, nil)) {
+            NSDictionary *found = item(child, file, depth + 1);
+            if (found) return found;
+        }
+    return nil;
+}
+
 // Input as the hardware would make it: the app tells a person who is away by hardware input.
 static CGEventSourceRef hardware(void) {
     static CGEventSourceRef source;
@@ -479,6 +497,23 @@ int main(int argc, const char **argv) {
             }
         } else if ([job isEqual:@"menu"] && argc > 4) {
             say(menuAt(args[2].intValue, CGPointMake(args[3].doubleValue, args[4].doubleValue), argc > 5 ? args[5] : nil));
+        } else if ([job isEqual:@"item"] && argc > 3) {
+            id app = CFBridgingRelease(AXUIElementCreateApplication(args[2].intValue)), found = nil;
+            AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app, 2);
+            for (id window in attribute((__bridge AXUIElementRef)app, kAXWindowsAttribute, nil))
+                if ((found = item(window, args[3], 0))) break;
+            say(found ?: @{});
+        } else if ([job isEqual:@"drop"] && argc > 5) {
+            // As a person drags a file: picked up, carried, held still over the place, let go.
+            CGPoint from = CGPointMake(args[2].doubleValue, args[3].doubleValue), to = CGPointMake(args[4].doubleValue, args[5].doubleValue);
+            mouse(kCGEventMouseMoved, from);
+            mouse(kCGEventLeftMouseDown, from);
+            usleep(300000);
+            for (int part = 1; part <= 25; part++)
+                mouse(kCGEventLeftMouseDragged, CGPointMake(from.x + (to.x - from.x) * part / 25, from.y + (to.y - from.y) * part / 25));
+            for (int still = 0; still < 8; still++)
+                mouse(kCGEventLeftMouseDragged, CGPointMake(to.x + still % 2, to.y));
+            mouse(kCGEventLeftMouseUp, to);
         } else if ([job isEqual:@"double"] && argc > 4) {
             CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
             mouse(kCGEventMouseMoved, at);

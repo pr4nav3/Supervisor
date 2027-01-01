@@ -696,7 +696,83 @@ def spelling(mac):
     mac.check("an app's new name after a session is kept as typed", renamed, lambda: drive.close("Neutral"))
 
 
-drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound, round_about=round_about, spelling=spelling)
+def dropped_file(mac):
+    """A file from Finder let go over the main window: the app's page has to stay, above all in a
+    session, where Quit and the red button ask that page."""
+    folder = mac.out.resolve() / "Drops"
+    folder.mkdir(exist_ok=True)
+    (folder / "note.txt").write_text("A note.")
+    (folder / "site.html").write_text("<title>Another page</title><h1>Another page</h1>")
+    mac.picture(folder / "picture.png")
+
+    def at(find):
+        outside = mac.main_window()
+        x, y, height = mac.js(f"const r = {find}.getBoundingClientRect(); return [r.x + Math.min(r.width / 2, 60), r.y + r.height / 2, innerHeight]")
+        return outside["x"] + x, outside["y"] + outside["h"] - height + y
+
+    def on_home():
+        main = mac.main_window()
+        return main["x"] + 12, main["y"] + 330
+
+    def on_the_goal():
+        mac.press("open-preflight")
+        mac.wait("the goal box", lambda: mac.js("return !!document.querySelector('#preflight-goal')"), 5)
+        return at("document.querySelector('#preflight-goal')")
+
+    def in_a_session():
+        mac.start_session()
+        mac.wait("End session", lambda: mac.text('[data-action="stop"]'), 5)
+        return on_home()
+
+    def let_go(file, where):
+        def test():
+            mac.stop(), mac.start(), mac.skip_first_run()
+            drive.bring_forward(mac)
+            to = where()
+            mac.js("window.driveStays = 1; window.driveDrag = {}; for (const kind of ['dragenter', 'dragover', 'drop']) "
+                   "addEventListener(kind, (e) => { window.driveDrag[kind] = [...e.dataTransfer.types]; }, true);")
+            subprocess.run(["open", str(folder)], check=True, timeout=30)
+            mac.wait("Finder in front", lambda: mac.front() == "Finder", 15)
+            time.sleep(2)
+            # At the lower right, where it covers none of the places.
+            mac.script('tell application "System Events" to tell process "Finder"\nset position of window 1 to {620, 420}\nset size of window 1 to {390, 290}\nend tell')
+            time.sleep(1)
+            finder = next((w["pid"] for w in mac.windows() if w["app"] == "Finder"), None)
+            icon = finder and mac.look("item", finder, file)
+            if not icon:
+                raise RuntimeError(f"not tested: {file} not found in Finder's window")
+            mac.step(f"before {file}")
+            mac.look("drop", icon["x"], icon["y"], *to)
+            time.sleep(3)
+            try:
+                page = mac.js("return { stays: window.driveStays ?? null, at: location.href, 'the drag seen': window.driveDrag ?? null, "
+                              "goal: document.querySelector('#preflight-goal')?.value ?? null }")
+            except Failed as error:
+                page = {"stays": None, "says": str(error)}
+            seen = {"icon": icon, "let go at": [round(v) for v in to], "page": page}
+            if page["stays"] != 1:
+                raise Failed(f"the app's page is gone: {seen}")
+            if not any("Files" in types for types in page["the drag seen"].values()):
+                raise RuntimeError(f"not tested: the file never came over the page, {seen}")
+            if mac.session():
+                subprocess.run(["osascript", "-e", f'tell application id "{drive.IDENTIFIER}" to quit'], capture_output=True, timeout=30)
+                seen["Quit asks"] = mac.wait("Quit's question", lambda: mac.text("#quit-confirm-title"), 8)
+                mac.press("cancel-quit")
+            return seen
+
+        def after():
+            mac.script('tell application "System Events" to tell process "Finder" to keystroke "w" using {command down, option down}')
+            # A replaced page answers nothing, so nothing can be asked of it.
+            mac.stop(), mac.start(), mac.skip_first_run()
+            mac.end_session()
+        return test, after
+
+    for name, where in (("empty space on Home", on_home), ("the goal box", on_the_goal), ("a session's page", in_a_session)):
+        for file in ("note.txt", "picture.png", "site.html"):
+            mac.check(f"{file} dropped on {name} leaves the app's page", *let_go(file, where))
+
+
+drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound, round_about=round_about, spelling=spelling, dropped_file=dropped_file)
 
 if __name__ == "__main__":
     sys.exit(drive.main())
