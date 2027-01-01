@@ -2016,30 +2016,28 @@ def quitting(mac):
     if not mac.session():
         mac.start_session()
 
-    def end_and_quit():
-        mac.call("automation_tray", id="quit")
-        mac.wait("the question", lambda: mac.text("#quit-confirm-title"), 8)
-        mac.js("setTimeout(() => document.querySelector('[data-action=\"confirm-quit\"]').click(), 200)")
-        mac.gone()
-        return equal(mac.last_session()["ended_reason"], "stopped", "how the session was saved")
-    mac.check("End and quit saves the session and exits", end_and_quit)
-    mac.start()
+    for name, ask in (("End and quit", lambda: mac.call("automation_tray", id="quit")), ("the red button, then End and quit,", by_red_button)):
+        def end_and_quit():
+            if not mac.session():
+                mac.start_session()
+            ask()
+            mac.wait("the question", lambda: mac.text("#quit-confirm-title"), 8)
+            mac.js("setTimeout(() => document.querySelector('[data-action=\"confirm-quit\"]').click(), 200)")
+            mac.gone()
+            return equal(mac.last_session()["ended_reason"], "stopped", "how the session was saved")
+        mac.check(f"{name} saves the session and exits", end_and_quit)
+        if not mac.pid():
+            mac.start()
 
-    def without_a_session():
-        by_key(12)
-        mac.gone(10)
-        return "exited"
-    mac.check("Cmd-Q with no session quits at once", without_a_session)
-    if not mac.pid():
-        mac.start()
-
-    def event_without_a_session():
-        by_event()
-        mac.gone(10)
-        return "exited"
-    mac.check("the Dock's Quit, sent as its event, with no session quits at once", event_without_a_session)
-    if not mac.pid():
-        mac.start()
+    for name in ("Cmd-Q", "the Dock's Quit, sent as its event,", "the red button", "Cmd-W"):
+        def without_a_session():
+            mac.end_session()
+            ways[name]()
+            mac.gone(10)
+            return "exited"
+        mac.check(f"{name} with no session quits at once", without_a_session)
+        if not mac.pid():
+            mac.start()
 
 
 def recovery(mac):
