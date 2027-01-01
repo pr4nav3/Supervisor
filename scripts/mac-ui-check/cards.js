@@ -23,7 +23,7 @@ for (const [rule, value] of Object.entries(RULES)) {
     document.body.appendChild(f);
     const loaded = new Promise((r) => (f.onload = r));
     f.src = M + query; await loaded; await sleep(700);
-    f.contentWindow.HTMLMediaElement.prototype.play = async () => {};
+    f.contentWindow.OfflineAudioContext = undefined; f.contentWindow.HTMLMediaElement.prototype.play = async () => {};
     const d = f.contentDocument, s = d.createElement("style");
     s.textContent = "*,*::before,*::after{animation:none!important;transition:none!important}" + css; d.head.appendChild(s);
     d.querySelector('[data-tab="settings"]').click(); await sleep(300); d.querySelector('[data-action="open-voice-settings"]').click(); await sleep(700);
