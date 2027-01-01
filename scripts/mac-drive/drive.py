@@ -2555,7 +2555,8 @@ def run(mac, names):
 
 # All of them in two drives of about an hour, so a Mac that is lost costs half.
 CUT = list(SCENARIOS).index("held_clicks")
-HALVES = {"first-half": list(SCENARIOS)[:CUT], "second-half": list(SCENARIOS)[CUT:]}
+# `starts` is only for the build that prints its times (mac-timed).
+HALVES = {"first-half": [name for name in list(SCENARIOS)[:CUT] if name != "starts"], "second-half": list(SCENARIOS)[CUT:]}
 
 
 def main():

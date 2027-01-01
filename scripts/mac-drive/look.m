@@ -216,6 +216,8 @@ static void post(CGEventType type, CGPoint at, int count) {
         type == kCGEventRightMouseDown || type == kCGEventRightMouseUp ? kCGMouseButtonRight : kCGMouseButtonLeft);
     // Without a click count of its own WebKit takes the press and the release but makes no click.
     if (type != kCGEventMouseMoved) CGEventSetIntegerValueField(event, kCGMouseEventClickState, count);
+    // Else it may take over the Ctrl of a Cmd-Ctrl-F pressed before, and a click with Ctrl brings a menu.
+    CGEventSetFlags(event, 0);
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
 }
