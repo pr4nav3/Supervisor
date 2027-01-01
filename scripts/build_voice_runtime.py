@@ -20,6 +20,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+from licences import copy_licences
+
 
 WORKER_NAME = "supervisor-voice-worker"
 HIDDEN_IMPORTS = [
@@ -27,6 +29,11 @@ HIDDEN_IMPORTS = [
 ]
 COPY_METADATA = [
     "requests",
+]
+# Chatterbox needs pykakasi (GPL-3.0-or-later) only to read Japanese, with its multilingual model.
+# This engine has the English one.
+LEFT_OUT = [
+    "pykakasi",
 ]
 
 
@@ -93,6 +100,8 @@ def build_runtime(output: Path) -> None:
         command.extend(["--hidden-import", module])
     for package in COPY_METADATA:
         command.extend(["--copy-metadata", package])
+    for module in LEFT_OUT:
+        command.extend(["--exclude-module", module])
     command.append(str(worker))
 
     subprocess.run(
@@ -101,6 +110,7 @@ def build_runtime(output: Path) -> None:
         cwd=repo,
         env=env,
     )
+    copy_licences(runtime_dir / "licenses", LEFT_OUT)
     zip_dir(runtime_dir, output)
 
 
