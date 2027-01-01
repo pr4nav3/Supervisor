@@ -274,14 +274,8 @@ async function init(): Promise<void> {
       return refreshSnapshotNow();
     });
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
-    await listen("quit-requested", () => {
-      setQuitAsked(true);
-      render();
-    });
-    await listen<boolean>("quit-question", (event) => {
-      setQuitAsked(event.payload);
-      render();
-    });
+    await listen("quit-requested", () => setQuitAsked(true));
+    await listen<boolean>("quit-question", (event) => setQuitAsked(event.payload));
   }
   await refreshSnapshot();
   historyHydrated = true;
