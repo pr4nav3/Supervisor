@@ -2074,17 +2074,22 @@ def question_stays(mac):
         def test():
             rounds, lost = [], 0
             for _ in range(int(os.environ.get("DRIVE_TIMES", 1))):
-                before()
+                order = []
+                def note(when):
+                    order.append([when, [w["app"] + (" card" if w["app"] == "Supervisor" and w["w"] < MAIN_WIDTH else "") for w in mac.windows()]])
+                before(note)
                 since = time.time()
+                note("before the card")
                 if card:
                     mac.wait("the round's card", round_card, 8)
+                    note("with the card")
                 mac.js(WRITE_CLICKS_DOWN)
                 at = place()
                 known = {"s after the other app": round(time.time() - since, 2), "ours active": mac.look("active", mac.pid())["active"],
                          "has the keyboard": [page for page in ("main", "overlay") if mac.js("return document.hasFocus()", page)]}
                 there = next((w["app"] for w in mac.windows() if w["x"] < at[0] < w["x"] + w["w"] and w["y"] < at[1] < w["y"] + w["h"]), None)
                 if there != name:
-                    raise RuntimeError(f"not tested: {there}'s window lay there, not {name}'s: {[[w['app'], w['x'], w['y'], w['w'], w['h']] for w in mac.windows()]}")
+                    raise RuntimeError(f"not tested: {there}'s window lay there, not {name}'s: front to back, {order}")
                 mac.look("click", *at)
                 until, seen = time.time() + 4, []
                 while time.time() < until:
@@ -2109,10 +2114,11 @@ def question_stays(mac):
         window = mac.main_window()
         return window["x"] + window["w"] - 60, window["y"] + window["h"] - 20
 
-    def other_between():
+    def other_between(note):
         """Another app's window over ours, and Neutral, small, in front."""
         subprocess.run(["open", str(mac.other_app), "--args", "stage", "Other window", "900"], check=True, timeout=30)
         mac.wait("the other app in front", lambda: mac.front() == "Other" and any(w["app"] == "Other" for w in mac.windows()), 30)
+        note("the third app just opened")
         open_stage(mac, "corner")
 
     def its_corner():
@@ -2185,7 +2191,7 @@ def question_stays(mac):
     mac.check("right after another app came forward, a click on a third app's window under a card brings that forward",
               at_once("Other", True, other_between, its_corner), lambda: close("Neutral", "Other"))
     mac.check("right after another app came forward, a click on our window under a card brings it forward",
-              at_once("Supervisor", True, lambda: open_stage(mac), our_corner), lambda: close("Neutral"))
+              at_once("Supervisor", True, lambda note: open_stage(mac), our_corner), lambda: close("Neutral"))
     stood = mac.main_window()
     put_back = lambda: stood and place(stood["x"], stood["y"])
     for gap in (0.1, 0.2, 0.35):
@@ -2194,7 +2200,7 @@ def question_stays(mac):
     mac.check("after Cancel the round's card comes", after_cancel)
     mac.check("Got it closes it", got_it, lambda: mac.end_session())
     mac.check("right after another app came forward, a click on our window without a card brings it forward",
-              at_once("Supervisor", False, lambda: open_stage(mac), our_corner), lambda: close("Neutral"))
+              at_once("Supervisor", False, lambda note: open_stage(mac), our_corner), lambda: close("Neutral"))
     for gap in (0.1, 0.35):
         mac.check(f"a double click on Cancel, {gap} s apart, presses nothing on a reminder's card",
                   cancel_twice(gap, "allow-session", distraction_is_up, lambda: mac.session()["exceptions"]),
