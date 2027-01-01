@@ -2904,6 +2904,102 @@ def suggestions(name):
     quit_app("suggestions", expect=(".*",))
 
 
+def bar_time(hwnd, name):
+    """One look at a bar already found, by the app's own calls: as before, and with the question whether its list is open."""
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as U
+    it = comtypes.client.CreateObject(U.CUIAutomation8, interface=U.IUIAutomation2)
+    it.ConnectionTimeout = it.TransactionTimeout = 300
+    which = it.CreatePropertyCondition(U.UIA_AutomationIdPropertyId, "urlbar-input") if name == "firefox" else it.CreatePropertyCondition(U.UIA_ClassNamePropertyId, "OmniboxViewViews")
+    bar = it.ElementFromHandle(hwnd).FindFirst(U.TreeScope_Descendants, which)
+    for way in ("before", "after", "before", "after"):
+        spent = []
+        for _ in range(20):
+            at = time.perf_counter()
+            bar.GetCurrentPattern(U.UIA_ValuePatternId).QueryInterface(U.IUIAutomationValuePattern).CurrentValue
+            bar.CurrentHasKeyboardFocus
+            if way == "after":
+                try:
+                    state = bar.GetCurrentPattern(U.UIA_ExpandCollapsePatternId).QueryInterface(U.IUIAutomationExpandCollapsePattern).CurrentExpandCollapseState
+                except Exception as error:
+                    state = repr(error)[:60]
+            spent.append(1000 * (time.perf_counter() - at))
+        spent.sort()
+        log(f"  reading the bar, {way}: middle {spent[10]:.1f} ms, longest {spent[-1]:.1f} ms", f"| its list: {state}" if way == "after" else "")
+
+
+@step
+def leaves(browser, name, how, act, wanted):
+    """On a suggestion for youtube.com over example.com; then the person goes on. How soon is the real address named?"""
+    bring(browser)
+    key("esc"); key("esc")
+    key("ctrl", "1")
+    time.sleep(1)
+    site(browser, "example.com")
+    time.sleep(2)
+    bring(browser)
+    key("ctrl", "l")
+    type_text("youtub")
+    time.sleep(3)
+    for _ in range(11):
+        if "youtube.com" in str(bar_says(browser, name).get("bar")):
+            break
+        key("down")
+        time.sleep(0.8)
+    time.sleep(2)
+    on_it = [bar_says(browser, name).get("bar"), place_now()[0]]
+    check(f"{name}: example.com while on the suggestion, before {how}", "youtube.com" in str(on_it[0]) and "example.com" in str(on_it[1]), on_it)
+    began = time.time()
+    act()
+    named = wait(how, lambda: wanted in str(place_now()[0]).lower() and round(time.time() - began, 1), 12, every=0.1)
+    time.sleep(2)
+    after = [place_now()[0] for _ in range(4) if not time.sleep(0.7)]
+    check(f"{name}: {how}: the app names {wanted}, and goes on naming it", named and all(wanted in str(one).lower() for one in after), [named, after, title(browser), bar_says(browser, name)])
+    log(f"  {how}: {wanted} named after {named} s (the page has to load where one opens)")
+    picture(f"{name}-{how}")
+
+
+def stick(name):
+    browser = browser_at(name, "https://example.com", "https://www.reddit.com")
+    site(browser, "www.youtube.com")
+    time.sleep(3)
+    open_app()
+    skip_first_run()
+    begin_normal("goes on")
+    call("snooze_session")
+    left, top, right, bottom = rect(browser)
+    page = lambda: click_at(left + 14, bottom - 60)
+    def leave_with_escape():
+        key("esc"); key("esc")
+        page()
+    leaves(browser, name, "Enter", lambda: key("enter"), "youtube")
+    leaves(browser, name, "Escape", leave_with_escape, "example.com")
+    leaves(browser, name, "a click into the page", page, "example.com")
+    leaves(browser, name, "the other tab", lambda: key("ctrl", "2"), "reddit")
+    def another_window():
+        key("ctrl", "n")
+        time.sleep(3)
+        key("ctrl", "l")
+        type_text("www.reddit.com")
+        key("enter")
+    leaves(browser, name, "another window", another_window, "reddit")
+    key("alt", "f4")
+    time.sleep(2)
+    serve()
+    site(browser, "localhost:8123/heavy.html")
+    time.sleep(10)
+    bar_time(browser, name)
+    end_from("main")
+    time.sleep(1)
+    quit_app("goes on", expect=(".*",))
+
+
+def job_stickfirefox(): stick("firefox")
+def job_stickedge(): stick("edge")
+def job_stickchrome(): stick("chrome")
+
+
 def job_suggestfirefox(): suggestions("firefox")
 def job_suggestedge(): suggestions("edge")
 def job_suggestchrome(): suggestions("chrome")

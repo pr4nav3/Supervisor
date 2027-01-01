@@ -14,10 +14,11 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCondition, IUIAutomationElement,
-    IUIAutomationTreeWalker, IUIAutomationValuePattern, TreeScope_Descendants,
-    UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
-    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ValuePatternId,
+    CUIAutomation8, ExpandCollapseState_Expanded, IUIAutomation, IUIAutomation2, IUIAutomationCondition,
+    IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationTreeWalker,
+    IUIAutomationValuePattern, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId,
+    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_ExpandCollapsePatternId, UIA_ListItemControlTypeId, UIA_ValuePatternId,
 };
 
 /// A hung browser must not stall the 1 s session tick.
@@ -101,7 +102,7 @@ impl Reader {
                 }
             },
         };
-        match read_bar(&bar) {
+        match self.read_bar(&bar) {
             Some(read) => read,
             None => {
                 // Stale after a toolbar rebuild or a closed window: search again next tick.
@@ -133,16 +134,29 @@ impl Reader {
         }
         Some(bar)
     }
-}
 
-unsafe fn read_bar(bar: &IUIAutomationElement) -> Option<BrowserRead> {
-    let value: IUIAutomationValuePattern = bar.GetCurrentPatternAs(UIA_ValuePatternId).ok()?;
-    let address = value.CurrentValue().ok()?.to_string();
-    let editing = bar.CurrentHasKeyboardFocus().ok()?.as_bool();
-    Some(BrowserRead {
-        address: Some(address),
-        editing,
-    })
+    unsafe fn read_bar(&self, bar: &IUIAutomationElement) -> Option<BrowserRead> {
+        let value: IUIAutomationValuePattern = bar.GetCurrentPatternAs(UIA_ValuePatternId).ok()?;
+        let address = value.CurrentValue().ok()?.to_string();
+        let editing = bar.CurrentHasKeyboardFocus().ok()?.as_bool() || self.on_a_suggestion(bar);
+        Some(BrowserRead {
+            address: Some(address),
+            editing,
+        })
+    }
+
+    /// Down in the list under the bar, Edge and Firefox put the suggestion's address in the bar and
+    /// the keyboard on the suggestion. What has the keyboard is asked only while that list is open.
+    unsafe fn on_a_suggestion(&self, bar: &IUIAutomationElement) -> bool {
+        bar.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
+            .and_then(|list| list.CurrentExpandCollapseState())
+            .is_ok_and(|state| state == ExpandCollapseState_Expanded)
+            && self
+                .automation
+                .GetFocusedElement()
+                .and_then(|focused| focused.CurrentControlType())
+                .is_ok_and(|control| control == UIA_ListItemControlTypeId)
+    }
 }
 
 fn remember<V>(map: &mut HashMap<isize, V>, id: isize, value: V) {

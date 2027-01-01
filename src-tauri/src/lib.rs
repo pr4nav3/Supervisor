@@ -798,15 +798,10 @@ fn sync_session_webcam(app: &AppHandle) {
     let webcam = &state.webcam;
     // GPU mode that failed once this run would fail again every 30 s; CPU always works.
     let gpu = settings.webcam_gpu && !webcam.gpu_failed();
-    // The Settings preview too, without a session.
-    let gpu_hung = webcam.gpu_hung();
-    if gpu_hung || (wants && webcam.is_stalled()) {
+    if wants && webcam.is_stalled() {
         // Frozen, not crashed: kill it so the next tick starts a fresh one.
         eprintln!("webcam: worker sent nothing for a while; restarting it");
         webcam::stop_preview(webcam);
-        if gpu_hung {
-            webcam::report_error(app, "GPU mode: the webcam models did not start in time");
-        }
         return;
     }
     if wants {
@@ -2230,7 +2225,6 @@ fn start_session_ticker(app: AppHandle) {
                 // This loop runs every second; a long silence means the machine slept or froze.
                 if now.saturating_sub(last_loop) > session::LOST_TIME_AFTER {
                     sessions.record_lost_time(last_loop, now);
-                    state.webcam.slept();
                 }
                 last_loop = now;
                 let had_current = sessions.has_current();

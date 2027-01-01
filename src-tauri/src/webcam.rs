@@ -75,8 +75,6 @@ pub struct WebcamPreview {
     child: Mutex<Option<Child>>,
     /// The running worker sends preview JPEGs.
     preview: AtomicBool,
-    /// The running worker is on the GPU.
-    on_gpu: AtomicBool,
     failed_at: Arc<Mutex<Option<Instant>>>,
     /// When the running worker last sent a line; `None` until its first, so a slow start (model
     /// load, camera open, a virus scan of the first launch) is never mistaken for a hang.
@@ -116,22 +114,6 @@ impl WebcamPreview {
                 .is_some_and(|at| at.elapsed() >= FIRST_LINE_AFTER),
         };
         stalled && self.is_running()
-    }
-
-    /// A GPU worker due to be replaced without having sent a line: its start hangs, and would
-    /// again. Counts as GPU mode having failed this run; true once, to be said.
-    pub fn gpu_hung(&self) -> bool {
-        self.on_gpu.load(Ordering::SeqCst)
-            && self.last_line_at.lock().is_ok_and(|at| at.is_none())
-            && self.is_stalled()
-            && !self.gpu_failed.swap(true, Ordering::SeqCst)
-    }
-
-    /// The computer slept or froze: a worker still starting has its whole time again.
-    pub fn slept(&self) {
-        if let Ok(mut at) = self.spawned_at.lock() {
-            *at = at.map(|_| Instant::now());
-        }
     }
 
     pub fn gpu_failed(&self) -> bool {
@@ -258,7 +240,6 @@ fn spawn_worker(
     }
     *state.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
     state.preview.store(preview, Ordering::SeqCst);
-    state.on_gpu.store(gpu, Ordering::SeqCst);
     if let Ok(mut at) = state.failed_at.lock() {
         *at = None;
     }
@@ -506,9 +487,7 @@ use crate::macos::camera_access;
 
 #[cfg(test)]
 mod tests {
-    use super::{WebcamFrame, WebcamPreview, FIRST_LINE_AFTER};
-    use std::sync::atomic::Ordering;
-    use std::time::{Duration, Instant};
+    use super::WebcamFrame;
 
     /// `cargo test manual_camera_names -- --ignored --nocapture`
     #[test]
@@ -538,36 +517,6 @@ mod tests {
         assert_eq!(super::plain_worker_error(gpu), gpu);
         let raw = "[ONNXRuntimeError] : 7 : INVALID_PROTOBUF : Load model from yolo.onnx failed";
         assert!(super::plain_worker_error(raw).starts_with("Camera tracking could not start."));
-    }
-
-    #[test]
-    fn a_gpu_worker_replaced_without_a_line_counts_as_gpu_mode_having_failed() {
-        // Anything that runs for a while stands in for the worker.
-        let (program, args) = if cfg!(windows) { ("ping", ["-n", "60", "127.0.0.1"].as_slice()) } else { ("sleep", ["60"].as_slice()) };
-        let state = WebcamPreview::default();
-        let child = std::process::Command::new(program).args(args).stdout(std::process::Stdio::null()).spawn().unwrap();
-        *state.child.lock().unwrap() = Some(child);
-        let quiet_for = |time: Duration, gpu: bool, line: Option<Instant>| {
-            *state.spawned_at.lock().unwrap() = Some(Instant::now().checked_sub(time).unwrap());
-            *state.last_line_at.lock().unwrap() = line;
-            state.on_gpu.store(gpu, Ordering::SeqCst);
-            state.gpu_hung()
-        };
-        let long = FIRST_LINE_AFTER + Duration::from_secs(1);
-        let stalled = Instant::now().checked_sub(super::STALL_AFTER);
-        assert!(!quiet_for(Duration::from_secs(50), true, None), "still starting");
-        assert!(!quiet_for(long, false, None), "on the processor");
-        assert!(!quiet_for(long, true, stalled), "it had worked");
-        assert!(state.is_stalled() && !state.gpu_failed());
-        *state.last_line_at.lock().unwrap() = None;
-        state.slept();
-        assert!(!state.gpu_hung(), "asleep for most of it");
-        assert!(quiet_for(long, true, None));
-        assert!(state.gpu_failed());
-        assert!(!state.gpu_hung(), "said once");
-        state.forget_gpu_failure();
-        assert!(!state.gpu_failed(), "Run on GPU off and on tries it afresh");
-        super::stop_preview(&state);
     }
 
     #[test]
