@@ -62,6 +62,14 @@ class GpuTests(unittest.TestCase):
             ):
                 self.start(platform, "gpu", mock.Mock(side_effect=Exception("Failed to create MLModel")))
 
+    def test_only_coreml_is_told_it_gets_one_picture_at_a_time(self):
+        for platform, device, told in (("darwin", "gpu", [mock.call("N", 1)]), ("darwin", "cpu", []), ("win32", "gpu", []), ("win32", "cpu", [])):
+            with self.subTest(platform=platform, device=device), mock.patch.object(detectors.ort, "SessionOptions") as options:
+                session = mock.Mock()
+                session.return_value.get_providers.return_value = [detectors.GPU_PROVIDERS[platform][0]]
+                self.start(platform, device, session)
+                self.assertEqual(options.return_value.add_free_dimension_override_by_name.call_args_list, told)
+
 
 class NmsTests(unittest.TestCase):
     def test_overlapping_phone_and_person_both_survive(self):

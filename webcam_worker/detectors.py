@@ -50,6 +50,10 @@ def create_session(onnx_path: Path, device: str, threads: int) -> ort.InferenceS
     # DirectML cannot use memory patterns or parallel execution.
     opts.enable_mem_pattern = False
     opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    if sys.platform == "darwin":
+        # CoreML cannot start the phone check with its number of pictures (N) left open. It gets one
+        # at a time; the detector has no N.
+        opts.add_free_dimension_override_by_name("N", 1)
     try:
         session = ort.InferenceSession(
             model, sess_options=opts, providers=[(name, options), "CPUExecutionProvider"]
