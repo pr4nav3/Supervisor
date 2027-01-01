@@ -1191,6 +1191,7 @@ def double_click(mac):
                     "the session": mac.session()["status"], "in front": mac.front(),
                     "windows in the same order": [w["id"] for w in mac.windows() if w["id"] in order] == [i for i in order if i in {w["id"] for w in mac.windows()}]}
             if place != "the app":
+                seen["everything our page got"] = mac.js("return window.driveClicks")
                 # What a person would have pressed there, in the page's own coordinates.
                 seen["at that place"] = mac.js(
                     f"const top = document.elementFromPoint({x - under['x']}, {y - under['y'] - under['h']} + innerHeight);"
