@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 0600edc135e85fb2a3f08442fbcbc249cedb9255
+          ref: 89e9e0cd380cda4a63a53b657819da30a5e4e991
           path: app
           fetch-depth: 0
           persist-credentials: false
