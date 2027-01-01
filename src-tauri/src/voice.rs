@@ -610,6 +610,8 @@ pub struct VoiceSystemInfo {
     pub min_free_ram_bytes: u64,
     pub last_peak_ram_bytes: Option<u64>,
     pub has_enough_ram: Option<bool>,
+    /// Too little memory in the machine itself: closing apps can't help.
+    pub too_small: bool,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -783,7 +785,7 @@ pub fn start_model_download(
 
     // Hashing the installed model takes seconds, so it happens on the worker thread: this
     // returns at once in the Checking phase, and Downloading starts with the first fetch.
-    let required_bytes = pack_required_bytes(&root);
+    let required_bytes = model_status(&root).required_bytes;
     let Some(cancel) = claim_download(&state, required_bytes)? else {
         let download = state.lock().map_err(|_| RESTART_FOR_DOWNLOADS.to_string())?;
         return Ok(download_snapshot(&download, &root));
@@ -816,8 +818,7 @@ pub fn start_model_download(
                     mark_update_checked_at(&root_for_worker);
                     download.phase = VoiceDownloadPhase::Complete;
                     download.up_to_date = !fetched;
-                    download.downloaded_bytes = pack_required_bytes(&root_for_worker);
-                    download.total_bytes = download.downloaded_bytes;
+                    download.downloaded_bytes = download.total_bytes;
                 }
                 Err(error) if cancel.load(Ordering::SeqCst) || error == DOWNLOAD_CANCELLED => {
                     download.phase = VoiceDownloadPhase::Idle;
@@ -1320,9 +1321,21 @@ fn download_snapshot(state: &VoiceDownloadState, root: &Path) -> VoiceDownloadSn
     }
 }
 
-fn pack_required_bytes(root: &Path) -> u64 {
-    let runtime = voice_runtime::status(root);
-    required_model_bytes() + runtime.required_bytes.unwrap_or(0)
+/// The model's progress counted from its first fetch, after `engine` bytes of the engine's program:
+/// what was in place before (`download_model_files` passes it first) is not part of the download.
+fn only_fetched(engine: u64) -> impl FnMut(DownloadProgress) -> DownloadProgress {
+    let (mut in_place, mut fetching) = (0, false);
+    move |model| {
+        fetching |= model.step == DownloadStep::Downloading;
+        if !fetching {
+            in_place = model.downloaded_bytes;
+        }
+        DownloadProgress {
+            downloaded_bytes: engine + model.downloaded_bytes - in_place,
+            total_bytes: engine + model.total_bytes - in_place,
+            step: model.step,
+        }
+    }
 }
 
 /// Ok(true) when anything was fetched; Ok(false) means everything was already in place.
@@ -1334,23 +1347,21 @@ fn download_pack_to_with_progress(
     let was_installed = engine_installed_at(root);
     let mut fetched = false;
     let model_bytes = missing_bytes(&model_dir(root), MODEL_FILES);
+    let model_total: u64 =
+        MODEL_FILES.iter().filter(|file| !model_file_valid(&model_dir(root), file)).map(|file| file.bytes).sum();
     let runtime = voice_runtime::install_runtime(root, model_bytes, Arc::clone(&cancel), |runtime_progress| {
         fetched |= runtime_progress.step == DownloadStep::Downloading;
         progress(DownloadProgress {
             downloaded_bytes: runtime_progress.downloaded_bytes,
-            total_bytes: required_model_bytes() + runtime_progress.total_bytes,
+            total_bytes: model_total + runtime_progress.total_bytes,
             step: runtime_progress.step,
         });
     })
     .map_err(|error| engine_step_error(error, was_installed && !fetched))?;
-    let runtime_bytes = runtime.required_bytes.unwrap_or(0);
+    let mut counted = only_fetched(if fetched { runtime.required_bytes.unwrap_or(0) } else { 0 });
 
     let fetched_model = download_model_files(&model_dir(root), MODEL_FILES, MODEL_RELEASE_URL, cancel, |model_progress| {
-        progress(DownloadProgress {
-            downloaded_bytes: runtime_bytes + model_progress.downloaded_bytes,
-            total_bytes: runtime_bytes + required_model_bytes(),
-            step: model_progress.step,
-        })
+        progress(counted(model_progress));
     })?;
     Ok(fetched || fetched_model)
 }
@@ -1404,8 +1415,8 @@ fn part_path(target: &Path) -> PathBuf {
 }
 
 /// Fetches only the files whose size or hash disagrees with the table; a file that matches is
-/// counted and never touched. Ok(true) when anything was fetched. `release` is where the files
-/// are published.
+/// counted, before the first fetch, and never touched. Ok(true) when anything was fetched.
+/// `release` is where the files are published.
 fn download_model_files(
     dir: &Path,
     files: &[ModelFile],
@@ -1425,6 +1436,8 @@ fn download_model_files(
     ensure_free_space(dir, missing_bytes(dir, files))?;
     let client = voice_runtime::download_client()?;
     let mut completed_bytes = 0u64;
+    let mut files: Vec<_> = files.iter().collect();
+    files.sort_by_key(|file| !model_file_valid(dir, file));
 
     for file in files {
         if cancel.load(Ordering::SeqCst) {
@@ -1948,7 +1961,12 @@ fn system_info(root: &Path, worker_loaded: bool) -> VoiceSystemInfo {
         last_peak_ram_bytes: load_generation_budget(root).last_peak_ram_bytes,
         has_enough_ram: ram_allows_job(available_ram_bytes, total_ram_bytes, need)
             .map(|ok| ok && macos_pressure_allows()),
+        too_small: machine_too_small(total_ram_bytes),
     }
+}
+
+fn machine_too_small(total_ram_bytes: Option<u64>) -> bool {
+    total_ram_bytes.is_some_and(|bytes| bytes < MIN_REQUIRED_RAM_BYTES)
 }
 
 /// The free memory that decides whether a line may be made, and how much of it is needed.
@@ -1970,10 +1988,7 @@ fn ram_allows_job(
     need: u64,
 ) -> Option<bool> {
     let available_ok = available_ram_bytes.map(|bytes| bytes >= need)?;
-    let machine_ok = total_ram_bytes
-        .map(|bytes| bytes >= MIN_REQUIRED_RAM_BYTES)
-        .unwrap_or(true);
-    Some(available_ok && machine_ok)
+    Some(available_ok && !machine_too_small(total_ram_bytes))
 }
 
 fn macos_pressure_allows() -> bool {
@@ -1994,6 +2009,9 @@ fn macos_pressure_allows() -> bool {
 }
 
 fn ensure_generation_ram(worker_loaded: bool) -> Result<(), String> {
+    if machine_too_small(total_ram_bytes()) {
+        return Err("This computer has too little memory to generate lines: that takes 8 GB.".into());
+    }
     if !macos_pressure_allows() {
         return Err(
             "macOS is under memory pressure. Close other apps, then try again.".into(),
@@ -2963,6 +2981,9 @@ mod tests {
         assert_eq!(allows(Some(GIBIBYTE), laptop, true), Some(true));
         assert_eq!(allows(Some(GIBIBYTE - 1), laptop, true), Some(false));
         assert_eq!(allows(Some(2 * GIBIBYTE), laptop, false), Some(false));
+
+        assert!(machine_too_small(Some(6 * GIBIBYTE)), "no closing of apps helps a 6 GB computer");
+        assert!(!machine_too_small(laptop) && !machine_too_small(None));
     }
 
     #[test]
@@ -3118,6 +3139,50 @@ mod tests {
         assert_eq!(result, Err(voice_runtime::SERVER_REFUSED.to_string()));
         assert_eq!(server.join().unwrap(), "GET /chatterbox-nano-short.bin HTTP/1.1");
         assert_eq!(fs::read(&path).unwrap(), b"short", "the installed file stays until a good one replaces it");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_download_counts_only_what_it_fetches() {
+        let dir = test_dir("count-fetched");
+        fs::create_dir_all(&dir).unwrap();
+        let hash = |bytes: &[u8]| -> &'static str {
+            fs::write(dir.join("hashed"), bytes).unwrap();
+            Box::leak(sha256_file(&dir.join("hashed"), &AtomicBool::new(false)).unwrap().into_boxed_str())
+        };
+        // The missing file comes first in the table: what is in place has to be passed before it.
+        let table = [
+            ModelFile { path: "missing.bin", bytes: 5, sha256: hash(b"model") },
+            ModelFile { path: "installed.bin", bytes: 9, sha256: hash(b"installed") },
+        ];
+        fs::write(dir.join("installed.bin"), b"installed").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let release = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmodel").unwrap();
+        });
+        // 100 bytes of the engine's program came before.
+        let mut counted = only_fetched(100);
+        let mut reports = Vec::new();
+        let fetched = download_model_files(&dir, &table, &release, Arc::new(AtomicBool::new(false)), |progress| {
+            reports.push(counted(progress));
+        });
+        server.join().unwrap();
+        assert_eq!(fetched, Ok(true));
+        let fetching: Vec<_> = reports.iter().filter(|report| report.step == DownloadStep::Downloading).collect();
+        assert!(fetching.iter().all(|report| report.total_bytes == 105 && report.downloaded_bytes >= 100), "{reports:?}");
+        assert_eq!(reports.last().map(|report| (report.downloaded_bytes, report.total_bytes)), Some((105, 105)));
+
+        // A newer engine over a whole model is the engine's size and no more.
+        let mut counted = only_fetched(100);
+        let mut last = None;
+        let fetched = download_model_files(&dir, &table, NOTHING_LISTENS, Arc::new(AtomicBool::new(false)), |progress| {
+            last = Some(counted(progress));
+        });
+        assert_eq!(fetched, Ok(false));
+        assert_eq!(last.map(|report| (report.downloaded_bytes, report.total_bytes)), Some((100, 100)));
         let _ = fs::remove_dir_all(dir);
     }
 

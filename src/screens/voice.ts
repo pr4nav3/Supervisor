@@ -108,7 +108,7 @@ function voiceLayoutKey(status: VoiceBackendStatus | null): string {
     return "";
   }
   return [
-    status.system.has_enough_ram ? 1 : 0,
+    status.system.has_enough_ram ?? "unknown",
     status.model.installed ? 1 : 0,
     status.runtime.installed ? 1 : 0,
     status.profiles.map((profile) => `${profile.profile_id}:${profile.clips.length}`).join(","),
@@ -295,6 +295,9 @@ function memoryTileValue(): string {
   const system = voiceBackend?.system;
   const free = system?.available_ram_bytes ?? null;
   const need = system?.min_free_ram_bytes ?? 0;
+  if (machineTooSmall()) {
+    return "Needs 8 GB";
+  }
   if (free === null) {
     return "Unknown";
   }
@@ -305,7 +308,7 @@ function renderVoiceHelpModal(): string {
         ${modalHead("voice-info-head", "voice-help-title", "Voices", "How voice cloning works", "close-voice-help")}
         <p>Supervisor reminds you with short spoken lines. Record anyone for about twenty seconds and generate their lines once. After that the lines are files on this computer, ready to play.</p>
         <ol class="voice-help-steps">
-          <li><strong>Record a voice.</strong> Press + New voice and read the prompt aloud. The starter voices come ready.</li>
+          <li><strong>Record a voice.</strong> Download the voice engine, then press + New voice and read the prompt aloud. The starter voices come ready.</li>
           <li><strong>Pick a personality.</strong> It's what the voice says, from Gentle to Stern, or one you write. Each has lines for when you get distracted, when your phone or watch shows up, and when a round or session ends.</li>
           <li><strong>Generate its lines.</strong> Press Generate under the lines. The first takes about ${FIRST_CLIP_SECONDS} seconds while the voice engine warms up, the rest about ${NEXT_CLIP_SECONDS} seconds each. It needs the voice engine installed and some free memory.</li>
           <li><strong>Select it.</strong> Once its back to work lines are generated, select the voice under Voices.</li>
@@ -313,6 +316,9 @@ function renderVoiceHelpModal(): string {
         <p class="quiet">Listen to each line. If one sounds off, press Edit and regenerate it.</p>
       `);
 }
+
+/** The engine stays loaded after a line (WORKER_IDLE_TIMEOUT in voice.rs), so the next one comes fast. */
+const ENGINE_RUNS = "It runs while lines are being generated and for about two minutes after.";
 
 function renderModelInfoModal(): string {
   const model = voiceBackend?.model;
@@ -324,12 +330,12 @@ function renderModelInfoModal(): string {
         ${installed && model && program ? `<p>Takes up ${escapeHtml(formatBytes(model.installed_bytes + program))} on disk.</p>` : ""}
         <p>${
           installed && voiceDownload?.phase === "complete" && voiceDownload.up_to_date
-            ? "Up to date: nothing to download. It only runs while lines are being generated."
+            ? `Up to date: nothing to download. ${ENGINE_RUNS}`
             : installed && voiceDownload?.check_failed
-            ? `${voiceDownload.message} It only runs while lines are being generated.`
+            ? `${voiceDownload.message} ${ENGINE_RUNS}`
             : installed
-            ? "It only runs while lines are being generated. Supervisor downloads a newer voice engine by itself once a day; this button checks now."
-            : `A one-time download of about ${escapeHtml(formatBytes(model?.required_bytes ?? 0))}. Generated lines play without it; generating new ones needs it.`
+            ? `${ENGINE_RUNS} Supervisor checks for a newer one once a day and downloads it by itself; this button checks now.`
+            : `About ${escapeHtml(formatBytes(model?.required_bytes ?? 0))} to download; newer ones then come by themselves. Generated lines play without it; generating new ones needs it. ${machineTooSmall() ? TOO_LITTLE_MEMORY : ""}`
         }</p>
         <div class="modal-actions">
           ${installed ? `<button class="danger" type="button" data-action="ask-delete-model" ${busy ? "disabled" : ""}>Delete voice engine</button>` : ""}
@@ -342,28 +348,36 @@ function renderMemoryInfoModal(): string {
   const system = voiceBackend?.system;
   const free = system?.available_ram_bytes ?? null;
   const need = system?.min_free_ram_bytes ?? 0;
-  const peak = system?.last_peak_ram_bytes ?? null;
   const locked = ramGenerationLocked();
+  const title = machineTooSmall() ? "Not enough memory" : locked ? "Not enough free memory" : free === null ? "Free memory unknown" : "Enough memory";
   return modal("voice-popup", "memory-info-title", `
-        ${modalHead("voice-info-head", "memory-info-title", "Memory", locked ? "Not enough free memory" : "Enough memory", "close-memory-info")}
-        <p>Generating lines starts the voice engine (about ${FIRST_CLIP_SECONDS} seconds the first time) and needs:</p>
+        ${modalHead("voice-info-head", "memory-info-title", "Memory", title, "close-memory-info")}
+        <p>Generating lines starts the voice engine, which takes about ${FIRST_CLIP_SECONDS} seconds, and needs:</p>
         <div class="voice-kv">
           <div><span>Needs free</span><strong>${escapeHtml(need ? formatBytes(need) : "—")}</strong></div>
           <div><span>Free now</span><strong class="${locked ? "is-bad" : ""}" data-ram-free>${escapeHtml(free === null ? "—" : formatBytes(free))}</strong></div>
           <div><span>In this machine</span><strong>${escapeHtml(system?.total_ram_bytes ? formatBytes(system.total_ram_bytes) : "—")}</strong></div>
         </div>
-        <p data-ram-copy>${escapeHtml(ramLockCopy(locked, peak))}</p>
+        <p data-ram-copy>${escapeHtml(ramLockCopy())}</p>
         <div class="modal-actions">
           <button class="${locked ? "primary" : ""}" type="button" data-action="check-ram">Check again</button>
         </div>
       `);
 }
 
-function ramLockCopy(locked: boolean, peak: number | null): string {
-  if (locked) {
+function ramLockCopy(): string {
+  const system = voiceBackend?.system;
+  if (machineTooSmall()) {
+    return TOO_LITTLE_MEMORY;
+  }
+  if (ramGenerationLocked()) {
     return "Close other apps, then check again.";
   }
-  return peak ? `Plenty right now. The last line used up to ${formatBytes(peak)} while it was being made.` : "Plenty right now. It's only used while a line is being made.";
+  if (system?.available_ram_bytes == null) {
+    return "Free memory couldn't be measured. Check again.";
+  }
+  const peak = system.last_peak_ram_bytes;
+  return peak ? `Plenty right now. Making a line has used up to ${formatBytes(peak)} here.` : `Plenty right now. ${ENGINE_RUNS}`;
 }
 
 /** The memory tile and popup follow the live numbers without a full render. */
@@ -377,10 +391,10 @@ function paintVoiceRam(): void {
   const value = document.querySelector("[data-memory-value]");
   if (value) {
     value.textContent = memoryTileValue();
-    value.closest("[data-memory-tile]")?.classList.toggle("is-bad", locked);
+    value.closest("[data-memory-tile]")?.classList.toggle("is-bad", free === null || locked);
   }
   document.querySelectorAll("[data-ram-copy]").forEach((copy) => {
-    copy.textContent = ramLockCopy(locked, system.last_peak_ram_bytes ?? null);
+    copy.textContent = ramLockCopy();
   });
   // A hint that says how much is free keeps saying it as the number moves.
   document.querySelectorAll("[data-ram-lock]").forEach((node) => {
@@ -577,7 +591,7 @@ function renderDownloadBusyModal(): string {
   const note = done
     ? "You can close this and start cloning a voice."
     : checking
-      ? "Nothing is downloaded unless part of it is missing."
+      ? "Nothing is downloaded unless a part is missing or there is a newer one."
       : `This is a ${total > 0 ? formatBytes(total) : "large"} download and can take several minutes depending on your connection.`;
 
   return `
@@ -704,7 +718,8 @@ async function pollDownload(): Promise<void> {
       voiceBusy = null;
       await refreshVoiceStatus(false);
       render();
-      showFeedback("Download canceled");
+      const kept = !modelInstalled() && (voiceBackend?.model.installed_bytes || voiceBackend?.runtime.installed);
+      showFeedback(kept ? "Download canceled. The finished parts are kept." : "Download canceled");
       return;
     }
     if (download.phase === "error") {
@@ -778,7 +793,7 @@ function paintDownloadProgress(): void {
  *  each one and unpacks the engine: the bar stands still then, so the words say why. */
 function downloadWords(download: VoiceDownloadSnapshot | null): { title: string; eta: string } {
   if (download?.phase === "cancelling") {
-    return { title: "Cancelling download", eta: "Deleting partial files" };
+    return { title: "Cancelling download", eta: "Deleting the unfinished part" };
   }
   if (download?.step === "checking") {
     return { title: "Checking the download", eta: "A few seconds" };
@@ -1016,7 +1031,7 @@ async function deleteVoiceFilesOnly(): Promise<void> {
     return;
   }
 
-  await runVoiceBusy("delete-voice", async () => {
+  await runVoiceBusy("delete-lines", async () => {
     const profile = await invoke<VoiceProfileSummary>("delete_voice_profile_clips", { profileId });
     upsertProfile(profile);
     stopVoicePreview();
@@ -1644,12 +1659,13 @@ function voiceCardNote(voice: VoiceOption): string {
   return `<span class="voice-card-note">${escapeHtml(words)}</span>`;
 }
 
-/** The moments a voice has no line for in its personality: it says nothing when they come. */
-function voiceSilentMoments(voice: VoiceOption): string[] {
+/** The moments a voice has no line for in its personality: it says nothing when they come, but for
+ *  Phone down, where it says a back to work line (selectedNudgeClip). */
+function voiceGapMoments(voice: VoiceOption): (typeof MOMENTS)[number][] {
   return MOMENTS.filter((moment) => {
     const phrases = momentPhrases(voiceTone(voice), moment.id);
     return phrases.length > 0 && !phrases.some((phrase) => clipForPhrase(voice, phrase));
-  }).map((moment) => moment.label);
+  });
 }
 
 /** The chosen voice, when it has no back to work line it can play: every reminder then stays
@@ -1689,11 +1705,17 @@ export function renderVoiceGapNotice(voice: VoiceOption, where: "voice" | "start
     const done = nudge.filter((phrase) => clipForPhrase(voice, phrase)).length;
     words = `${voice.name} can't be picked yet: ${done} of ${nudge.length} back to work lines are ready. Generate the rest to use this voice.`;
   } else {
-    const silent = voiceSilentMoments(voice);
-    if (silent.length === 0) {
+    const gaps = voiceGapMoments(voice);
+    if (gaps.length === 0) {
       return "";
     }
-    words = `${voice.name} has no lines for ${new Intl.ListFormat("en-GB").format(silent)}, so ${voice.name} stays silent at those moments. Generate them to hear ${voice.name} there.`;
+    const phone = gaps.some((moment) => moment.id === "phone");
+    const then = !phone
+      ? "stays silent at those moments"
+      : gaps.length === 1
+        ? "says a back to work line then"
+        : "says a back to work line for Phone down and stays silent at the rest";
+    words = `${voice.name} has no lines for ${new Intl.ListFormat("en-GB").format(gaps.map((moment) => moment.label))}, so ${voice.name} ${then}. Generate them to hear ${phone && gaps.length === 1 ? "those instead" : `${voice.name} there`}.`;
   }
   const action =
     where === "start"
@@ -1733,10 +1755,20 @@ function modelInstalled(): boolean {
 }
 
 function ramGenerationLocked(): boolean {
-  return voiceBackend?.system.has_enough_ram === false;
+  return machineTooSmall() || voiceBackend?.system.has_enough_ram === false;
 }
 
+/** Under the least memory the voice engine takes, whatever is closed. */
+function machineTooSmall(): boolean {
+  return voiceBackend?.system.too_small === true;
+}
+
+const TOO_LITTLE_MEMORY = "This computer has too little memory to generate lines: that takes 8 GB.";
+
 export function ramLockMessage(): string {
+  if (machineTooSmall()) {
+    return TOO_LITTLE_MEMORY;
+  }
   const system = voiceBackend?.system;
   const need = system?.min_free_ram_bytes ? formatBytes(system.min_free_ram_bytes) : "enough";
   const free = system?.available_ram_bytes != null ? formatBytes(system.available_ram_bytes) : "unknown";
@@ -1749,6 +1781,9 @@ export const NO_ENGINE = "Download the voice engine first.";
 export function clipGenerateLockTitle(voice: VoiceOption): string {
   const engine = modelInstalled();
   const memory = !ramGenerationLocked();
+  if (machineTooSmall()) {
+    return TOO_LITTLE_MEMORY;
+  }
   if (!engine && !memory) {
     return "Download the voice engine and free up some memory first.";
   }
@@ -1867,6 +1902,8 @@ function voiceBusyTitle(): string {
       return "Deleting the voice engine";
     case "delete-voice":
       return "Deleting voice";
+    case "delete-lines":
+      return "Deleting its lines";
     default:
       return "Working";
   }

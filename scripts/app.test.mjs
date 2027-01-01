@@ -1625,3 +1625,58 @@ test("a second click where Delete was lands on Keep it", async () => {
   assert.equal(fromRight("keep"), place);
   rules.setRuleEditor(null);
 });
+
+test("a voice without Phone down lines is said to play a back to work line then, as it does", async () => {
+  await voicePage();
+  const clips = (...moments) =>
+    lines.phraseBank
+      .filter((phrase) => phrase.tone === "stern" && moments.includes(phrase.moment ?? "nudge"))
+      .map((phrase, index) => ({ clip_id: `${index}`, phrase_id: phrase.id, text: phrase.text, path: `${phrase.id}.wav` }));
+  const notice = async (...moments) => {
+    const mom = { profile_id: "mom", display_name: "Mom", profile_dir: "", reference_path: "r.wav", tone: "stern", clips: clips(...moments) };
+    backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [mom] });
+    await voice.refreshVoiceStatus(false);
+    const own = voice.availableVoices().find((option) => option.name === "Mom");
+    state.draft.voiceId = own.id;
+    try {
+      return [voice.renderVoiceGapNotice(own, "start").match(/<span>(.*?)<\/span>/)?.[1], voice.selectedNudgeClip(1, true) !== null];
+    } finally {
+      state.draft.voiceId = "starter-female";
+    }
+  };
+  assert.deepEqual(await notice("nudge", "roundover", "sessionover"), ["Mom has no lines for Phone down, so Mom says a back to work line then. Generate them to hear those instead.", true]);
+  assert.deepEqual(await notice("nudge", "phone", "sessionover"), ["Mom has no lines for Take a break, so Mom stays silent at those moments. Generate them to hear Mom there.", true]);
+  assert.match((await notice("nudge"))[0], /says a back to work line for Phone down and stays silent at the rest\./);
+  assert.deepEqual(await notice("nudge", "phone", "roundover", "sessionover"), [undefined, true]);
+});
+
+test("the Voice page says when memory can't be read, and when no closing of apps will help", async () => {
+  const before = state.settingsView;
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  const popups = async (system, installed = true) => {
+    backend.get_voice_backend_status = () => ({ model: { installed, required_bytes: 2e9 }, runtime: { installed }, system, profiles: [] });
+    await voice.refreshVoiceStatus(false);
+    const open = async (name) => {
+      await voice.voiceAction(`open-${name}`);
+      const html = voice.renderVoiceDialogs();
+      await voice.voiceAction(`close-${name}`);
+      return html;
+    };
+    return { engine: await open("model-info"), memory: await open("memory-info"), stop: voice.clipGenerateLockTitle(voice.availableVoices()[1]) };
+  };
+  const unread = await popups({ has_enough_ram: null, available_ram_bytes: null, too_small: false });
+  assert.match(unread.memory, /Free memory unknown/);
+  assert.match(unread.memory, /couldn.+t be measured/);
+  assert.doesNotMatch(unread.memory, /Plenty|Enough/);
+  const small = /too little memory to generate lines: that takes 8 GB/;
+  const little = await popups({ has_enough_ram: false, available_ram_bytes: 3e9, total_ram_bytes: 4e9, too_small: true }, false);
+  assert.match(little.engine, small, "said before the download");
+  assert.match(little.memory, small);
+  assert.match(little.stop, small);
+  assert.doesNotMatch(little.memory, /Close other apps/);
+  const enough = await popups({ has_enough_ram: true, available_ram_bytes: 9e9, total_ram_bytes: 16e9, too_small: false }, false);
+  assert.match(enough.memory, /Enough memory/);
+  assert.doesNotMatch(enough.engine, small);
+  state.setSettingsView(before);
+});
