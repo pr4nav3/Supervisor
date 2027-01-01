@@ -2112,14 +2112,20 @@ def question_stays(mac):
         window = next(w for w in mac.windows() if w["app"] == "Other")
         return window["x"] + window["w"] - 50, window["y"] + window["h"] - 40
 
+    def place(right, down):
+        mac.script(f'tell application "System Events" to tell (first process whose bundle identifier is "{IDENTIFIER}") '
+                   f'to set position of (first window whose name is "Supervisor") to {{{stood["x"] + right}, {stood["y"] + down}}}')
+
     def cancel_twice(gap):
         """A double click on Cancel, with the card held back by the question: the card that comes
-        must not get the second press."""
+        must not get the second press. Our window stands where Cancel lies over the card's Got it;
+        in the middle of the screen it lies over the card's line."""
         def test():
             if not mac.text("#quit-confirm-title"):
                 quit_event()
             bring_forward(mac)
             mac.wait("the card out of the way", lambda: not round_card(), 5)
+            place(0, 107)
             time.sleep(1)
             mac.js(WRITE_CLICKS_DOWN, "overlay")
             x, y = mac.click("cancel-quit", "main", hold=(gap,), job="double")
@@ -2153,12 +2159,15 @@ def question_stays(mac):
     mac.check("back at the question by the Dock, the card steps aside", back_at_it(lambda: bring_forward(mac)))
     mac.check("the question left behind once more holds no card back", left_behind)
     mac.check("back at the question by a click on its window, the card steps aside", back_at_it(click_it))
+    # Already running, it would stay over the whole of the third app's window.
+    close("Neutral")
     mac.check("right after another app came forward, a click on a third app's window under a card brings that forward",
               at_once("Other", True, other_between, its_corner), lambda: close("Neutral", "Other"))
     mac.check("right after another app came forward, a click on our window under a card brings it forward",
               at_once("Supervisor", True, lambda: open_stage(mac), our_corner), lambda: close("Neutral"))
+    stood = mac.main_window()
     for gap in (0.1, 0.2, 0.35):
-        mac.check(f"a double click on Cancel, {gap} s apart, presses nothing on the card that comes", cancel_twice(gap))
+        mac.check(f"a double click on Cancel, {gap} s apart, presses nothing on the card that comes", cancel_twice(gap), lambda: place(0, 0))
     mac.check("after Cancel the round's card comes", after_cancel)
     mac.check("Got it closes it", got_it, lambda: mac.end_session())
     mac.check("right after another app came forward, a click on our window without a card brings it forward",

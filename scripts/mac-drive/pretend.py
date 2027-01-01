@@ -177,6 +177,7 @@ class Fake(drive.Mac):
     def last_session(self): return self.db[-1]
     def script(self,t):
         if 'AXMinimized' in t: self.hidden=self.minimized=True; return ''
+        if 'set position' in t: return ''
         if 'set visible' in t: self.hidden='to false' in t; self.minimized=False; self.washidden='to true' in t; self.unhid='to true' in t; return ''
         if 'activate' in t: self.frontapp='Finder'; self.desk=True; return ''
         if 'menu bar 2' in t: return '900, 0, 34, 24'
