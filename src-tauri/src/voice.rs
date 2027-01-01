@@ -2652,14 +2652,14 @@ fn unix_millis() -> u128 {
         .unwrap_or(0)
 }
 
-/// Links are not followed: what they point to is counted where it is.
-/// Stops at the first one: the engine's program is 16,000 files, and the Voice page polls this.
+/// Whether any file is in there. Stops at the first one: the engine's program is 16,000 files, and the Voice page polls this.
 pub(crate) fn holds_a_file(dir: &Path) -> bool {
     fs::read_dir(dir).is_ok_and(|entries| {
         entries.flatten().map(|entry| entry.path()).any(|path| !path.is_dir() || holds_a_file(&path))
     })
 }
 
+/// Links are not followed: what they point to is counted where it is.
 pub(crate) fn dir_size(path: &Path) -> io::Result<u64> {
     let mut total = 0;
     for entry in fs::read_dir(path)? {
