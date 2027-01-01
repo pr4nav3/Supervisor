@@ -132,7 +132,7 @@ jobs:
       - *check
       - run: |
           proof="$PWD/proof"; mkdir out
-          cd app; git fetch -q origin webcam-gpu-split webcam-gpu-cache
+          cd app; git fetch -q origin double-click-end webcam-gpu-cache
           git show c675e84:webcam_worker/detectors.py > /tmp/split.py; git show 87d44cf:webcam_worker/detectors.py > /tmp/cured.py
           git checkout -qf c675e84; sh "$proof/workers.sh" "$proof" split=/tmp/split.py kept="$proof/split_kept.py"
           git checkout -qf 87d44cf; rm -rf build .venv-webcam; sh "$proof/workers.sh" "$proof" cured=/tmp/cured.py
@@ -176,7 +176,7 @@ jobs:
         with:
           workspaces: app/src-tauri
       - run: |
-          git -C app fetch -q origin webcam-gpu-split
+          git -C app fetch -q origin double-click-end
           git -C app show "$TIP:webcam_worker/detectors.py" > /tmp/split.py
           # A GPU start that CoreML refuses.
           sed 's/"ModelFormat": "MLProgram"/"ModelFormat": "nonsense"/' /tmp/split.py > /tmp/broken.py; if cmp -s /tmp/split.py /tmp/broken.py; then exit 1; fi
@@ -195,7 +195,7 @@ jobs:
           export MAY_FAIL=1; cd "$proof/../app"; git checkout -qf "$TIP"; rm -rf build .venv-webcam
           sh "$proof/workers.sh" "$proof" new-broken=/tmp/broken.py
         env:
-          TIP: 208981eae5965c2da65b324b4d4b950127d028fc
+          TIP: 7d9123378984e1313d09ee47bcd15cd9a9c5ab49
       - run: python proof/fallback.py harness/scripts/mac-drive out split
         env:
           RIGHTS: app/src-tauri/Entitlements.plist
