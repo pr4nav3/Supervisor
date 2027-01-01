@@ -541,7 +541,162 @@ def round_about(mac):
             drive.close("Neutral", "Other")
 
 
-drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound, round_about=round_about)
+KEYS = dict(zip("asdfhgzxcvbqweryt", (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17)), o=31, u=32, i=34, p=35, l=37, j=38, k=40, n=45, m=46)
+KEYS["."] = 47
+# Two words that are no words, and two apps a dictionary has hardly heard of.
+NAMES = ("xyzxyz", "teh", "kodi", "plexamp")
+
+
+def spelling(mac):
+    """macOS corrects what is typed. In a distraction's fields that would be an app nobody catches.
+    The goal box is the control: if nothing is corrected there, this Mac corrects nothing."""
+    look = mac.look
+
+    def click(find):
+        outside = mac.main_window()
+        at = mac.js(f"const it = {find}; if (!it) return null; it.scrollIntoView?.({{ block: 'nearest' }}); const r = it.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, innerHeight]")
+        if not at:
+            raise RuntimeError(f"not tested: the page has no {find}")
+        look("click", outside["x"] + at[0], outside["y"] + outside["h"] - at[2] + at[1])
+        time.sleep(0.4)
+
+    def typed(find, text):
+        click(find)
+        look("key", 0, "cmd")
+        for letter in text:
+            look("key", KEYS[letter])
+            time.sleep(0.1)
+        time.sleep(1)  # the correction is offered now
+        return mac.js(f"return {find}.value")
+
+    def one(selector):
+        return f"document.querySelector({json.dumps(selector)})"
+
+    def fresh(tab):
+        mac.stop(), mac.start(), mac.skip_first_run()
+        drive.bring_forward(mac)
+        mac.js(f"document.querySelector('[data-tab=\"{tab}\"]').click()")
+        time.sleep(1)
+
+    def told(name, seen, what="saved"):
+        """Changed by more than a capital: that name is not what was typed."""
+        changed = {way: words for way, words in seen.items() if not words or any(word.lower() != name for word in words[what])}
+        if changed:
+            raise Failed(f"typed {name!r}, and it became {changed}")
+        return seen
+
+    # The control, and plain fields with the attributes a repair could use. The names of a voice and
+    # of an app after a session stand in the page like the first of these.
+    kinds = {"no attribute": "", "spellcheck=false": 'spellcheck="false"', "autocorrect=off": 'autocorrect="off"',
+             "autocorrect and autocapitalize off": 'autocorrect="off" autocapitalize="off"'}
+
+    def plain():
+        fresh("session")
+        mac.js("const box = document.createElement('div'); box.id = 'drive-fields'; box.style.cssText = 'position:fixed;inset:80px 40px auto;z-index:9999;background:white;padding:20px';"
+               f"box.innerHTML = {json.dumps(list(kinds.values()))}.map((each, at) => `<input id=\"drive-${{at}}\" maxlength=\"60\" ${{each}} style=\"display:block;margin:8px;width:300px\">`).join('');"
+               "document.body.append(box);")
+        seen = {}
+        for at, kind in enumerate(kinds):
+            for name in NAMES:
+                for way in ("Tab", "a click"):
+                    before = typed(one(f"#drive-{at}"), name)
+                    look("key", 48) if way == "Tab" else click("({ getBoundingClientRect: () => ({ x: 60, y: innerHeight - 20, width: 2, height: 2 }) })")
+                    time.sleep(0.5)
+                    after = mac.js(f"return document.querySelector('#drive-{at}').value")
+                    if (before, after) != (name, name):
+                        seen.setdefault(kind, {})[f"{name}, left by {way}"] = [before, after]
+        return seen
+
+    plain_fields = {}
+
+    def corrected_at_all():
+        plain_fields.update(plain())
+        if not any(after.lower() != change.split(",")[0] for change, (_, after) in plain_fields.get("no attribute", {}).items()):
+            raise RuntimeError(f"not tested: this Mac corrects nothing, {plain_fields}")
+        return plain_fields
+    mac.check("macOS corrects a name in a plain field", corrected_at_all)
+
+    def goal(name):
+        def test():
+            seen = {}
+            for way in ("Tab", "a click on Start"):
+                fresh("session")
+                click(one('[data-action="open-preflight"]'))
+                mac.wait("the goal box", lambda: mac.js("return !!document.querySelector('#preflight-goal')"), 5)
+                typed(one("#preflight-goal"), name)
+                look("key", 48) if way == "Tab" else None
+                time.sleep(0.5)
+                click(one('[data-action="confirm-start-session"]'))
+                session = mac.wait("the session", mac.session, 8)
+                seen[way] = session["goal"]
+                mac.end_session()
+            return seen
+        return test
+    for name in NAMES:
+        mac.note(f"the goal {name}, as the session has it", goal(name)())
+
+    def rule(field, name):
+        """That field of a new distraction, and what is on the list afterwards."""
+        text = f"{name}.com" if field == "rule-site" else name
+
+        def test():
+            seen = {}
+            for way in ("Tab", "Enter", "a click on Save"):
+                mac.call("update_rules", rules=[])
+                fresh("settings")
+                click(one('[data-rule-action="add"]'))
+                if field != "rule-name":
+                    part = field.removeprefix("rule-")
+                    mac.js("const it = document.querySelector('#rule-name'); it.value = 'Test'; it.dispatchEvent(new Event('input', { bubbles: true }));")
+                    if mac.js(f"return document.querySelector('#{field}').disabled"):
+                        click(one(f'[data-rule-part="{part}"]'))
+                typed(one(f"#{field}"), text)
+                if way == "Enter":
+                    look("key", 36)
+                else:
+                    look("key", 48) if way == "Tab" else None
+                    time.sleep(0.5)
+                    click(one('[data-rule-form] button[type="submit"]'))
+                time.sleep(1)
+                rules = mac.call("get_rules")
+                wanted = {"rule-site": "website", "rule-app": "app"}.get(field)
+                seen[way] = {"saved": [r["value"] for r in rules if wanted in (None, r["target"])], "all of it": rules}
+                if not seen[way]["saved"]:
+                    raise RuntimeError(f"not tested: nothing was saved, left by {way}; the form says {mac.text('[data-rule-form]')!r}")
+            return told(text, seen)
+        return test
+    for field in ("rule-app", "rule-name", "rule-site"):
+        for name in NAMES:
+            mac.check(f"{name} typed in {field} is saved as typed", rule(field, name))
+    mac.call("update_rules", rules=[])
+
+    def renamed():
+        """An app's new name in the question after a session: one session, every name and way."""
+        fresh("session")
+        mac.start_session()
+        drive.open_stage(mac)
+        time.sleep(40)
+        drive.bring_forward(mac)
+        click(one('[data-action="stop"]'))
+        mac.wait("Session done.", lambda: mac.text("#session-over-title"), 15)
+        click(one('[data-action="close-session-over"]'))
+        mac.wait("the question about the apps", lambda: mac.js("return !!document.querySelector('[data-review-rename]')"), 15)
+        seen = {}
+        for name in NAMES:
+            for way in ("Enter", "a click on Save"):
+                click(one("[data-review-rename]"))
+                typed(one(".review-name"), name)
+                look("key", 36) if way == "Enter" else click(one("[data-review-rename]"))
+                time.sleep(0.5)
+                seen[f"{name}, {way}"] = mac.js("return document.querySelector('.review-toggle span')?.firstChild?.textContent?.trim() ?? null")
+        changed = {each: now for each, now in seen.items() if (now or "").lower() != each.split(",")[0]}
+        if changed:
+            raise Failed(f"became something else: {changed}")
+        return seen
+    mac.check("an app's new name after a session is kept as typed", renamed, lambda: drive.close("Neutral"))
+
+
+drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound, round_about=round_about, spelling=spelling)
 
 if __name__ == "__main__":
     sys.exit(drive.main())
