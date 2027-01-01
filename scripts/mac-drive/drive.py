@@ -2112,6 +2112,7 @@ def question_stays(mac):
                     if not seen or seen[-1][1] != front:
                         seen.append([round(time.time() - until + 4, 2), front])
                     time.sleep(0.1)
+                known["windows, front to back"] = order
                 known["in front"], known["our page got"] = seen, mac.js("return window.driveClicks")
                 if seen[-1][1] != name:
                     lost += 1

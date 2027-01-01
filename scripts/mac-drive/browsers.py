@@ -393,7 +393,54 @@ def page_menu(mac):
     mac.check("no menu on the session timer", none_at("document.querySelector('.overlay-shell')", "overlay"), mac.end_session)
 
 
-drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu)
+def late_sound(mac):
+    """The Session done card waits for its line to sound, and headphones can take seconds to wake. It
+    must not come over what the person has started meanwhile, and must come for who waits."""
+    def ended(seconds):
+        """A session ended by hand, whose closing line sounds that much later."""
+        mac.stop(), mac.start(), mac.skip_first_run()
+        drive.bring_forward(mac)
+        mac.start_session(goal="before")
+        time.sleep(4)
+        mac.js("const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () "
+               f"{{ return new Promise((done) => setTimeout(done, {1000 * seconds})).then(() => play.call(this)); }};")
+        mac.wait("End session", lambda: mac.text('[data-action="stop"]'), 5)
+        mac.click("stop", "main")
+        mac.wait("the session over", lambda: not mac.session(), 5)
+
+    def gone_on(seconds):
+        def test():
+            ended(seconds)
+            mac.wait("the home page", lambda: mac.text('[data-action="open-preflight"]'), 5)
+            mac.click("open-preflight", "main")
+            mac.wait("the goal box", lambda: mac.js("return document.activeElement?.id === 'preflight-goal'"), 5)
+            mac.look("key", 0, "cmd")
+            for code in (7, 16, 6) * 2:
+                mac.look("key", code)
+                time.sleep(0.3)
+            over, goal = mac.text("#session-over-title"), mac.js("return document.querySelector('#preflight-goal')?.value ?? null")
+            mac.step(f"typed, the sound {seconds} s late")
+            mac.click("confirm-start-session", "main")
+            time.sleep(seconds + 2)
+            session = mac.session()
+            seen = {"typed": goal, "the card over it": over, "the session": session and session["goal"], "a card after Start": mac.text("#session-over-title")}
+            if seen != {"typed": "xyzxyz", "the card over it": None, "the session": "xyzxyz", "a card after Start": None}:
+                raise Failed(f"{seen}")
+            return seen
+        return test
+
+    def who_waits():
+        ended(2)
+        began = time.time()
+        mac.wait("the card", lambda: mac.text("#session-over-title"), 8)
+        return f"the card came {time.time() - began:.1f} s after the session ended"
+
+    for seconds in (2, 4):
+        mac.check(f"the next session begins as typed, with the closing line {seconds} s late", gone_on(seconds), mac.end_session)
+    mac.check("the Session done card still comes, late, for who waits", who_waits)
+
+
+drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound)
 
 if __name__ == "__main__":
     sys.exit(drive.main())
