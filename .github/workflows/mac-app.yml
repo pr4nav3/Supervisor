@@ -39,10 +39,8 @@ jobs:
     strategy:
       matrix:
         include:
-          # main
-          - { app: main, commit: 26b080de7aa66e4382a44163337f870a2735921d }
-          # main, and nothing behind a card gets the second click
-          - { app: double, commit: c1cf554ffd02231d39efa76d25a2e0a8dd3e307b }
+          # The next main: the double click, and the question Quit asks
+          - { app: next, commit: 89e9e0cd380cda4a63a53b657819da30a5e4e991 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -87,10 +85,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # A double click on the card, before and after its repair. And that single clicks still do all they did.
-          - { os: macos-15, app: main, accessibility: granted, scenarios: double_click }
-          - { os: macos-15, app: double, accessibility: granted, scenarios: double_click card_buttons }
-          - { os: macos-26, app: double, accessibility: granted, scenarios: double_click card_buttons }
+          # Every way of quitting, with cards due under the question: new, so tried before the long pass.
+          - { os: macos-15, app: next, accessibility: granted, scenarios: quitting question_stays }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
