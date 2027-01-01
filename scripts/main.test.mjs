@@ -17,6 +17,8 @@ const held = { current: null, history: [past(1)] };
 const snapshotNow = () => ({ current: held.current && running(held.current), settings, storage_notice: null });
 /** What the backend can tell the window, by name. */
 const handlers = [], pushes = {};
+/** What the window told the others. */
+const sent = [];
 globalThis.__TAURI_INTERNALS__.transformCallback = (handler) => handlers.push(handler) - 1;
 Object.assign(backend, {
   get_session_snapshot: snapshotNow,
@@ -47,7 +49,7 @@ Object.assign(backend, {
     pushes[event] ??= handlers[handler];
     return 0;
   },
-  "plugin:event|emit": () => null,
+  "plugin:event|emit": ({ event, payload }) => void sent.push([event, payload]),
   window_painted: () => { asksToShow += 1; },
 });
 let asksToShow = 0;
@@ -84,6 +86,7 @@ const settle = () => new Promise((done) => setImmediate(() => setImmediate(done)
 await settle();
 await main.refreshSnapshotNow();
 await settle();
+const sentAtStart = [...sent];
 
 test("without element timing or animation frames, the main window still asks to be shown soon", async () => {
   await wait(300); // the page's own timers are stand-ins that don't keep the test alive
@@ -157,6 +160,10 @@ test("a session saved minutes after its end is counted on Home, and opens no rep
     held.history = was;
     await Promise.all([shell.refreshHistory(), trends.refreshTrends()]);
   }
+});
+
+test("a page tells the timer window when it loads that Quit asks nothing", () => {
+  assert.deepEqual(sentAtStart, [["quit-question", false]]);
 });
 
 test("a button held while a reading changes the page is still there for its click", async () => {

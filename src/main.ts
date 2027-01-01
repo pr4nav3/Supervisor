@@ -236,6 +236,8 @@ async function init(): Promise<void> {
       setQuitConfirmOpen(true);
       paintModalLayer();
     });
+    // A page loaded again lost the question, and the timer window still holds its cards for it.
+    void emit("quit-question", quitConfirmOpen);
     // The timer window holds its cards back for the question, but not while it is left open behind
     // another window.
     for (const [name, inFront] of [["focus", true], ["blur", false]] as const) {
