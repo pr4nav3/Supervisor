@@ -1729,12 +1729,12 @@ def fields_as_before():
     key("esc") if value() == "" else None
     key("ctrl", "a")
     type_text("Mspaint")
-    at = [js("return document.activeElement?.id || document.activeElement?.dataset?.ruleAction || document.activeElement?.textContent?.trim().slice(0, 30) || ''")]
+    at = [js("const e = document.activeElement; return [[...document.querySelectorAll('*')].indexOf(e), e.tagName + ' ' + (e.id || e.name || e.textContent.trim().slice(0, 20))]")]
     for _ in range(3):
         key("tab")
         time.sleep(0.15)
-        at.append(js("return document.activeElement?.id || document.activeElement?.dataset?.ruleAction || document.activeElement?.textContent?.trim().slice(0, 30) || ''"))
-    check("Tab goes from one to the next", len(set(at)) == 4, at)
+        at.append(js("const e = document.activeElement; return [[...document.querySelectorAll('*')].indexOf(e), e.tagName + ' ' + (e.id || e.name || e.textContent.trim().slice(0, 20))]"))
+    check("Tab goes from one to the next", len({spot[0] for spot in at}) == 4 and at[0][1] == 'INPUT rule-name', at)
     click("#rule-name")
     key("enter")
     check("Enter adds it", wait("it on the list", lambda: [rule for rule in call("get_rules") if rule["value"].lower() == "mspaint"], 5))
@@ -1808,8 +1808,8 @@ def what_else_the_browser_answers():
     click('[data-rule-action="add"]')
     time.sleep(0.4)
     type_text("Still here")
-    for names in (("ctrl", "p"), ("ctrl", "f"), ("f3",), ("ctrl", "g"), ("ctrl", "s"), ("ctrl", "o"), ("ctrl", "u"), ("ctrl", "j"), ("ctrl", "h"), ("ctrl", "n"), ("ctrl", "t"), ("ctrl", "l"),
-                  ("ctrl", "shift", "i"), ("f12",), ("f7",), ("f11",), ("alt", "left"), ("alt", "right"), ("pageback",), ("ctrl", "w")):
+    for names in (("ctrl", "f"), ("f3",), ("ctrl", "g"), ("ctrl", "s"), ("ctrl", "o"), ("ctrl", "u"), ("ctrl", "j"), ("ctrl", "h"), ("ctrl", "n"), ("ctrl", "t"), ("ctrl", "l"),
+                  ("ctrl", "shift", "i"), ("f12",), ("f7",), ("f11",), ("alt", "left"), ("alt", "right"), ("pageback",), ("ctrl", "w"), ("ctrl", "p")):
         bring(window(MAIN))
         js("window.__before = true; return true")
         before, scale = popups(), js("return [devicePixelRatio, innerWidth, location.href]")
@@ -1824,15 +1824,19 @@ def what_else_the_browser_answers():
             log("+".join(names), "| windows that came:", came or "none", "| the page does not answer:", error)
         for hwnd in popups() - before:
             u.PostMessageW(hwnd, 0x10, 0, 0)
-        for _ in range(2):
-            if not there("#rule-name") or popups() - before:
-                key("esc")
-                time.sleep(0.4)
-        if not there("#rule-name"):
-            tab("settings")
-            click('[data-rule-action="add"]')
-            time.sleep(0.4)
-            type_text("Still here")
+        # Its own things close with Escape; then a fresh form, with nothing over it.
+        for _ in range(3):
+            key("esc")
+            time.sleep(0.5)
+        picture("after-esc-" + "-".join(names))
+        tab("settings")
+        if there("#rule-name"):
+            click("#rule-name")
+            key("esc")
+            time.sleep(0.3)
+        click('[data-rule-action="add"]')
+        time.sleep(0.4)
+        type_text("Still here")
     spot = place("#rule-name")
     for name, flags, data in (("the mouse's back button", (0x80, 0x100), 1), ("its forward button", (0x80, 0x100), 2)):
         move(spot[0], spot[1] + 200)
@@ -1871,11 +1875,11 @@ def a_dropped_file():
     time.sleep(1.5)
     picture("before-the-drop")
     left, top, right, bottom = rect(window(MAIN))
-    move(273, 250)
+    move(265, 236)
     button(True)
     time.sleep(0.3)
     for part in range(1, 26):
-        u.SetCursorPos(int(273 + (left + 600 - 273) * part / 25), int(250 + (bottom - 120 - 250) * part / 25))
+        u.SetCursorPos(int(265 + (left + 600 - 265) * part / 25), int(236 + (bottom - 120 - 236) * part / 25))
         send(Input(0, Either(mouse=Mouse(flags=1))))
         time.sleep(0.04)
     time.sleep(0.5)
