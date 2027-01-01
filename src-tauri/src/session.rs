@@ -617,7 +617,6 @@ impl SessionManager {
             self.unfinished.push(ended);
             self.unfinished_tried_at = now;
         }
-        self.forget_failure_once_saved();
         self.refresh_history();
     }
 
@@ -638,17 +637,7 @@ impl SessionManager {
         let before = self.unfinished.len();
         self.unfinished.retain_mut(|ended| !ended.save(storage));
         if self.unfinished.len() < before {
-            self.forget_failure_once_saved();
             self.refresh_history();
-        }
-    }
-
-    /// The notice says this session may be missing from History. Once every session that ended
-    /// is saved, and the running one has nothing waiting, none is.
-    fn forget_failure_once_saved(&self) {
-        let waiting = self.current.as_ref().is_some_and(|session| session.row == 0 || !session.unsaved.is_empty());
-        if let Some(storage) = self.storage.as_ref().filter(|_| self.unfinished.is_empty() && !waiting) {
-            storage.clear_failure();
         }
     }
 
@@ -1176,10 +1165,6 @@ impl Session {
         let Some((focus, rule)) = self.current_rule().filter(|(_, rule)| same_rule(rule, named)) else {
             return Ok(None);
         };
-        // A double click asks twice; the report says it once.
-        if focus.matched_rule.as_ref().is_some_and(|marked| same_rule(marked, &rule)) {
-            return Ok(Some(self.rules.clone()));
-        }
         self.rules = checked_rules([vec![rule.clone()], self.rules.clone()].concat())?;
         self.exceptions.retain(|exception| !exception.matches(&focus.activity));
         self.remark_current(&focus, Some(rule), now, storage, "marked_distracting", None);
@@ -3116,19 +3101,14 @@ mod tests {
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(0));
         record(&mut manager, sample("Notes", "Plan", 0.0), seconds(10));
 
-        let current = manager.flag_current(AppRule::app("notes"), seconds(11)).unwrap().current.unwrap();
-        let (id, focus) = (current.id, current.focus.unwrap());
+        let snapshot = manager.flag_current(AppRule::app("notes"), seconds(11)).unwrap();
+        let focus = snapshot.current.unwrap().focus.unwrap();
 
         // Marked, but only just arrived as a distraction: the grace runs from here.
         assert_eq!(focus.state, FocusState::Suspicious);
         assert!(focus.distracting);
         assert!(!focus.interrupt);
         assert_eq!(focus.matched_rule.unwrap().value, "notes");
-
-        // The second click of a double click adds nothing.
-        manager.flag_current(AppRule::app("notes"), seconds(11)).unwrap();
-        assert_eq!(manager.session_report(id).unwrap().events.iter().filter(|event| event.kind == "marked_distracting").count(), 1);
-        assert_eq!(manager.rules().iter().filter(|rule| rule.value == "notes").count(), 1);
 
         // Strict: distracted after 5 s, the first reminder after 30 s, counted from the mark.
         let soon = record(&mut manager, sample("Notes", "Plan", 0.0), seconds(12));
@@ -4029,16 +4009,6 @@ mod tests {
         for (from, to) in [(100, 400), (0, 60), (1400, 1510), (0, 1510)] {
             assert_eq!(saved(&session_with_a_full_disk(from, to)), whole, "full from {from} to {to}");
         }
-    }
-
-    #[test]
-    fn the_failed_save_notice_goes_once_the_session_is_saved_in_full() {
-        let notice = |manager: &SessionManager| manager.snapshot(seconds(1530)).storage_notice;
-        // Room again during the session, and only after its end.
-        for to in [400, 1510] {
-            assert_eq!(notice(&session_with_a_full_disk(0, to)), None, "full until {to}");
-        }
-        assert!(notice(&session_with_a_full_disk(0, 9999)).is_some(), "still full");
     }
 
     #[test]

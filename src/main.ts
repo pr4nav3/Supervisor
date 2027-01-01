@@ -24,7 +24,7 @@ import {
   webcamAction,
 } from "./screens/webcam";
 import {
-  distractionDismissedFor, distractionIsActive, distractionLatchKey, makeWayForQuit, overlayAction, overlayMayDraw,
+  distractionDismissedFor, distractionIsActive, distractionLatchKey, overlayAction, overlayMayDraw,
   overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement, windowWanted,
 } from "./screens/overlay";
 import {
@@ -252,10 +252,6 @@ async function init(): Promise<void> {
       return refreshSnapshotNow();
     });
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
-    await listen("quit-requested", () => {
-      makeWayForQuit();
-      render();
-    });
   }
   await refreshSnapshot();
   historyHydrated = true;
@@ -329,7 +325,6 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
     practiceIds.delete(next.current.id);
     forgetLiveReport();
   }
-  const wasUnsaved = snapshot?.current?.id === 0;
   setSnapshot(next);
   if (next.current) {
     setLastSessionId(next.current.id);
@@ -366,10 +361,6 @@ export async function applySnapshot(next: SessionSnapshot): Promise<boolean> {
     // The status window never shows reports; a new session already running has moved on.
     knownHistoryIds.add(newest);
     return false;
-  }
-  // Nothing could be saved when it started, so it ran as 0; it has its row now.
-  if (wasUnsaved) {
-    setLastSessionId(newest);
   }
   // Not while a dialog or editor is open: a recording or clip job would vanish behind History.
   if (!editorIsOpen()) {

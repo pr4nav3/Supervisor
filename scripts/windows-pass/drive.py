@@ -1194,21 +1194,18 @@ def locked():
 def quit_under_a_card():
     """Quit asked three times while a card is up, cancelled, and the card that comes after."""
     begin("Quit under a card")
-    for turn, way in enumerate(["Alt+F4", "the tray's Quit", "the X"]):
+    for turn, way in enumerate(["Alt+F4", "the X", "Alt+F4 again"]):
         notepad()
         if not card(100):
             check("a card came", False)
             continue
-        if way == "the tray's Quit":
-            start("--quit")
+        bring(window(MAIN))
+        time.sleep(0.3)
+        if way == "the X":
+            left, top, right, _ = rect(window(MAIN))
+            click_at(right - 30, top + 16)
         else:
-            bring(window(MAIN))
-            time.sleep(0.3)
-            if way == "Alt+F4":
-                key("alt", "f4")
-            else:
-                left, top, right, _ = rect(window(MAIN))
-                click_at(right - 30, top + 16)
+            key("alt", "f4")
         asked = wait("the question", lambda: place('[data-action="confirm-quit"]'), 4)
         time.sleep(0.6)
         picture(f"quit-asked-{turn}")
@@ -1371,34 +1368,31 @@ def window_menu(way):
         key("esc"); time.sleep(0.6)
         after, gone = frozen(4), not menu_up()
         log(f"RESULT {way} {turn}: menu up {up}; while open (timer still, main still, page answers) {still}; Escape closed it {gone}; after it {after}")
+        check(f"the window's menu opens, and the app goes on beside it ({turn})", up and not still[0] and not still[1] and still[2], (up, still))
+        check(f"one Escape closes it, and the app goes on ({turn})", gone and not after[0] and after[2], (gone, after))
         if after[0]:
             key("esc"); time.sleep(0.4)
     key("alt", "space"); time.sleep(0.6)
     key("n"); time.sleep(0.8)
-    log(f"RESULT {way}: Alt+Space and N minimises: {bool(u.IsIconic(window(MAIN)))}")
+    check("Alt+Space and N minimises", bool(u.IsIconic(window(MAIN))))
     bring(window(MAIN)); time.sleep(0.6)
     key("alt", "space"); time.sleep(0.6)
     key("x"); time.sleep(0.8)
-    log(f"RESULT {way}: Alt+Space and X makes it full size: {bool(u.IsZoomed(window(MAIN)))}")
+    check("Alt+Space and X makes it full size", bool(u.IsZoomed(window(MAIN))))
     key("alt", "space"); time.sleep(0.6)
     picture(f"menu-{way}-full-size")
     key("r"); time.sleep(0.8)
-    log(f"RESULT {way}: Alt+Space and R brings its size back: {not u.IsZoomed(window(MAIN))}")
+    check("Alt+Space and R brings its size back", not u.IsZoomed(window(MAIN)))
     key("esc")
     end_from("main")
     report_of(f"Alt+Space {way}")
 
 
-def job_keys():
-    for way in ("plain", "post", "track", "posttrack", "mouse", "postmouse"):
-        os.environ["SUPERVISOR_ALTSPACE"] = way
-        open_app()
-        if way == "plain":
-            skip_first_run()
-            timer_keyboard()
-        time.sleep(1)
-        window_menu(way)
-        quit_app(way, expect=["alt.space"])
+def job_menu():
+    open_app()
+    skip_first_run()
+    window_menu("menu")
+    quit_app("the window's menu")
 
 
 def job_locked():

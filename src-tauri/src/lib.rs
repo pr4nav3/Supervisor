@@ -1803,34 +1803,6 @@ fn no_empty_menu(window: &tauri::WebviewWindow) {
         if message == WM_SYSCOMMAND && w.0 & 0xFFF0 == SC_KEYMENU as usize && l.0 == 0 {
             return LRESULT(0);
         }
-        // TESTING ONLY: five ways to open the window's menu, by SUPERVISOR_ALTSPACE.
-        if message == WM_SYSCOMMAND && w.0 & 0xFFF0 == SC_KEYMENU as usize && l.0 == 32 {
-            use windows::Win32::Foundation::POINT;
-            use windows::Win32::Graphics::Gdi::ClientToScreen;
-            use windows::Win32::UI::WindowsAndMessaging::{GetSystemMenu, PostMessageW, TrackPopupMenu, SC_MOUSEMENU, TPM_RETURNCMD};
-            let way = std::env::var("SUPERVISOR_ALTSPACE").unwrap_or_default();
-            eprintln!("alt+space: {way}, nested in a sent message: {}", unsafe { windows::Win32::UI::WindowsAndMessaging::InSendMessage().as_bool() });
-            let mut at = POINT::default();
-            let _ = unsafe { ClientToScreen(hwnd, &mut at) };
-            if way.starts_with("post") && w.0 & 0xF != 1 {
-                let _ = unsafe { PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(SC_KEYMENU as usize | 1), l) };
-                return LRESULT(0);
-            }
-            if way.ends_with("track") {
-                unsafe {
-                    let menu = GetSystemMenu(hwnd, false);
-                    let chosen = TrackPopupMenu(menu, TPM_RETURNCMD, at.x, at.y, None, hwnd, None);
-                    if chosen.0 != 0 {
-                        let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(chosen.0 as usize), LPARAM(0));
-                    }
-                }
-                return LRESULT(0);
-            }
-            if way.ends_with("mouse") {
-                return unsafe { DefSubclassProc(hwnd, message, WPARAM(SC_MOUSEMENU as usize), LPARAM(((at.y as isize) << 16) | (at.x as isize & 0xFFFF))) };
-            }
-            return unsafe { DefSubclassProc(hwnd, message, WPARAM(SC_KEYMENU as usize), l) };
-        }
         unsafe { DefSubclassProc(hwnd, message, w, l) }
     }
     if let Ok(hwnd) = window.hwnd() {
