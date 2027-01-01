@@ -168,22 +168,24 @@ static CGEventSourceRef hardware(void) {
     return source;
 }
 
-static void nth(CGEventType type, CGPoint at, int count) {
+static void post(CGEventType type, CGPoint at, int count) {
     CGEventRef event = CGEventCreateMouseEvent(hardware(), type, at,
         type == kCGEventRightMouseDown || type == kCGEventRightMouseUp ? kCGMouseButtonRight : kCGMouseButtonLeft);
     // Without a click count of its own WebKit takes the press and the release but makes no click.
     if (type != kCGEventMouseMoved) CGEventSetIntegerValueField(event, kCGMouseEventClickState, count);
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
+}
+
+static void mouse(CGEventType type, CGPoint at) {
+    post(type, at, 1);
     usleep(80000);
 }
 
-static void mouse(CGEventType type, CGPoint at) { nth(type, at, 1); }
-
-static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
+static void stage(NSString *title, double seconds, BOOL full, BOOL corner, NSString *typed) {
     [NSApplication sharedApplication];
     NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 120, 760, 480)
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:corner ? NSMakeRect(20, 90, 250, 150) : NSMakeRect(80, 120, 760, 480)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     window.title = title;
@@ -440,10 +442,12 @@ int main(int argc, const char **argv) {
         } else if ([job isEqual:@"double"] && argc > 4) {
             CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
             mouse(kCGEventMouseMoved, at);
+            // The time is from the first press to the second.
             for (int count = 1; count <= 2; count++) {
-                nth(kCGEventLeftMouseDown, at, count);
-                nth(kCGEventLeftMouseUp, at, count);
-                if (count == 1) usleep((useconds_t)(args[4].doubleValue * 1e6));
+                post(kCGEventLeftMouseDown, at, count);
+                usleep(30000);
+                post(kCGEventLeftMouseUp, at, count);
+                if (count == 1) usleep((useconds_t)(args[4].doubleValue * 1e6) - 30000);
             }
         } else if ([job isEqual:@"drag"] && argc > 5) {
             CGPoint from = CGPointMake(args[2].doubleValue, args[3].doubleValue), to = CGPointMake(args[4].doubleValue, args[5].doubleValue);
@@ -464,7 +468,7 @@ int main(int argc, const char **argv) {
                 if (argc > 4) usleep((useconds_t)(args[4].doubleValue * 1e6));
                 mouse(kCGEventLeftMouseUp, at);
             }
-        } else if ([job isEqual:@"stage"] && argc > 3) stage(args[2], args[3].doubleValue, [args containsObject:@"full"], [args.lastObject hasPrefix:@"/"] ? args.lastObject : nil);
+        } else if ([job isEqual:@"stage"] && argc > 3) stage(args[2], args[3].doubleValue, [args containsObject:@"full"], [args containsObject:@"corner"], [args.lastObject hasPrefix:@"/"] ? args.lastObject : nil);
         else {
             fprintf(stderr, "look: unknown job\n");
             return 2;

@@ -42,6 +42,13 @@ STAGE = {"target": "app", "value": "Neutral"}
 SITE = {"target": "website", "value": DISTRACTION}
 
 
+# Every press and click the page gets from here on, with its place in a double click.
+WRITE_CLICKS_DOWN = (
+    "if (!window.driveClicks) for (const kind of ['mousedown', 'mouseup', 'click']) document.addEventListener(kind, (event) => "
+    "window.driveClicks.push([kind, event.detail, event.target.closest?.('[data-action]')?.dataset.action ?? event.target.tagName]), true);"
+    "window.driveClicks = [];")
+
+
 class Failed(Exception):
     """The behaviour is not there. Anything else that goes wrong is a fault of the driver."""
 
@@ -363,9 +370,7 @@ class Mac(App):
         if not window:
             raise Failed(f"no {page} window to click")
         at = self.js(
-            "if (!window.driveClicks) for (const kind of ['mousedown', 'mouseup', 'click']) document.addEventListener(kind, (event) => "
-            "window.driveClicks.push([kind, event.detail, event.target.closest?.('[data-action]')?.dataset.action ?? event.target.tagName]), true);"
-            "window.driveClicks = [];"
+            WRITE_CLICKS_DOWN +
             f"const r = document.querySelector('[data-action=\"{action}\"]')?.getBoundingClientRect();"
             "if (!r) return null;"
             "return { x: r.x + r.width / 2, y: r.y + r.height / 2, right: r.right, bottom: r.bottom, w: innerWidth, h: innerHeight }", page)
@@ -1134,49 +1139,74 @@ def card_buttons(mac):
 
 def double_click(mac):
     """Two quick clicks on a card's button. The first takes the card away; the second must not press
-    what lay behind it, here our own app, which writes down every press it gets."""
+    what lay behind it: our own small app, which writes down every press it gets, or our own main
+    window, which takes a click without being in front and has the session's buttons in its middle."""
     presses = Path(f"{mac.typed}.clicks")
 
-    def reached():
+    def app_got():
         return presses.read_text().split() if presses.exists() else []
 
-    def without_a_card():
-        open_stage(mac)
-        window = next(w for w in mac.windows() if w["app"] == "Neutral")
-        presses.unlink(missing_ok=True)
-        mac.look("double", window["x"] + window["w"] / 2, window["y"] + window["h"] / 2, 0.1)
-        time.sleep(1)
-        return equal(reached(), ["1", "2"], "the presses the app got with no card over it")
-    sees = mac.check("a double click on the app itself is seen twice", without_a_card, lambda: close("Neutral"))
+    def main_got():
+        return [press for press in mac.js("return window.driveClicks") if press[0] == "mousedown"]
 
-    def twice(action, done, gap):
-        def test():
-            if not sees:
-                raise RuntimeError("not tested: a press on the app itself was not seen")
-            mac.start_session(STAGE)
+    def behind(place):
+        """The window the second press would meet, and how to read the presses it got."""
+        if place == "the app":
             open_stage(mac)
+            return lambda: next(w for w in mac.windows() if w["app"] == "Neutral"), app_got
+        mac.js("document.querySelector('[data-tab=\"session\"]').click()")
+        open_stage(mac, "corner")
+        mac.js(WRITE_CLICKS_DOWN)
+        return mac.main_window, main_got
+
+    def without_a_card(place):
+        def test():
+            mac.start_session()
+            window, got = behind(place)
+            presses.unlink(missing_ok=True)
+            window = window()
+            mac.look("double", window["x"] + window["w"] / 2, window["y"] + window["h"] / 2, 0.1)
+            time.sleep(1)
+            seen = [int(press[1] if place != "the app" else press) for press in got()]
+            return equal(seen, [1, 2], f"the presses {place} got with no card over it")
+        return test
+
+    def twice(place, action, done, gap):
+        def test():
+            if not sees[place]:
+                raise RuntimeError(f"not tested: a double click on {place} itself was not seen")
+            mac.start_session(STAGE)
+            window, got = behind(place)
             card_up(mac, "Neutral")
-            under = next(w for w in mac.windows() if w["app"] == "Neutral")
+            under, order = window(), [w["id"] for w in mac.windows()]
             presses.unlink(missing_ok=True)
             x, y = mac.click(action, hold=(gap,), job="double")
             if not (under["x"] < x < under["x"] + under["w"] and under["y"] < y < under["y"] + under["h"]):
-                raise RuntimeError(f"not tested: the app was not behind the button, {under} and {x, y}")
+                raise RuntimeError(f"not tested: {place} was not behind the button, {under} and {x, y}")
             mac.wait("what the first click is for", done, 5)
             time.sleep(1)
-            page = mac.js("return window.driveClicks", "overlay")
-            if reached():
-                raise Failed(f"the app behind the card got a press: {reached()}; the card's page got {page}")
-            equal(mac.session()["status"], "active", f"the session after a double click, where the page got {page}")
-            equal(mac.front(), "Neutral", "the app in front")
-            return {"the card's page got": page}
+            seen = {"pressed": got(), "the card's page got": mac.js("return window.driveClicks", "overlay"),
+                    "the session": mac.session()["status"], "in front": mac.front(),
+                    "windows in the same order": [w["id"] for w in mac.windows() if w["id"] in order] == [i for i in order if i in {w["id"] for w in mac.windows()}]}
+            if place != "the app":
+                # What a person would have pressed there, in the page's own coordinates.
+                seen["at that place"] = mac.js(
+                    f"const top = document.elementFromPoint({x - under['x']}, {y - under['y'] - under['h']} + innerHeight);"
+                    "return top && [top.tagName, top.closest('[data-action]')?.dataset.action ?? top.className]")
+            if seen["pressed"] or seen["the session"] != "active" or seen["in front"] != "Neutral":
+                raise Failed(f"the second click went through to {place}: {seen}")
+            return seen
         return test
 
-    for turn, gap in enumerate((0.02, 0.1, 0.25), 1):
-        for button, action, done in (
-                ("Back to my task", "dismiss-distraction", lambda: mac.text(".interrupt-alert h2", "overlay") is None),
-                ("Allow once", "allow-session", lambda: mac.session()["exceptions"])):
-            mac.check(f"a double click on {button} presses nothing behind the card, {turn} of 3", twice(action, done, gap),
-                      lambda: (mac.end_session(), close("Neutral")))
+    tidy = lambda: (mac.end_session(), close("Neutral"))
+    sees = {place: mac.check(f"a double click on {place} itself is seen twice", without_a_card(place), tidy)
+            for place in ("the app", "our main window")}
+    for place in sees:
+        for gap in (0.1, 0.2, 0.35):
+            for button, action, done in (
+                    ("Back to my task", "dismiss-distraction", lambda: mac.text(".interrupt-alert h2", "overlay") is None),
+                    ("Allow once", "allow-session", lambda: mac.session()["exceptions"])):
+                mac.check(f"a double click on {button}, {gap} s apart, presses nothing in {place} behind the card", twice(place, action, done, gap), tidy)
 
 
 def held_clicks(mac):
