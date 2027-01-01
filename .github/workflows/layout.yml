@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -29,7 +30,7 @@ jobs:
       - run: |
           mkdir -p "$RUNNER_TEMP/pw" "$RUNNER_TEMP/out"
           cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm i playwright@1 >/dev/null && npx playwright install --with-deps webkit >/dev/null
-      - run: PW="$RUNNER_TEMP/pw" OUT="$RUNNER_TEMP/out" PLANTS=frozen SETS="only=share,preflight,preflight-gaps,voice-line-popup,settings-rule-editor,quit-over-download,first-run-practising,report-edit,history-empty" RUN="node scripts/mac-ui-check/linux.mjs" sh scripts/mac-ui-check/resize.sh
+      - run: PW="$RUNNER_TEMP/pw" OUT="$RUNNER_TEMP/out" STYLES="68d9090 HEAD" SIZES=920x760 VIEW_W=1420 VIEW_H=1000 ONLY="#only=settings,settings-narrowed,voice-offline-narrowed" RUN="node scripts/mac-ui-check/linux.mjs" bash scripts/mac-ui-check/job.sh
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -45,6 +46,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -53,7 +55,7 @@ jobs:
       - run: |
           mkdir -p "$RUNNER_TEMP/out"
           clang -O -fobjc-arc -framework Cocoa -framework WebKit -o "$RUNNER_TEMP/webkit-eval" scripts/mac-ui-check/webkit-eval.m
-          OUT="$RUNNER_TEMP/out" PLANTS="old-rows" RUN="$RUNNER_TEMP/webkit-eval" sh scripts/mac-ui-check/resize.sh
+          OUT="$RUNNER_TEMP/out" STYLES="68d9090 HEAD" SIZES="920x760 920x600" VIEW_W= VIEW_H= ONLY= RUN="$RUNNER_TEMP/webkit-eval" bash scripts/mac-ui-check/job.sh
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
