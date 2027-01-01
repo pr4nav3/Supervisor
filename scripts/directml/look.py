@@ -74,11 +74,20 @@ kernel.OpenProcess.restype = w.HANDLE; psapi.EnumProcessModulesEx.argtypes = [w.
 psapi.GetModuleFileNameExW.argtypes = [w.HANDLE, ctypes.c_void_p, w.LPWSTR, w.DWORD]
 
 
+def sessions():
+    """Every trace session of the machine, by number."""
+    count, blocks = w.ULONG(), [ctypes.create_string_buffer(120 + 4096) for _ in range(64)]
+    for block in blocks:
+        struct.pack_into("<I", block, 0, len(block)); struct.pack_into("<II", block, 112, 120 + 2048, 120)
+    advapi.QueryAllTracesW((ctypes.c_void_p * 64)(*[ctypes.addressof(b) for b in blocks]), 64, ctypes.byref(count))
+    return {struct.unpack_from("<Q", b, 8)[0] & 0xFFFF: ctypes.wstring_at(ctypes.addressof(b) + struct.unpack_from("<I", b, 116)[0]) for b in blocks[:count.value]}
+
+
 def registered(pid):
     """{provider: who listens} for every event provider this process has registered."""
     room, used = ctypes.create_string_buffer(1 << 20), w.ULONG()
     assert advapi.EnumerateTraceGuidsEx(0, None, 0, room, len(room), ctypes.byref(used)) == 0
-    found, info = {}, ctypes.create_string_buffer(1 << 20)
+    names, found, info = sessions(), {}, ctypes.create_string_buffer(1 << 20)
     for at in range(0, used.value, 16):
         guid = room.raw[at:at + 16]
         if advapi.EnumerateTraceGuidsEx(1, (ctypes.c_ubyte * 16).from_buffer_copy(guid), 16, info, len(info), ctypes.byref(w.ULONG())):
@@ -87,7 +96,10 @@ def registered(pid):
         for _ in range(count):
             following, enabled, owner, _flags = struct.unpack_from("<IIII", info, here)
             if owner == pid:
-                found[str(uuid.UUID(bytes_le=guid))] = [struct.unpack_from("<H", info, here + 16 + 32 * i + 6)[0] for i in range(enabled)]
+                found[str(uuid.UUID(bytes_le=guid))] = []
+                for i in range(enabled):  # TRACE_ENABLE_INFO: on, level, -, session, properties, -, any of these keywords, all of these
+                    on, level, _, logger, _, _, any_, all_ = struct.unpack_from("<IBBHIIQQ", info, here + 16 + 32 * i)
+                    found[str(uuid.UUID(bytes_le=guid))].append(f"{names.get(logger, logger)} (on {on}, level {level}, any of {hex(any_)}, all of {hex(all_)})")
             here += following
             if not following:
                 break
@@ -114,7 +126,11 @@ def caught(etl, pid, guids):
     text = xml.read_text(encoding="utf-8", errors="replace") if xml.exists() else ""
     for event in re.findall(r"<Event .*?</Event>", text, re.S):
         guid = (re.search(r'Guid="\{([^}]+)\}"', event) or [0, ""])[1].lower()
-        owner = re.search(rf'ProcessID="{pid}"|<Data Name="PID">\s*{pid}\s*<', event)
+        if guid == WATCH["Kernel-Network"]: owner = re.search(rf'<Data Name="PID">\s*{pid}\s*<', event)
+        elif guid == WATCH["Winsock-AFD"]:
+            opened = re.search(r'<Data Name="ProcessId">\s*(0x[0-9a-fA-F]+|\d+)\s*<', event)  # only opening a socket names the process
+            owner = opened and int(opened[1], 0) == pid
+        else: owner = re.search(rf'ProcessID="{pid}"', event)
         if guid not in guids or not owner: continue
         task = (re.search(r"<Task>(.*?)</Task>", event) or [0, "?"])[1]; bits = int((re.search(r"<Keywords>(0x[0-9a-fA-F]+)", event) or [0, "0x0"])[1], 16)
         key = f"{guids[guid]} | {task} | {'+'.join(n for b, n in TELEMETRY.items() if bits & b) or 'not marked'}"
@@ -157,6 +173,10 @@ for r in report["runs"]:
     print("listened to by sessions:", {guids.get(g, g): s for g, s in r["registered"].items() if s and (g in guids)})
 print("loaded only with the model:", sorted({Path(m).name.lower() for m in with_it["loaded"]} - {Path(m).name.lower() for m in first["loaded"]}))
 for key, text in with_it["samples"].items(): print("SAMPLE", key, text)
+print("all sessions:", sessions())
+print("setting:", run("reg", "query", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection"), run("reg", "query", r"HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection"))
+print("autologger:", run("reg", "query", r"HKLM\SYSTEM\CurrentControlSet\Control\WMI\Autologger\Diagtrack-Listener", "/v", "Start"))
+print("DiagTrack at start:", run("sc", "qc", "DiagTrack"))
 print("sessions:", run("logman", "query", "-ets")); print("DiagTrack:", run("sc", "query", "DiagTrack"))
 (work / "directml.json").write_text(json.dumps(report, indent=1))
 connect = report["runs"][2]
