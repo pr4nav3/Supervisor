@@ -20,7 +20,7 @@ BUILD_TOOLS = ["pip", "wheel", "altgraph", "macholib", "pefile", "pywin32-ctypes
 def stated_licence(package: metadata.Distribution) -> str:
     about = package.metadata
     named = [line.split(" :: ")[-1] for line in about.get_all("Classifier") or [] if line.startswith("License ::")]
-    return about["License-Expression"] or ", ".join(named) or (about["License"] or "not stated").splitlines()[0]
+    return about.get("License-Expression") or ", ".join(named) or (about.get("License") or "not stated").splitlines()[0]
 
 
 def copy_licences(dest: Path, left_out: list[str] = []) -> None:
