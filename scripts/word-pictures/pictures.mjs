@@ -80,6 +80,7 @@ for (const [name, title, query, over, steps, part] of shots) {
         text: node.innerText.replace(/\s+/g, " ").slice(0, 700),
         wide: document.documentElement.scrollWidth > document.documentElement.clientWidth,
         cut: [...node.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth + 1 && x.clientWidth > 0 && getComputedStyle(x).overflowX !== "visible").map((x) => x.className || x.tagName),
+        tall: [...node.querySelectorAll("[class*='-back'], [class*='-note'], p, span")].filter((x) => x.scrollHeight > x.clientHeight + 2 && x.clientHeight > 0 && getComputedStyle(x).display !== "inline").map((x) => x.className || x.tagName),
         box: node.getBoundingClientRect().toJSON(),
       }));
       await page.screenshot({ path: `out/full/${name}-${side}.png` });
