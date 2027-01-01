@@ -5,7 +5,7 @@
 Each version runs its own main() with a camera that shows each picture three times, in order, so the boxes, the
 face pass and the switch-on rule are all its own. On the processor with two threads, one version
 after the other, one picture in memory at a time. No camera, no window, no network, nothing saved.
-Ends with 1 if an answer differs, or if the pictures had no phone or no person to compare.
+With AT_MOST=200 in the environment it takes 200 of them, evenly spread. Ends with 1 if an answer differs, or if the pictures had no phone or no person to compare.
 """
 
 import hashlib
@@ -34,6 +34,7 @@ def one_side(worker, detector, face, folders, out):
     assert Path(rt.__file__).parent == Path(worker).resolve(), rt.__file__
     cv2.setNumThreads(2)
     pictures = sorted(p for folder in folders for p in Path(folder).rglob("*") if p.suffix.lower() in KINDS)
+    pictures = pictures[:: -(-len(pictures) // int(os.environ.get("AT_MOST") or len(pictures)))]
     now, lines = {}, open(out, "w", encoding="utf-8")
 
     class Camera:
