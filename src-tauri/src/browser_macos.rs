@@ -96,9 +96,34 @@ thread_local! {
 
 pub fn read_browser(process_id: u64) -> BrowserRead {
     if !accessibility_granted() {
+        eprintln!("axread pid={process_id} not trusted");
         return BrowserRead::default();
     }
-    READER.with(|reader| reader.borrow_mut().read(process_id))
+    TOLD.with(|told| told.borrow_mut().clear());
+    let started = Instant::now();
+    let read = READER.with(|reader| reader.borrow_mut().read(process_id));
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |at| at.as_millis());
+    let told = TOLD.with(|told| {
+        let mut short: Vec<(String, usize)> = Vec::new();
+        for words in told.borrow_mut().drain(..) {
+            match short.iter_mut().find(|(seen, _)| *seen == words) {
+                Some((_, times)) => *times += 1,
+                None => short.push((words, 1)),
+            }
+        }
+        short.into_iter().take(12).map(|(words, times)| format!("{words} x{times}")).collect::<Vec<_>>().join("; ")
+    });
+    eprintln!("axread at={at} pid={process_id} took={}ms address={:?} | {told}", started.elapsed().as_millis(), read.address);
+    read
+}
+
+// Testing only: one line for each read, with the raw errors of its calls.
+thread_local! {
+    static TOLD: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn tell(words: String) {
+    TOLD.with(|told| told.borrow_mut().push(words));
 }
 
 /// The focused window's title through Accessibility, which needs no Screen Recording permission.
@@ -129,6 +154,7 @@ impl Reader {
         };
         let window_key = (pid, objc2_core_foundation::CFHash(Some(&window)) as usize);
         if self.failed.get(&window_key).is_some_and(|at| at.elapsed() < RETRY_AFTER) {
+            tell("left alone after a failed search".into());
             return BrowserRead::default();
         }
         if self.failed.len() > 64 {
@@ -189,7 +215,8 @@ fn enable_chromium_accessibility(app: &CFType) {
         let yes: &CFType = yes;
         for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
             let name = CFString::from_static_str(name);
-            unsafe { AXUIElementSetAttributeValue(app, &*name, yes) };
+            let status = unsafe { AXUIElementSetAttributeValue(app, &*name, yes) };
+            tell(format!("set {name} error {status}"));
         }
     }
 }
@@ -237,11 +264,13 @@ fn find_web_area(window: &CFType) -> Option<(CFRetained<CFType>, Vec<usize>)> {
     while let Some((element, path)) = queue.pop_front() {
         visited += 1;
         if visited > MAX_VISITED || started.elapsed() > SEARCH_BUDGET {
+            tell(format!("search gave up, {visited} seen in {} ms", started.elapsed().as_millis()));
             break;
         }
         let role = string_attr(&element, "AXRole");
         if role.as_deref() == Some("AXWebArea") {
             if is_page_address(string_attr(&element, "AXURL").as_deref()) {
+                tell(format!("found, {visited} seen in {} ms, {} deep", started.elapsed().as_millis(), path.len()));
                 return Some((element, path));
             }
             if fallback.is_none() {
@@ -258,6 +287,7 @@ fn find_web_area(window: &CFType) -> Option<(CFRetained<CFType>, Vec<usize>)> {
             queue.push_back((child, child_path));
         }
     }
+    tell(format!("search over, {visited} seen in {} ms, other page {}", started.elapsed().as_millis(), fallback.is_some()));
     fallback
 }
 
@@ -299,6 +329,10 @@ fn attr(element: &CFType, name: &'static str) -> Option<CFRetained<CFType>> {
     let mut value = std::ptr::null_mut();
     let status = unsafe { AXUIElementCopyAttributeValue(element, &*name, &mut value) };
     if status != AX_SUCCESS {
+        // -25212 is no value, -25205 an attribute the element doesn't have.
+        if name.to_string() == "AXFocusedWindow" || ![-25212, -25205].contains(&status) {
+            tell(format!("{name} error {status}"));
+        }
         return None;
     }
     NonNull::new(value).map(|value| unsafe { CFRetained::from_raw(value) })
