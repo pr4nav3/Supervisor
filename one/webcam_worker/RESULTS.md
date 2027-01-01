@@ -14,7 +14,7 @@ CPU times below are one full-frame pass on this laptop (i5-13450HX, 4 threads). 
 | YOLO11s | 38 MB | 0.77 | 0.82 | 4% | 97 |  |
 | YOLO26m | 80 MB | 0.83 | 0.89 | 4% | 242 | 36 |
 
-**Shipped: YOLO26s, full frame only, person threshold 0.35, 2 frames per second.** This bakeoff chose the size; the app ships that model fine-tuned on desk-webcam pictures, at phone threshold 0.36 (`train/README.md`).
+**Shipped: YOLO26s, full frame only, person threshold 0.35, 2 frames per second.** This bakeoff chose the size; this worker runs that model fine-tuned on desk-webcam pictures on 2026-11-22, at phone threshold 0.36 (`train/README.md`); the published 1.0 has the stock model at 0.15.
 
 A second pass on the lower half of the frame found a few more phones and a lot more look-alikes, and doubled the time. It is off.
 
@@ -26,7 +26,7 @@ Presence (YuNet face or YOLO person) is about 0.98 F1 for every model here. Gaze
 
 ## What can still go wrong
 
-- A remote or a thick case that scores above the threshold looks like a phone on every frame. Hysteresis cannot filter that, because it never misses. The stock model at 0.15 took 29 % of pens held in a hand for phones and half of earbud cases; the shipped fine-tune takes 34 % of pens and 22 of 51 earbud cases (`train/README.md`).
+- A remote or a thick case that scores above the threshold looks like a phone on every frame. Hysteresis cannot filter that, because it never misses. The stock model at 0.15 took 29 % of pens held in a hand for phones and half of earbud cases; the fine-tune here takes 34 % of pens and 22 of 51 earbud cases (`train/README.md`).
 - These numbers are COCO photos, not a webcam at a desk. Check it on a real camera before trusting the threshold.
 - GPU mode keeps a laptop GPU awake. It is a setting, off by default, and it reports an error if the GPU provider cannot start.
 

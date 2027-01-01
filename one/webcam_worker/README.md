@@ -20,7 +20,7 @@ On macOS the venv path is `.venv-webcam/bin/python`. macOS 14 or newer.
 
 `models/phone_detector.onnx` (38 MB) is **not in git**: `.gitignore` ignores `webcam_worker/models/`. A fresh checkout must get it before the worker will start; without it the worker stops with an error that names the file. **Open: where to download it from is not decided.** Until then, export it from the trained checkpoint with `train/train.py export` (the checkpoint is not in git either; see `train/README.md`).
 
-`download_models.py` must then pass: it pins the one sha256 of the export that was judged and shipped (`d62da80a…`, Windows, 2026-11-22). An export with other tool versions gives different bytes and is rejected; change a pin only after the unit tests and both self-tests pass with the new file.
+`download_models.py` must then pass: it pins the one sha256 of the export that was judged (`d62da80a…`, Windows, 2026-11-22). An export with other tool versions gives different bytes and is rejected; change a pin only after the unit tests and both self-tests pass with the new file.
 
 ## Freeze it into the installer
 

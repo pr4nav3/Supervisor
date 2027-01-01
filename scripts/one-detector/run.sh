@@ -27,11 +27,13 @@ PY
 if [ "$RUNNER_OS" = macOS ]; then say "OpenCV without FFmpeg, and compare_opencv.py"; (cd one && "$PY" scripts/build_mac_opencv.py > ../opencv.txt 2>&1) || { tail -40 opencv.txt; exit 1; }; tail -4 opencv.txt; fi
 say "answers, the worker of 5581de6 against the branch"
 "$PY" scripts/one-detector/photos.py photos; bash scripts/codecs/photos.sh photos > /dev/null
+(cd photos && ls) > all.txt; head -60 all.txt > few.txt
 M=one/webcam_worker/models
-"$PY" scripts/one-detector/same_answers.py old/webcam_worker one/webcam_worker $M/phone_detector.onnx $M/face_detection_yunet_2023mar.onnx photos
+"$PY" scripts/one-detector/same_answers.py old/webcam_worker $M/phone_detector.onnx one/webcam_worker $M/phone_detector.onnx $M/face_detection_yunet_2023mar.onnx all.txt photos
 say "the comparison notices another threshold"
 cp -R one/webcam_worker other; sed -i.bak 's/^PHONE_SCORE = 0.36/PHONE_SCORE = 0.5/' other/run_tracker.py
-if AT_MOST=60 "$PY" scripts/one-detector/same_answers.py old/webcam_worker other $M/phone_detector.onnx $M/face_detection_yunet_2023mar.onnx photos > other.txt; then cat other.txt; echo "NOT NOTICED"; exit 1; fi; tail -1 other.txt
+if "$PY" scripts/one-detector/same_answers.py old/webcam_worker $M/phone_detector.onnx other $M/phone_detector.onnx $M/face_detection_yunet_2023mar.onnx few.txt photos > other.txt; then cat other.txt; echo "NOT NOTICED"; exit 1; fi; tail -1 other.txt
+if [ "$RUNNER_OS" = Windows ]; then say "here.ps1, as on the laptop"; "$PY" -m pip install -q onnx==1.23.2; powershell -NoProfile -ExecutionPolicy Bypass -File scripts/one-detector/rehearse.ps1; "$PY" -m pip uninstall -q -y onnx; fi
 say "tests, with the models there"
 cd one
 "$PY" -m unittest discover -s webcam_worker; "$PY" -m unittest discover -s webcam_worker/train
