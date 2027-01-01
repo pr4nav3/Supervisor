@@ -468,6 +468,48 @@ fn panel_class() -> &'static objc2::runtime::AnyClass {
     })
 }
 
+/// The Dock's Quit, or another app asking this one to, arrives as one Apple event. AppKit would end
+/// the app at once; from here on `asked` hears of it instead. A log out, restart or shutdown sends
+/// the same event with its reason, and must never wait for an answer: that ends the app as before.
+/// Whoever sent it is told "received" as soon as this returns, whatever the person then chooses.
+/// Call it once, after launch, when AppKit has put its own handler in.
+pub fn on_quit_event(asked: impl Fn() + Send + Sync + 'static) {
+    use objc2::{class, msg_send, runtime::{AnyObject, ClassBuilder, Sel}, sel};
+
+    // Fixed codes in Apple's AERegistry.h: kCoreEventClass, kAEQuitApplication, kAEQuitReason.
+    const CORE: u32 = u32::from_be_bytes(*b"aevt");
+    const QUIT: u32 = u32::from_be_bytes(*b"quit");
+    const REASON: u32 = u32::from_be_bytes(*b"why?");
+    static ASKED: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+    extern "C-unwind" fn quit_event(_: &AnyObject, _: Sel, event: &AnyObject, _reply: *mut AnyObject) {
+        unsafe {
+            let attribute: *mut AnyObject = msg_send![event, attributeDescriptorForKeyword: REASON];
+            let parameter: *mut AnyObject = msg_send![event, paramDescriptorForKeyword: REASON];
+            if attribute.is_null() && parameter.is_null() {
+                if let Some(asked) = ASKED.get() {
+                    asked();
+                }
+                return;
+            }
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, terminate: std::ptr::null_mut::<AnyObject>()];
+        }
+    }
+
+    if ASKED.set(Box::new(asked)).is_err() {
+        return;
+    }
+    let mut class = ClassBuilder::new(c"SupervisorQuitEvent", class!(NSObject)).expect("made once");
+    unsafe {
+        class.add_method(sel!(quitEvent:withReply:), quit_event as extern "C-unwind" fn(_, _, _, _));
+        // Never released: the manager does not keep what it calls.
+        let handler: *mut AnyObject = msg_send![class.register(), new];
+        let manager: *mut AnyObject = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+        let _: () = msg_send![manager, setEventHandler: handler, andSelector: sel!(quitEvent:withReply:), forEventClass: CORE, andEventID: QUIT];
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

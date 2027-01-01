@@ -1105,6 +1105,14 @@ pub fn clear_recording(
     Ok(recording_snapshot(&recording))
 }
 
+/// The app is quitting: a recording nobody saved goes too, since nothing knows of it at the next
+/// start. Quitting waits for nothing here: one still being made is only in memory.
+pub fn drop_unsaved_recording(state: &Mutex<VoiceRecordingState>) {
+    if let Some(last) = state.try_lock().ok().and_then(|mut recording| recording.last.take()) {
+        let _ = fs::remove_file(last.path);
+    }
+}
+
 /// Records which tone a voice speaks in sessions. Starter voices included: they have profiles too.
 pub fn set_profile_tone(
     app: &AppHandle,
@@ -3636,6 +3644,25 @@ mod tests {
             std::process::id(),
             unix_millis()
         ))
+    }
+
+    #[test]
+    fn a_recording_nobody_saved_goes_when_the_app_quits() {
+        let root = test_dir("unsaved-recording");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("recording-1.wav");
+        fs::write(&path, vec![1; 100]).unwrap();
+        let state = Mutex::new(VoiceRecordingState::default());
+        drop_unsaved_recording(&state); // nothing recorded
+        state.lock().unwrap().last = Some(VoiceRecordingClip { path: path.clone(), bytes: 100, duration_seconds: 9.0 });
+        // The microphone is still opening, which can hold this for seconds: quitting goes on.
+        let opening = state.lock().unwrap();
+        drop_unsaved_recording(&state);
+        drop(opening);
+        assert!(path.exists());
+        drop_unsaved_recording(&state);
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
