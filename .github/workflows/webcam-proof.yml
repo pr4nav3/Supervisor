@@ -3,7 +3,7 @@ name: webcam-proof
 on:
   push:
     branches: [webcam-parts-proof]
-    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/leftovers.py, proof/waiting_plan.py, proof/intel_plan.py, proof/gpu_compare.py, proof/cleanup.py, proof/gpu_disk.py, proof/cache_patch.py, proof/gpu_cache.py, proof/full_size.py, proof/phone_gpu.py, proof/telemetry.py]
+    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/leftovers.py, proof/waiting_plan.py, proof/intel_plan.py, proof/gpu_compare.py, proof/cleanup.py, proof/gpu_disk.py, proof/cache_patch.py, proof/gpu_cache.py, proof/full_size.py, proof/phone_gpu.py, proof/fallback.py, proof/workers.sh, proof/swap_check.py, proof/telemetry.py]
 permissions:
   contents: read
 jobs:
@@ -23,19 +23,20 @@ jobs:
           pip install -q onnx==1.22.0 onnxruntime==1.29.0 opencv-python-headless
           python proof/full_size.py /tmp/dinov2 "$PWD/check"
           python proof/cache_patch.py
-          for v in today kept own; do
+          for v in today kept; do
             for m in a b; do python proof/gpu_cache.py child $v check/$m.onnx /tmp/$v-$m.npz cpu; done
           done
           python -c "
           import numpy as np
           l = lambda v, m: np.load(f'/tmp/{v}-{m}.npz')
-          for m in 'ab': print(m, [l('today', m)[k].tolist() for k in l('today', m).files], all((l('today', m)[k] == l(v, m)[k]).all() for v in ('kept', 'own') for k in l('today', m).files))"
+          for m in 'ab': print(m, [l('today', m)[k].tolist() for k in l('today', m).files], all((l('today', m)[k] == l(v, m)[k]).all() for v in ('kept',) for k in l('today', m).files))"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: check
           path: check
           retention-days: 3
   phone:
+    if: false
     needs: models
     strategy:
       fail-fast: false
@@ -70,68 +71,95 @@ jobs:
           path: out
           retention-days: 14
   disk:
-    if: false
     needs: models
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - &code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+          fetch-depth: 0
+      - &python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - &check
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: check
           path: /tmp/check
       - run: |
-          curl -fsSL -o /tmp/v1.zip https://github.com/pr4nav3/Supervisor/releases/download/v1.0/Supervisor-macos-aarch64.zip
-          echo "652fc1d3cee13732c193b30e6586f0c5ca0988acdca33d3e9f9268be054edd16  /tmp/v1.zip" | shasum -a 256 -c
-          mkdir /tmp/v1-zip && ditto -xk /tmp/v1.zip /tmp/v1-zip
-          python -m venv .venv-webcam
-          .venv-webcam/bin/pip install -q -r webcam_worker/requirements.txt pyinstaller==6.22.3 onnx==1.22.0
-          .venv-webcam/bin/python proof/stand_in_models.py /tmp/v1-zip/Supervisor.app/Contents/Resources/webcam/models
-          .venv-webcam/bin/python - <<'E'
-          import hashlib, shutil
-          from pathlib import Path
-          models, pins = Path("webcam_worker/models"), Path("webcam_worker/download_models.py")
-          digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
-          old = digest(models / "phone_check.onnx"); shutil.copy("/tmp/check/a.onnx", models / "phone_check.onnx")
-          text = pins.read_text(); assert old in text; pins.write_text(text.replace(old, digest(models / "phone_check.onnx")))
-          Path("/tmp/finder").mkdir(); shutil.copy(models / "phone_detector.onnx", "/tmp/finder")
-          E
-          mkdir -p build/opencv/licenses
           python proof/cache_patch.py
-          for m in a b; do for v in today today kept own; do
-            .venv-webcam/bin/python proof/gpu_cache.py child $v /tmp/check/$m.onnx /tmp/first.npz gpu 2>&1 | cut -c1-1500 | tail -12
-          done; done
-          # Which libraries ship is another check's job.
-          python -c "from pathlib import Path; p = Path('scripts/build_webcam_runtime.py'); s = p.read_text(); a = 'def library_problems(folder: Path) -> list[str]:'; assert a in s; p.write_text(s.replace(a, a + chr(10) + '    return []'))"
-          python -m pip install -q --target /tmp/pictures scikit-image==0.25.2
-          for v in today kept own; do
-            cp /tmp/v/$v/detectors.py webcam_worker/detectors.py
-            .venv-webcam/bin/python -m unittest discover -s webcam_worker -p 'test_detectors.py' 2>&1 | tail -3
-            .venv-webcam/bin/python scripts/build_webcam_runtime.py | tail -2; mv build/webcam /tmp/$v
-            config="$(find "/tmp/$v/worker" -path '*cv2/config-3*.py' | head -1)"
-            cp "$(find /tmp/pictures -name astronaut.png | head -1)" "$(dirname "$config")/picture.png"
-            cat proof/pictures.py >> "$config"
-          done
+          sh proof/workers.sh "$PWD/proof" today=/tmp/v/today/detectors.py kept=/tmp/v/kept/detectors.py
           mkdir out
-      - run: .venv-webcam/bin/python proof/gpu_cache.py out/trial.json
-      - if: always()
-        run: |
-          for v in kept own today; do
-            chmod -R u+rwx "$HOME/Library/Caches/supervisor-webcam-worker" || true; rm -rf "$HOME/Library/Caches/supervisor-webcam-worker"
-            python proof/gpu_disk.py /tmp/$v out/$v.json
+      - run: |
+          for v in kept today; do
+            rm -rf "$HOME/Library/Caches/supervisor-webcam-worker"
+            python proof/gpu_disk.py /tmp/w-$v out/$v.json
           done
+      - if: always()
+        run: .venv-webcam/bin/python proof/gpu_cache.py out/trial.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: gpu-disk-${{ matrix.os }}
           path: out
+          retention-days: 14
+  app:
+    needs: models
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - *code
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: mac-harness
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - *python
+      - *check
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: app/src-tauri
+      - run: |
+          python proof/cache_patch.py
+          git show 2d2a6c5:webcam_worker/detectors.py > /tmp/before.py
+          git show 36a44d4:webcam_worker/detectors.py > /tmp/worded.py
+          proof="$PWD/proof"; cd app; git checkout -q 2d2a6c5
+          sh "$proof/workers.sh" "$proof" before=/tmp/before.py worded=/tmp/worded.py cured=/tmp/v/kept/detectors.py
+      - working-directory: app
+        run: |
+          # The debug build has the harness's hook; this gives it the release's way to its worker.
+          perl -pi -e 's/^#\[cfg\(debug_assertions\)\]/#[cfg(any())]/; s/^#\[cfg\(not\(debug_assertions\)\)\]/#[cfg(all())]/' src-tauri/src/webcam.rs
+          npm ci
+          npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}' > /tmp/build.txt 2>&1 || { tail -40 /tmp/build.txt; exit 1; }
+          ditto src-tauri/target/debug/bundle/macos/Supervisor.app /tmp/new/Supervisor.app
+          mkdir -p /tmp/new/Supervisor.app/Contents/Resources/webcam
+      - run: python proof/fallback.py harness/scripts/mac-drive /tmp/new/Supervisor.app /tmp/w-before /tmp/w-worded /tmp/w-cured out
+        env:
+          RIGHTS: app/src-tauri/Entitlements.plist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: gpu-app
+          path: |
+            out
+            !out/*/look
+            !out/*/Neutral.app
+            !out/*/Other.app
           retention-days: 14

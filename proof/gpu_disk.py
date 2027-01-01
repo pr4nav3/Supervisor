@@ -13,7 +13,7 @@ for device, stop in [("gpu", "killed as the app does")] * 5 + [("gpu", "ended no
     child = subprocess.Popen([f"{root}/worker/supervisor-webcam-worker", "--models", f"{root}/models", "--fps", "2", "--device", device, "--camera", "0"],
                              cwd=root, env={**telemetry.environment({}), "ORT_DISABLE_TELEMETRY": "1"}, stdout=subprocess.PIPE, text=True, start_new_session=True)
     began, lines, first_line, last = time.time(), 0, None, ""
-    while time.time() < began + 20 and (line := child.stdout.readline()):
+    while time.time() < (began + first_line + 8 if first_line else began + 150) and (line := child.stdout.readline()):
         first_line = first_line or round(time.time() - began, 1); lines += 1; last = line.strip()[:160]
     if child.poll() is not None: raise SystemExit(f"the worker ended by itself: {last}")
     os.killpg(child.pid, signal.SIGKILL) if stop.startswith("killed") else child.terminate()

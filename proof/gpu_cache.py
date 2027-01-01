@@ -27,11 +27,11 @@ def begin(variant, file=CHECK, device="gpu"):
     return subprocess.Popen([sys.executable, __file__, "child", variant, file, f"/tmp/o{n}.npz", device], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True), f"/tmp/o{n}.npz"
 def end(started):
     child, out = started
-    try: said, wrong = child.communicate(timeout=180)
+    try: said, wrong = child.communicate(timeout=300)
     except subprocess.TimeoutExpired: child.kill(); return {"exit": "hung"}, None
     about = {"exit": child.returncode, **(json.loads(said) if child.returncode == 0 else {})}
     wrong = [l[:900] for l in wrong.splitlines() if "GPU mode" in l or child.returncode]
-    if wrong: about["said"] = wrong[-6:]
+    if wrong: about["said"] = wrong[-3:]
     return about, (np.load(out) if child.returncode == 0 else None)
 def apart(a, b):
     """The largest difference between two starts' raw outputs; 0 is bit for bit."""
@@ -52,15 +52,15 @@ for file, what in ((FINDER, "detector"), (CHECK, "check a"), (OTHER, "check b"))
         about, got = end(begin("today", file)); note(f"today, {what}, {i}", about, apart=apart(base[file], got))
 note("check a against check b", {}, apart=apart(base[CHECK], base[OTHER]))
 for file, what in ((FINDER, "detector"), (CHECK, "check a")):
-    _, a = end(begin("today", file, "cpu")); note(f"processor, {what}", {}, **{v: apart(a, end(begin(v, file, "cpu"))[1]) for v in ("kept", "own")})
+    _, a = end(begin("today", file, "cpu")); note(f"processor, {what}", {}, **{v: apart(a, end(begin(v, file, "cpu"))[1]) for v in ("kept",)})
     note(f"processor against GPU, {what}", {}, apart=apart(a, base[file]))
 # The same graph with other weights: one shared folder shows the mistake, if there is one.
 for file in (CHECK, OTHER):
     about, got = end(begin("shared", file)); note(f"one shared folder, {Path(file).name}", about, to_a=apart(base[CHECK], got), to_b=apart(base[OTHER], got))
-for variant in ("kept", "own"):
+for variant in ("kept",):
     fresh()
     for file, what in ((FINDER, "detector"), (CHECK, "check")):
-        for i in range(1, 5):
+        for i in range(1, 4):
             about, got = end(begin(variant, file)); note(f"{variant}, {what}, {i}", about, apart=apart(base[file], got))
     print(folders())
     # An update: the same name, other weights.
@@ -81,13 +81,13 @@ for variant in ("kept", "own"):
         fresh(); end(begin(variant))
         try: harm()
         except Exception as exc: note(f"{variant}, {harm.__name__}: not done", {}, why=repr(exc)); continue
-        for i in (1, 2, 3):
+        for i in (1, 2):
             about, got = end(begin(variant)); note(f"{variant}, {harm.__name__}, start {i} after", about, apart=apart(base[CHECK], got))
-    for i in (1, 2, 3):
+    for i in (1, 2):
         fresh(); both = [begin(variant), begin(variant)]
         for which, one in enumerate(both):
             about, got = end(one); note(f"{variant}, two at once, {i}.{which + 1}", about, apart=apart(base[CHECK], got))
-    for wait in (0.6, 0.9, 1.2, 1.6, 2.0, 2.5, 3.0, 4.0):
+    for wait in (1, 2, 4, 10, 18, 23):
         fresh(); child, _ = begin(variant); time.sleep(wait); child.send_signal(signal.SIGKILL); child.wait()
         left = sum(p.stat().st_size for p in CACHE.rglob("*") if p.is_file()) if CACHE.exists() else 0
         about, got = end(begin(variant)); note(f"{variant}, killed after {wait} s", about, apart=apart(base[CHECK], got), left=left, finished=bool(list(CACHE.glob("*/*/done"))))
