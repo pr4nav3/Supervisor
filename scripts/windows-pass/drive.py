@@ -1,5 +1,5 @@
 """TESTING BRANCH ONLY.   python drive.py JOB OUT BUILT"""
-import random
+import random, shutil
 from person import *
 
 BUILT = pathlib.Path(sys.argv[3]).resolve()
@@ -2167,6 +2167,139 @@ def in_the_browser(go, browser):
         check("the card still answers", card_gone())
     end_from("main")
     report_of("Edge closed under the card")
+
+
+# --- webcam and "Run on GPU" on, and no usable graphics card ----------------------------------
+LISTEN = """if (!window.__frames) { window.__frames = []; await inv('plugin:event|listen', { event: 'webcam-frame', target: { kind: 'Any' },
+ handler: window.__TAURI_INTERNALS__.transformCallback((e) => window.__frames.push([Date.now() / 1000, e.payload.error ?? null, e.payload.detected !== false])) }); }
+ window.__frames.length = 0; return true"""
+SAYS = """const t = (s) => { const e = document.querySelector(s); return e && !e.hidden && e.getClientRects().length ? e.textContent.replace(/\\s+/g, ' ').trim() : ''; };
+ const s = await inv('get_session_snapshot');
+ return { toast: t('.feedback-toast'), notice: t('.notice-access'), title: t('#webcam-title'), copy: t('#webcam-copy'), waiting: t('#webcam-waiting'), error: t('#webcam-live-error'),
+  note: t('#webcam-gpu-note'), readings: t('.webcam-metrics'), gpu: document.querySelector('#webcam-gpu')?.checked ?? null, cameras: t('#webcam-camera'), live: s.current?.camera?.live ?? null }"""
+
+
+def watch(name, seconds, shots=(4, 12, 36)):
+    """What runs and what both windows say, second by second. Answers when detection first ran."""
+    import psutil, threading
+    log("---- watching:", name, seconds, "s")
+    js(LISTEN)
+    began, over, workers, shots = time.time(), threading.Event(), {}, list(shots)
+
+    def processes():
+        while not over.is_set():
+            seen_now = set()
+            for process in psutil.process_iter(["pid", "name", "cmdline", "create_time"]):
+                if process.info["name"] == "supervisor-webcam-worker.exe" and process.info["cmdline"]:
+                    words, pid = process.info["cmdline"], process.info["pid"]
+                    seen_now.add(pid)
+                    workers.setdefault(pid, [round(process.info["create_time"] - began, 1), None, words[words.index("--device") + 1], "preview" if "--preview" in words else "session"])
+            for pid, row in workers.items():
+                if pid not in seen_now and row[1] is None:
+                    row[1] = round(time.time() - began, 1)
+            time.sleep(0.15)
+    thread = threading.Thread(target=processes)
+    thread.start()
+    last = {}
+    try:
+        while time.time() - began < seconds:
+            try:
+                says = js(SAYS, timeout=6)
+                says["timer"] = "No camera" if "no camera" in text(timer=True).lower() else ""
+            except (RuntimeError, TimeoutError) as error:
+                says = {"no answer": str(error)[:200]}
+            changed = {k: v for k, v in says.items() if last.get(k, "") != v}
+            if changed:
+                log(f"  {time.time() - began:5.1f} s:", json.dumps(changed, ensure_ascii=False))
+                last = {**last, **says}
+            if shots and time.time() - began > shots[0]:
+                picture(f"{name}-{shots.pop(0)}s".replace(" ", "-"))
+            time.sleep(0.25)
+    finally:
+        over.set()
+        thread.join()
+    picture(f"{name}-end".replace(" ", "-"))
+    frames = js("return window.__frames") or []
+    good = [f[0] - began for f in frames if f[2] and not f[1]]
+    errors = {}
+    for at, error, _ in frames:
+        if error:
+            errors.setdefault(error, []).append(round(at - began, 1))
+    log("  workers [started, ended, device, for]:", list(workers.values()))
+    log("  errors sent to the page:", json.dumps(errors, ensure_ascii=False))
+    log(f"  detections: {len(good)}, the first after", round(good[0], 1) if good else None, "s, the last after", round(good[-1], 1) if good else None, "s")
+    check(f"the camera check runs: {name}", good and good[-1] > seconds - 6)
+    return list(workers.values())
+
+
+def webcam_page():
+    tab("settings")
+    click('[data-action="open-webcam-settings"]')
+
+
+def gpu_off_and_on(name):
+    for want in (False, True):
+        click(".toggle-field:has(#webcam-gpu)")
+        check(f"Run on GPU {'on' if want else 'off'} by hand", wait("the setting", lambda: now()["settings"]["webcam_gpu"] == want, 4))
+        rows = watch(f"{name}, GPU {'on again' if want else 'off'}", 45 if want else 12)
+        if want:
+            check(f"{name}: switched on again, the graphics card is tried anew", any(row[2] == "gpu" for row in rows), rows)
+
+
+def stays(name, rows):
+    check(f"it stays on the processor: {name}", rows and all(row[2] == "cpu" for row in rows), rows)
+
+
+@step
+def session_first():
+    call("update_settings", update={"webcam_enabled": True, "webcam_gpu": True})
+    begin("First session")
+    watch("first session", 100, (4, 12, 36, 70))
+    end_from("main")
+    report_of("First session")
+    begin("Second session")
+    stays("second session", watch("second session", 45))
+    end_from("main")
+    report_of("Second session")
+    webcam_page()
+    stays("the webcam page after a session", watch("page after a session", 25))
+    gpu_off_and_on("page")
+
+
+@step
+def page_first():
+    webcam_page()
+    watch("webcam page first", 100, (1, 4, 12, 36, 70))
+    begin("After the page")
+    stays("a session after the page", watch("session after the page", 45))
+    webcam_page()
+    gpu_off_and_on("page during a session")
+    tab("session")
+    stays("back in the session", watch("back in the session", 15))
+    end_from("main")
+    report_of("After the page")
+
+
+def gpu(worker, refuse=""):
+    shutil.rmtree(FOLDER / "webcam")
+    shutil.copytree(BUILT.parent / "workers" / worker, FOLDER / "webcam")
+    os.environ["TEST_REFUSE"] = refuse
+    log("graphics:", shell("Get-CimInstance Win32_VideoController | % { $_.Name }"), "| the worker of:", worker, "| refused:", refuse or "nothing")
+    open_app()
+    skip_first_run()
+    session_first()
+    quit_app("session first", expect=(".*",))
+    open_app()
+    page_first()
+    quit_app("page first", expect=(".*",))
+
+
+def job_ownmain(): gpu("main")
+def job_ownbranch(): gpu("branch")
+def job_failmain(): gpu("main", "detector")
+def job_failbranch(): gpu("branch", "detector")
+def job_checkmain(): gpu("main", "check")
+def job_checkbranch(): gpu("branch", "check")
 
 
 try:

@@ -58,8 +58,28 @@ jobs:
         run: npm ci && python scripts/windows-pass/build.py built
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: built, path: built, retention-days: 3 }
-  drive:
+  workers:
     needs: build
+    if: contains(github.event.head_commit.message, 'worker')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: "3.12" }
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: made
+        with: { path: workers, key: "gpu-workers-${{ hashFiles('scripts/windows-pass/gpu_workers.sh', 'scripts/windows-pass/no_gpu.py', 'webcam_worker/*.py') }}" }
+      - if: steps.made.outputs.cache-hit != 'true'
+        run: git show HEAD:scripts/windows-pass/gpu_workers.sh > "$RUNNER_TEMP/gpu_workers.sh" && bash "$RUNNER_TEMP/gpu_workers.sh"
+      - run: cat workers/alone.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: workers, path: workers, retention-days: 3 }
+  drive:
+    needs: [build, workers]
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix: { job: "${{ fromJSON(needs.build.outputs.jobs) }}" }
@@ -72,7 +92,10 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/download-artifact@v4
         with: { name: built, path: built }
-      - run: pip install -q pillow
+      - uses: actions/download-artifact@v4
+        if: needs.workers.result == 'success'
+        with: { name: workers, path: workers }
+      - run: pip install -q pillow psutil
       - run: python scripts/windows-pass/drive.py ${{ matrix.job }} "$env:RUNNER_TEMP/out" built
         env: { PYTHONUTF8: "1" }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
