@@ -1,4 +1,4 @@
-# Testing branch only, never merged: each screen whose words changed on true-words, before and after, at 920x600.
+# Testing branch only, never merged: the screens engine-leftovers changes, before and after, at 920x760 and 920x600.
 name: word-pictures
 on:
   push:
@@ -18,16 +18,16 @@ jobs:
           node-version: 22
       - name: The app before and after, and a browser for this machine only
         run: |
-          git worktree add ../before 68d9090
-          git worktree add ../after origin/true-words
+          git worktree add ../before origin/next-main-11
+          git worktree add ../after origin/engine-leftovers
           (cd ../before && npm ci && (npx vite --port 1421 --strictPort > /tmp/before.log 2>&1 &))
           (cd ../after && npm ci && (npx vite --port 1422 --strictPort > /tmp/after.log 2>&1 &))
           cd scripts/word-pictures && echo '{"private":true}' > package.json
           npm i playwright && npx playwright install --with-deps chromium
-      - run: node pictures.mjs ../../../after
+      - run: for h in 760 600; do node pictures.mjs ../../../after $h && mkdir -p all && mv out all/920x$h; done
         working-directory: scripts/word-pictures
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
         with:
           name: word-pictures
-          path: scripts/word-pictures/out/
+          path: scripts/word-pictures/all/
