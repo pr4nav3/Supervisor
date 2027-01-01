@@ -2706,9 +2706,12 @@ def job_brave():
     import urllib.request
     setup = OUT.parent / "brave.exe"
     urllib.request.urlretrieve("https://laptop-updates.brave.com/latest/winx64", setup)
-    log("Brave's installer:", setup.stat().st_size, shell(f"$s = Get-AuthenticodeSignature '{setup}'; $s.Status; $s.SignerCertificate.Subject"))
-    if "Valid" not in shell(f"(Get-AuthenticodeSignature '{setup}').Status") or "Brave Software" not in shell(f"(Get-AuthenticodeSignature '{setup}').SignerCertificate.Subject"):
-        raise RuntimeError("not signed by Brave")
+    clean = {k: v for k, v in os.environ.items() if k.lower() != "psmodulepath"}  # PowerShell 7's, in which 5.1 doesn't find the command
+    said = subprocess.run(["powershell", "-NoProfile", "-Command", f"$s = Get-AuthenticodeSignature '{setup}'; $s.Status; $s.SignerCertificate.Subject"],
+                          capture_output=True, text=True, env=clean)
+    log("Brave's installer:", setup.stat().st_size, said.stdout.split("\n"), said.stderr[:300])
+    if said.stdout.split()[:1] != ["Valid"] or "Brave Software" not in said.stdout:
+        raise RuntimeError("not signed by Brave, or the signature couldn't be read")
     subprocess.Popen([str(setup), "/silent", "/install"])
     places = [pathlib.Path(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"),
               pathlib.Path(os.environ["LOCALAPPDATA"]) / r"BraveSoftware\Brave-Browser\Application\brave.exe"]
