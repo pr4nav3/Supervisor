@@ -87,7 +87,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # A double click on the card, before and after its repair; and that single clicks still do all they did.
+          # A double click on the card, before and after its repair. And that single clicks still do all they did.
           - { os: macos-15, app: main, accessibility: granted, scenarios: double_click }
           - { os: macos-15, app: double, accessibility: granted, scenarios: double_click card_buttons }
           - { os: macos-26, app: double, accessibility: granted, scenarios: double_click card_buttons }
