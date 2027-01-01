@@ -222,6 +222,15 @@ async function init(): Promise<void> {
       await refreshSnapshotNow();
       void playSessionOver();
     });
+    // Sessions that ended while nothing could be saved are saved now, and no poll sees it: Home
+    // and History count them. Their end is minutes ago, so no report opens by itself.
+    await listen<number[]>("session-saved-late", async ({ payload: ids }) => {
+      ids.forEach((id) => knownHistoryIds.add(id));
+      localStorage.setItem("review.lastOffered", String(Math.max(Number(localStorage.getItem("review.lastOffered") ?? "0"), ...ids)));
+      await refreshHistory();
+      await Promise.all([refreshTrends(), refreshHistoryWeek(false)]);
+      await refreshSnapshotNow();
+    });
     // Quit (the tray, the Dock, the main window's X or Cmd-Q) with a session running: ask first.
     await listen("quit-requested", () => {
       setQuitConfirmOpen(true);
