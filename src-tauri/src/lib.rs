@@ -1791,25 +1791,17 @@ fn catch_second_click(window: &tauri::WebviewWindow) {
 
 /// Alt or F10 pressed alone goes to a window's menu bar. The main window has none, but Windows
 /// waited in the empty menu all the same and the app with it: the timer, the reminders and a
-/// round's end stood still until the next key or click. Alt+Space does open the window's menu,
-/// but the page's own process asks for it and waits for the answer, and the app stood still for
-/// as long: so it is asked again from here, and the page's is answered at once.
+/// round's end stood still until the next key or click. Alt+Space still opens the window's menu.
 #[cfg(windows)]
 fn no_empty_menu(window: &tauri::WebviewWindow) {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows::Win32::UI::WindowsAndMessaging::{InSendMessage, PostMessageW, SC_KEYMENU, WM_SYSCOMMAND};
+    use windows::Win32::UI::WindowsAndMessaging::{SC_KEYMENU, WM_SYSCOMMAND};
 
     unsafe extern "system" fn messages(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
         // The low four bits are Windows' own; `l` is the letter pressed with Alt, 0 for none.
-        if message == WM_SYSCOMMAND && w.0 & 0xFFF0 == SC_KEYMENU as usize {
-            if l.0 == 0 {
-                return LRESULT(0);
-            }
-            if unsafe { InSendMessage() }.as_bool() {
-                let _ = unsafe { PostMessageW(Some(hwnd), message, w, l) };
-                return LRESULT(0);
-            }
+        if message == WM_SYSCOMMAND && w.0 & 0xFFF0 == SC_KEYMENU as usize && l.0 == 0 {
+            return LRESULT(0);
         }
         unsafe { DefSubclassProc(hwnd, message, w, l) }
     }

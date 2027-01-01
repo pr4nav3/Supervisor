@@ -140,36 +140,6 @@ for (const looksBetween of [true, false]) {
   });
 }
 
-for (const [card, shown] of [["a reminder's card", onVideos(true)], ["a Round 1 done card", roundOver]]) {
-  test(`${card} makes way for the question Quit asks`, async () => {
-    await look(null);
-    await look(running(7, shown));
-    assert.equal(asked.at(-1), "card");
-    await pushes["quit-requested"]({ event: "quit-requested", id: 0, payload: null });
-    await wait(20);
-    assert.equal(asked.at(-1), "timer");
-    // Cancelled: the card stays away until something new brings one.
-    await look(running(7, shown));
-    assert.equal(asked.at(-1), "timer");
-    await look(running(7, { ...onVideos(true), metrics: { focused_seconds: 5, nudges: 1 } }));
-    assert.equal(asked.at(-1), "card");
-  });
-}
-
-test("a card goes once its distraction is allowed in the main window", async () => {
-  const videos = onVideos(true);
-  videos.focus.matched_rule = { target: "app", value: "videos" };
-  await look(null);
-  await look(running(7, videos));
-  assert.equal(asked.at(-1), "card");
-  await look(running(7, { ...videos, exceptions: [{ target: "app", value: "Music" }] }));
-  assert.equal(asked.at(-1), "card", "another one allowed changes nothing");
-  // Supervisor is in front, so the last reading still says distracted.
-  await look(running(7, { ...videos, exceptions: [{ target: "app", value: "Videos" }] }));
-  assert.equal(asked.at(-1), "timer");
-  assert.doesNotMatch(dom.app.innerHTML, /You opened Videos/);
-});
-
 test("the app says which of the two it is: a session began, or the timer was turned on", () => {
   const rust = readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8");
   const sent = (name) => rust.slice(rust.indexOf(`fn ${name}(`)).match(/emit\(SESSION_START_EVENT, (\w+)\)/)[1];
