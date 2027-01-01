@@ -192,3 +192,16 @@ jobs:
           name: rest
           path: ${{ runner.temp }}/out
           retention-days: 14
+  rehearse-ffmpeg:
+    if: contains(github.event.head_commit.message, '[rehearse ffmpeg]')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: |
+          time bash scripts/codecs/ffmpeg_lgpl.sh /tmp/ffmpeg
+          ls -l /tmp/ffmpeg/lib/*.so.*; strings /tmp/ffmpeg/lib/libavcodec.so | grep -E 'license|^--prefix'
+          nm -D --defined-only /tmp/ffmpeg/lib/*.so | awk 'NF==3{print $3}' | sed 's/@.*//' | sort -u > have.txt
+          echo "cv2 asks for, and not there:"; comm -23 scripts/codecs/cv2-wants.txt have.txt
