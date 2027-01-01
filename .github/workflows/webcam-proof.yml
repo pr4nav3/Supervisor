@@ -75,7 +75,7 @@ jobs:
             .venv-webcam/bin/python proof/gpu_cache.py child $v /tmp/check/$m.onnx /tmp/first.npz gpu 2>&1 | cut -c1-1500 | tail -12
           done; done
           # Which libraries ship is another check's job.
-          sed -i '' 's/^def library_problems(folder: Path) -> list\[str\]:$/&\n    return []/' scripts/build_webcam_runtime.py; sed -n '/^def library_problems/,+2p' scripts/build_webcam_runtime.py
+          python -c "from pathlib import Path; p = Path('scripts/build_webcam_runtime.py'); s = p.read_text(); a = 'def library_problems(folder: Path) -> list[str]:'; assert a in s; p.write_text(s.replace(a, a + chr(10) + '    return []'))"
           python -m pip install -q --target /tmp/pictures scikit-image==0.25.2
           for v in today kept own; do
             cp /tmp/v/$v/detectors.py webcam_worker/detectors.py
