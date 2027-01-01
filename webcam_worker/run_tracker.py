@@ -176,7 +176,9 @@ def main() -> int:
         object_detector = UltralyticsYoloDetector(
             paths[DETECTOR], PHONE_FLOOR, PERSON_SCORE, threads=THREADS, device=args.device
         )
-        verifier = load_phone_check(paths[VERIFIER], args.device)
+        # A Mac's GPU takes 20 s or more to load the phone check, at every start; the processor,
+        # which looks only at likely phones, takes one.
+        verifier = load_phone_check(paths[VERIFIER], "cpu" if sys.platform == "darwin" else args.device)
     except Exception as exc:
         return fail(args.device, str(exc))
 
