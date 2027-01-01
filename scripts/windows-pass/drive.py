@@ -2819,6 +2819,73 @@ def down_to(browser, name, typed, wanted, most=10):
     key("esc")
 
 
+def chain(hwnd, name):
+    """What has the keyboard, and everything it lies in, up to the window; how the bar says that its list is open; the time it takes to ask."""
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as U
+    it = comtypes.client.CreateObject(U.CUIAutomation8, interface=U.IUIAutomation2)
+    it.ConnectionTimeout = it.TransactionTimeout = 1000
+    which = it.CreatePropertyCondition(U.UIA_AutomationIdPropertyId, "urlbar-input") if name == "firefox" else it.CreatePropertyCondition(U.UIA_ClassNamePropertyId, "OmniboxViewViews")
+    try:
+        bar = it.ElementFromHandle(hwnd).FindFirst(U.TreeScope_Descendants, which)
+        for label, prop in (("expanded", U.UIA_ExpandCollapseExpandCollapseStatePropertyId), ("controls", U.UIA_ControllerForPropertyId), ("aria", U.UIA_AriaPropertiesPropertyId)):
+            try:
+                value = bar.GetCurrentPropertyValue(prop)
+                log("   the bar,", label + ":", repr(value)[:200])
+            except Exception as error:
+                log("   the bar,", label + ":", repr(error)[:100])
+        spent = []
+        for _ in range(5):
+            at = time.perf_counter()
+            one = it.GetFocusedElement()
+            one.CurrentControlType
+            spent.append(round(1000 * (time.perf_counter() - at), 1))
+        log("   asking what has the keyboard:", spent, "ms")
+        for depth in range(20):
+            log("   ", "  " * depth, [one.CurrentControlType, one.CurrentClassName, one.CurrentAutomationId, (one.CurrentName or "")[:50], one.CurrentFrameworkId, one.CurrentProcessId, one.CurrentNativeWindowHandle])
+            one = it.ControlViewWalker.GetParentElement(one)
+            if not one:
+                break
+    except Exception as error:
+        log("   stopped:", repr(error)[:200])
+
+
+@step
+def probe(name):
+    serve()
+    browser = browser_at(name, "https://example.com")
+    site(browser, "www.youtube.com")
+    time.sleep(3)
+    site(browser, "example.com")
+    log("-- in the page"); chain(browser, name)
+    key("ctrl", "l"); time.sleep(1)
+    log("-- in the bar"); chain(browser, name)
+    type_text("youtub"); time.sleep(3)
+    log("-- typing"); chain(browser, name)
+    key("down"); time.sleep(1.5)
+    log("-- on the first suggestion"); chain(browser, name)
+    for _ in range(9):
+        if "youtube.com" in str(bar_says(browser, name).get("bar")):
+            break
+        key("down"); time.sleep(1)
+    log("-- on the youtube suggestion"); chain(browser, name)
+    picture(f"probe-{name}")
+    key("tab"); time.sleep(1)
+    log("-- one tab further", bar_says(browser, name)); chain(browser, name)
+    key("esc"); key("esc")
+    site(browser, "localhost:8123/heavy.html"); time.sleep(10)
+    log("-- a heavy page", bar_says(browser, name)); chain(browser, name)
+    key("tab"); key("tab"); key("tab"); key("down"); time.sleep(1)
+    log("-- the page's own list", bar_says(browser, name)); chain(browser, name)
+    picture(f"probe-{name}-list")
+
+
+def job_probefirefox(): probe("firefox")
+def job_probeedge(): probe("edge")
+def job_probechrome(): probe("chrome")
+
+
 def suggestions(name):
     browser = browser_at(name, "https://example.com")
     for address in ("www.youtube.com", "www.reddit.com"):  # so that History can suggest them
@@ -2837,6 +2904,7 @@ def suggestions(name):
 
 def job_suggestfirefox(): suggestions("firefox")
 def job_suggestedge(): suggestions("edge")
+def job_suggestchrome(): suggestions("chrome")
 
 
 def job_brave():
