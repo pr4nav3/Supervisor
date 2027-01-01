@@ -1047,7 +1047,7 @@ impl SessionStorage {
         };
         serde_json::from_str(&text).map_err(|error| {
             let moved = self.conn.execute("UPDATE OR REPLACE setting SET key = key || '.unreadable' WHERE key = ?1", [key]);
-            crate::plain("Something Supervisor had saved couldn't be read. Try again.", format!("{key}: {error}; set aside: {moved:?}"))
+            crate::plain("Something Supervisor had saved was damaged, so it was set aside. Try again.", format!("{key}: {error}; set aside: {moved:?}"))
         })
     }
 

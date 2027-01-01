@@ -72,6 +72,12 @@ export function displayName(kind: string, key: string, fallback: string): string
 export let lastError = "";
 export function setLastError(value: string): void {
   lastError = value;
+  noteProblem(value);
+}
+/** The last error a page's notice said, for Report a problem: kept after the notice is gone. */
+export let lastProblem = "";
+export function noteProblem(value: string): void {
+  lastProblem = value || lastProblem;
 }
 
 /** What each read that runs beside others last failed with. */
@@ -80,7 +86,7 @@ const readErrors: Record<string, string> = {};
  *  stays until that is tried again or left. */
 export function setReadError(read: "trends" | "periods" | "week", value: string): void {
   if (!lastError || lastError === readErrors[read]) {
-    lastError = value;
+    setLastError(value);
   }
   readErrors[read] = value;
 }

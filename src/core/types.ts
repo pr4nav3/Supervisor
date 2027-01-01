@@ -12,7 +12,7 @@ export type AppView = "main" | "overlay";
 export type SettingsView = "home" | "voice" | "webcam";
 export type VoiceTone = string;
 export type VoiceSource = "none" | "starter" | "custom";
-export type VoiceBusy = "download-model" | "delete-model" | "generate-clips" | "delete-voice" | null;
+export type VoiceBusy = "download-model" | "delete-model" | "generate-clips" | "delete-voice" | "delete-lines" | null;
 /** Lines being made one after another for one voice; `index` is the line in progress. */
 export type ClipQueue = {
   voiceId: string;
@@ -305,6 +305,8 @@ interface VoiceSystemInfo {
   min_free_ram_bytes: number;
   last_peak_ram_bytes: number | null;
   has_enough_ram: boolean | null;
+  /** Too little memory in the machine itself: closing apps can't help. */
+  too_small: boolean;
 }
 
 export interface VoiceClipSummary {

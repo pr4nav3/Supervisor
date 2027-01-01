@@ -51,11 +51,11 @@ function renderTrendsLocked(have: number): string {
   return `
     <section class="panel span-card trends-locked">
       <p class="eyebrow">Trends</p>
-      <p class="span-value">Unlocks after two full weeks</p>
-      <p class="span-caption">Lines for focused time, attention span, and recovery need a couple of complete weeks before they mean anything.</p>
-      <div class="trend-pips" role="img" aria-label="${have} of ${TRENDS_UNLOCK_WEEKS} full weeks">
+      <p class="span-value">Unlocks after two weeks with sessions</p>
+      <p class="span-caption">Lines for focused time, attention span, and recovery need a couple of weeks before they mean anything. A week counts once it is over and had a session.</p>
+      <div class="trend-pips" role="img" aria-label="${have} of ${TRENDS_UNLOCK_WEEKS} weeks">
         ${Array.from({ length: TRENDS_UNLOCK_WEEKS }, (_, index) => `<span class="${index < have ? "is-on" : ""}"></span>`).join("")}
-        <strong>${have} of ${TRENDS_UNLOCK_WEEKS} full weeks</strong>
+        <strong>${have} of ${TRENDS_UNLOCK_WEEKS} weeks</strong>
       </div>
     </section>
   `;
@@ -232,7 +232,7 @@ function renderTrendsBody(): string {
           running,
           recoveryNow,
           lineTicks,
-          "No distractions yet, so nothing to recover from",
+          "No return to work after a distraction yet",
         ),
       })}
     </div>
