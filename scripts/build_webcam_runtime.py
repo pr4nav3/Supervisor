@@ -5,7 +5,7 @@ Output (gitignored): build/webcam/
   worker/   PyInstaller folder, run supervisor-webcam-worker
   models/   the ONNX files the worker checks by hash (face, phone detector, phone check), and the
             phone check's Apache-2.0 licence (LICENSE-DINOv2)
-  licenses/ on a Mac, the licences of what OpenCV contains
+  licenses/ the licences of what worker/ contains
 
 On a Mac, run scripts/build_mac_opencv.py first: OpenCV's own package carries FFmpeg with GPL
 parts, and this script stops when it finds them.
