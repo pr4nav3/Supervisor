@@ -24,7 +24,7 @@ import {
   webcamAction,
 } from "./screens/webcam";
 import {
-  distractionDismissedFor, distractionIsActive, distractionLatchKey, overlayAction, overlayMayDraw,
+  distractionDismissedFor, distractionIsActive, distractionLatchKey, makeWayForQuit, overlayAction, overlayMayDraw,
   overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement, windowWanted,
 } from "./screens/overlay";
 import {
@@ -252,6 +252,10 @@ async function init(): Promise<void> {
       return refreshSnapshotNow();
     });
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
+    await listen("quit-requested", () => {
+      makeWayForQuit();
+      render();
+    });
   }
   await refreshSnapshot();
   historyHydrated = true;

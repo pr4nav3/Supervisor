@@ -355,6 +355,15 @@ function closeCard(): void {
   overlayMoreOpen = false;
 }
 
+/** Quit asks its question in the middle of the main window, under where a card is: the card goes
+ *  as if its button was pressed, and the next reminder or round brings the next one. */
+export function makeWayForQuit(): void {
+  if (distractionIsActive()) {
+    closeCard();
+  }
+  momentDismissed = momentKey;
+}
+
 /** The app took the window down before and wants it back, so the page asks for it again. */
 export function windowWanted(sessionBegan: boolean): void {
   lastOverlayFit = "";
