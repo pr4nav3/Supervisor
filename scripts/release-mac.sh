@@ -37,6 +37,7 @@ keychain="$HOME/Library/Keychains/supervisor-dev.keychain-db"
 security unlock-keychain -p "$SUPERVISOR_KEYCHAIN_PASSWORD" "$keychain"
 trap 'security lock-keychain "$keychain"' EXIT
 
+.venv-webcam/bin/python scripts/build_mac_opencv.py
 .venv-webcam/bin/python scripts/build_webcam_runtime.py
 sh scripts/sign_webcam_runtime.sh "$IDENTITY"
 APPLE_SIGNING_IDENTITY="$IDENTITY" npx tauri build --bundles app --config src-tauri/tauri.bundle.conf.json
