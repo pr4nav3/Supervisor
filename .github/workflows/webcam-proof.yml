@@ -3,50 +3,20 @@ name: webcam-proof
 on:
   push:
     branches: [webcam-parts-proof]
-    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/telemetry.py]
+    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/leftovers.py, proof/waiting_plan.py, proof/telemetry.py]
 permissions:
   contents: read
 jobs:
-  outside:
-    runs-on: macos-15
-    timeout-minutes: 90
+  rest:
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: mac-harness
-          path: harness
-          persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: a4a8e44fb440cf711d84b4349ddc1e2e860bfef2
-          path: app
-          fetch-depth: 0
-          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: app/src-tauri
-      - name: Does the voice engine for the Mac carry onnxruntime
-        run: |
-          mkdir -p out /tmp/voice
-          curl -fsSL -o /tmp/voice.zip https://github.com/pr4nav3/Supervisor/releases/download/voice-runtime/supervisor-voice-runtime-macos-arm64.zip
-          ditto -xk /tmp/voice.zip /tmp/voice; rm /tmp/voice.zip
-          cd /tmp/voice
-          { echo "files: $(find . -type f | wc -l)"
-            echo "named after it:"; find . -iname '*onnxruntime*'
-            echo "libraries that hold the server's name or the switch:"
-            find . -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -exec sh -c 'strings -a "$1" | grep -qE "events\.data\.microsoft|ORT_DISABLE_TELEMETRY" && echo "$1"' _ {} \;
-            echo "codecs:"; find . -iname '*avcodec*' -o -iname '*x264*' -o -iname '*x265*'
-            echo "end"; } | tee "$GITHUB_WORKSPACE/out/voice-engine.txt"
       - name: The published 1.0
         run: |
           curl -fsSL -o /tmp/v1.zip https://github.com/pr4nav3/Supervisor/releases/download/v1.0/Supervisor-macos-aarch64.zip
@@ -57,39 +27,16 @@ jobs:
           config="$(find /tmp/v1/worker -path '*cv2/config-3*.py' | head -1)"
           cp "$(find /tmp/pictures -name astronaut.png | head -1)" "$(dirname "$config")/picture.png"
           cat proof/pictures.py >> "$config"
-      - name: 1.0 with the variable set from outside, and without
+      - name: Anything left outside that one folder
+        run: PYTHONPATH=proof python proof/leftovers.py /tmp/v1 out
+      - name: Events that were waiting
+        if: ${{ !cancelled() }}
         run: |
-          python proof/outside_plan.py "$(which python)"
+          python proof/waiting_plan.py "$(which python)"
           python proof/telemetry.py plan.json out
-      - name: The app twice, without and with the line, beside today's worker
-        if: ${{ !cancelled() }}
-        working-directory: app
-        run: |
-          python -m venv .venv-webcam
-          .venv-webcam/bin/pip install -q -r webcam_worker/requirements.txt onnx==1.22.0
-          .venv-webcam/bin/python ../proof/stand_in_models.py /tmp/v1/models
-          config="$(find .venv-webcam -path '*cv2/config-3*.py' | head -1)"
-          cp "$(find /tmp/pictures -name astronaut.png | head -1)" "$(dirname "$config")/picture.png"
-          cat ../proof/pictures.py >> "$config"
-          npm ci
-          build() {
-            npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}' > "/tmp/app-$1.txt" 2>&1 || { tail -40 "/tmp/app-$1.txt"; exit 1; }
-            mkdir -p "/tmp/app-$1" && ditto src-tauri/target/debug/bundle/macos/Supervisor.app "/tmp/app-$1/Supervisor.app"
-            sh ../harness/scripts/mac-drive/sign.sh "/tmp/app-$1/Supervisor.app" src-tauri/Entitlements.plist
-          }
-          build before
-          git diff a4a8e44 08539b3 | tee /dev/stderr | git apply
-          build quiet
-          git status --short
-      - name: Watch the app
-        if: ${{ !cancelled() }}
-        run: python proof/app.py harness/scripts/mac-drive /tmp/app-before/Supervisor.app /tmp/app-quiet/Supervisor.app out/app
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: telemetry-outside
-          path: |
-            out
-            !out/app/*/look
-            !out/app/*/Neutral.app
+          name: telemetry-rest
+          path: out
           retention-days: 14
