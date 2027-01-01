@@ -1344,18 +1344,26 @@ def next_at_once():
         before = current()["started_at"] if "started_at" in current() else None
         click('[data-action="stop"]', timer=where == "timer")
         ended = time.time()
-        # Session done is clicked away beside its card, then Start focus session, then Start.
+        # Session done is clicked away beside its card; the report gives way to the Session page;
+        # then Start focus session, then Start.
+        pressed = []
         while time.time() < ended + 15 and not there('[data-action="confirm-start-session"]'):
             if there(".session-over-card"):
                 left, top, _, bottom = rect(window(MAIN))
                 click_at(left + 40, bottom - 40)
+                pressed.append(f"beside Session done {time.time() - ended:.1f}")
             elif there('[data-action="open-preflight"]'):
                 spot = place('[data-action="open-preflight"]')
                 click_at(spot[0], spot[1])
+                pressed.append(f"Start focus session {time.time() - ended:.1f}")
+            elif there('[data-action="ask-delete-session"]'):
+                spot = place('[data-tab="session"]')
+                click_at(spot[0], spot[1])
+                pressed.append(f"Session {time.time() - ended:.1f}")
             time.sleep(0.03)
         click('[data-action="confirm-start-session"]')
         began = time.time()
-        log(f"{name}: {began - ended:.1f} s from the press on End to the press on Start")
+        log(f"{name}: {began - ended:.1f} s from the press on End to the press on Start; before it:", ", ".join(pressed))
         check(f"within about two seconds: {name}", began - ended < 2.6, round(began - ended, 2))
         check(f"a new session runs: {name}", wait("the session", current, 5) and current()["elapsed_seconds"] <= 4, before)
         check(f"its timer window comes: {name}", timer_up(5))
