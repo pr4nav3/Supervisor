@@ -2701,6 +2701,144 @@ def card_for_who_waits(seconds, times):
         time.sleep(1)
 
 
+# --- a graphics card whose start hangs --------------------------------------------------------
+def hangs(rows):
+    """Each worker: from, to, where."""
+    return [[row[0], row[1], row[2], row[3]] for row in rows]
+
+
+def over_to_processor(name, rows):
+    cpu = [row for row in rows if row[2] == "cpu"]
+    check(f"after one hanging start it goes over to the processor: {name}", cpu and sum(row[2] == "gpu" for row in rows) <= 1, hangs(rows))
+
+
+def hang_app():
+    shutil.rmtree(FOLDER / "webcam")
+    shutil.copytree(BUILT.parent / "workers" / "branch", FOLDER / "webcam")
+    os.environ["TEST_REFUSE"] = "hang"
+    open_app()
+    skip_first_run()
+    call("update_settings", update={"webcam_enabled": True, "webcam_gpu": True})
+
+
+def job_hangsession():
+    hang_app()
+    begin("The card hangs")
+    over_to_processor("in a session", watch("session", 160, (20, 40, 63, 75, 130)))
+    end_from("main")
+    report_of("The card hangs")
+    begin("Second session")
+    stays("the next session", watch("the next session", 30))
+    webcam_page()
+    for want in (False, True):
+        click(".toggle-field:has(#webcam-gpu)")
+        rows = watch(f"in a session, GPU {'on again' if want else 'off'}", 100 if want else 12, (10, 58, 66, 90))
+        if want:
+            check("switched on again, the graphics card is tried anew, in a session", any(row[2] == "gpu" for row in rows), hangs(rows))
+            over_to_processor("switched on again in a session", rows)
+    tab("session")
+    stays("back in the session", watch("back in the session", 15))
+    end_from("main")
+    quit_app("the card hangs, session", expect=(".*",))
+
+
+def job_hangpage():
+    hang_app()
+    webcam_page()
+    over_to_processor("on the webcam page, no session", watch("webcam page", 160, (10, 30, 58, 63, 75, 130)))
+    for want in (False, True):
+        click(".toggle-field:has(#webcam-gpu)")
+        rows = watch(f"page, GPU {'on again' if want else 'off'}", 100 if want else 12, (10, 66, 90))
+        if want:
+            check("switched on again, the graphics card is tried anew, on the page", any(row[2] == "gpu" for row in rows), hangs(rows))
+            over_to_processor("switched on again on the page", rows)
+    tab("session")
+    begin("After the page")
+    stays("a session after the page", watch("a session after the page", 30))
+    end_from("main")
+    quit_app("the card hangs, page", expect=(".*",))
+
+
+# --- down to a suggestion under the address bar, and staying there ----------------------------
+def bar_says(hwnd, name):
+    """What the app's own question to the bar would hear, and what has the keyboard."""
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as U
+    it = comtypes.client.CreateObject(U.CUIAutomation8, interface=U.IUIAutomation2)
+    it.ConnectionTimeout = it.TransactionTimeout = 1000
+    which = it.CreatePropertyCondition(U.UIA_AutomationIdPropertyId, "urlbar-input") if name == "firefox" else it.CreatePropertyCondition(U.UIA_ClassNamePropertyId, "OmniboxViewViews")
+    try:
+        bar = it.ElementFromHandle(hwnd).FindFirst(U.TreeScope_Descendants, which)
+        value = bar.GetCurrentPattern(U.UIA_ValuePatternId).QueryInterface(U.IUIAutomationValuePattern).CurrentValue
+        focused = it.GetFocusedElement()
+        return {"bar": value, "bar has the keyboard": bool(bar.CurrentHasKeyboardFocus), "the keyboard is on": [focused.CurrentControlType, focused.CurrentAutomationId, focused.CurrentName[:80]]}
+    except Exception as error:
+        return {"error": repr(error)[:150]}
+
+
+@step
+def down_to(browser, name, typed, wanted, most=10):
+    """example.com is open. A few letters, then down with the arrow until the bar holds `wanted`, and stay there."""
+    site(browser, "example.com")
+    check(f"example.com is in front before {typed!r}", wait("example.com", lambda: "example.com" in str(place_now()[0]), 10), place_now())
+    bring(browser)
+    key("ctrl", "l")
+    time.sleep(0.5)
+    type_text(typed)
+    time.sleep(3)
+    log("  typed:", bar_says(browser, name), "| the app says:", place_now())
+    seen_names, held = [], False
+    for press in range(most):
+        key("down")
+        time.sleep(1.5)
+        says_now, names = bar_says(browser, name), place_now()
+        seen_names.append([says_now.get("bar"), names[0]])
+        log(f"  down {press + 1}:", json.dumps(says_now, ensure_ascii=False), "| the app says:", names)
+        if wanted in str(says_now.get("bar")).lower():
+            held = True
+            break
+    picture(f"{name}-{typed}-on-the-suggestion")
+    check(f"{name}: a suggestion for {wanted} was reached with the arrow keys", held, seen_names)
+    reminded, until = None, time.time() + 35
+    began = time.time()
+    while time.time() < until:
+        seen_names.append([None, place_now()[0]])
+        if card_up():
+            reminded = round(time.time() - began, 1)
+            picture(f"{name}-{typed}-reminder")
+            break
+        time.sleep(1)
+    log(f"  stayed on it: the app named", sorted({str(row[1]) for row in seen_names}), "| a reminder after", reminded, "|", bar_says(browser, name), "| window:", title(browser))
+    check(f"{name}: example.com stays in front while {wanted} is only a suggestion", all("example.com" in str(row[1]) for row in seen_names), seen_names[:14])
+    check(f"{name}: and no reminder comes for the suggestion", reminded is None, reminded)
+    if reminded:
+        close_card()
+    bring(browser)
+    key("esc")
+    key("esc")
+
+
+def suggestions(name):
+    browser = browser_at(name, "https://example.com")
+    for address in ("www.youtube.com", "www.reddit.com"):  # so that History can suggest them
+        site(browser, address)
+        time.sleep(3)
+    open_app()
+    skip_first_run()
+    strict()
+    begin("suggestions")
+    down_to(browser, name, "youtub", "youtube.com")
+    down_to(browser, name, "reddi", "reddit.com")
+    end_from("main")
+    time.sleep(1)
+    quit_app("suggestions", expect=(".*",))
+
+
+def job_suggestfirefox(): suggestions("firefox")
+def job_suggestedge(): suggestions("edge")
+
+
 def job_brave():
     """Brave from its own download address: is its address read?"""
     import urllib.request

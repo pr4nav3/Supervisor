@@ -3,7 +3,7 @@
 # with 1.0's public detector, a tiny phone check and a picture in place of the camera (the stand-ins are the webcam group's).
 set -eu
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "only on GitHub's machines"; exit 1; }
-STAND_INS=aa0ca4d BRANCH=c675e84 MAIN=4c5435f
+STAND_INS=aa0ca4d BRANCH=e5c4326 MAIN=e5c4326  # main has the split now
 git fetch -q origin webcam-parts-proof webcam-gpu-split main
 mkdir -p "$RUNNER_TEMP/s" workers
 for file in stand_in_models.py pictures.py; do git show "$STAND_INS:proof/$file" > "$RUNNER_TEMP/s/$file"; done
@@ -17,7 +17,7 @@ python -m pip install -q --target "$RUNNER_TEMP/pictures" scikit-image==0.25.2
 python "$RUNNER_TEMP/s/stand_in_models.py" "$models"
 # A hosted machine has no graphics card, so the script's GPU self-test cannot pass here; it is run below instead.
 sed -i 's/for device in ("cpu", "gpu")/for device in ("cpu",)/' scripts/build_webcam_runtime.py
-for kind in main branch; do
+for kind in branch; do
   [ $kind = main ] || git checkout "$BRANCH" -- webcam_worker/detectors.py webcam_worker/run_tracker.py
   python scripts/build_webcam_runtime.py > "build-$kind.txt" 2>&1 || { tail -40 "build-$kind.txt"; exit 1; }
   mv build/webcam "workers/$kind"

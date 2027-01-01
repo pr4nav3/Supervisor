@@ -12,6 +12,9 @@ def _refuse():
         def __init__(self, model, sess_options=None, providers=None, **more):
             self.on_gpu = "Dml" in str(providers)
             InferenceSession.asked += self.on_gpu
+            if self.on_gpu and how == "hang":  # a driver that never answers
+                import time
+                time.sleep(86400)
             if self.on_gpu and (how == "detector" or InferenceSession.asked == 2):
                 raise Fail("[ONNXRuntimeError] : 1 : FAIL : Exception during initialization: DmlGraphFusionHelper.cpp(400): 80070057 The parameter is incorrect.")
             super().__init__(model, sess_options=sess_options, providers=["CPUExecutionProvider"] if self.on_gpu else providers, **more)

@@ -58,6 +58,18 @@ jobs:
         run: npm ci && python scripts/windows-pass/build.py built
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: built, path: built, retention-days: 3 }
+  rustproof:  # the Rust test of the hanging GPU start, without the repair and with it
+    if: contains(github.event.head_commit.message, 'rustproof')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { workspaces: src-tauri }
+      - run: git show HEAD:scripts/windows-pass/rustproof.sh > "$RUNNER_TEMP/rustproof.sh" && bash "$RUNNER_TEMP/rustproof.sh"
   workers:
     needs: build
     if: contains(github.event.head_commit.message, 'worker')
