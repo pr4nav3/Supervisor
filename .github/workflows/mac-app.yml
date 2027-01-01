@@ -86,7 +86,7 @@ jobs:
       matrix:
         include:
           # Google Chrome and the other browsers a hosted Mac has, and a window pulled by its title bar.
-          - { os: macos-15, app: told, accessibility: granted, scenarios: chrome_only pulls notice not_chrome own_warning }
+          - { os: macos-26, app: told, accessibility: granted, scenarios: firefox_only chrome_only own_warning notice pulls }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150

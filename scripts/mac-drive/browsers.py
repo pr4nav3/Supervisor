@@ -7,6 +7,7 @@ The pages are the real https://example.com/ and https://example.org/, so no brow
 of its own to put over them.
 """
 
+import json
 import plistlib
 import subprocess
 import sys
@@ -25,6 +26,11 @@ BROWSERS = {
     "Firefox": ("firefox", []),
 }
 WAIT = 40
+# A new Firefox puts its welcome over the page, with terms to agree to. Nobody here agrees to
+# anything: the box is not asked for, and Firefox is told to send Mozilla nothing.
+FIREFOX = {"browser.preonboarding.enabled": False, "browser.aboutwelcome.enabled": False, "trailhead.firstrun.didSeeAboutWelcome": True,
+           "datareporting.policy.dataSubmissionEnabled": False, "browser.shell.checkDefaultBrowser": False,
+           "browser.sessionstore.resume_from_crash": False, "browser.startup.homepage_override.mstone": "ignore"}
 
 
 def version(browser):
@@ -60,6 +66,9 @@ def opened(mac, browser):
             time.sleep(5)
             mac.step(f"{browser} at its first launch")
             shut(browser)
+            if browser == "Firefox":
+                for profile in (Path.home() / "Library/Application Support/Firefox/Profiles").iterdir():
+                    (profile / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in FIREFOX.items()))
             return True
         subprocess.run(["osascript", "-e", 'tell application "System Events" to tell process "CoreServicesUIAgent" to '
                         'click (first button of window 1 whose name is "Open")'], check=False, capture_output=True, timeout=30)
@@ -221,6 +230,10 @@ def chrome_only(mac):
     one_browser(mac, "Google Chrome")
 
 
+def firefox_only(mac):
+    one_browser(mac, "Firefox")
+
+
 def not_chrome(mac):
     for browser in here():
         if browser != "Google Chrome":
@@ -229,12 +242,11 @@ def not_chrome(mac):
 
 def own_warning(mac):
     """What the app says while Chrome's own warning about http is the window in front, as in run
-    52851353315. The stand-in sites have no https, so Chrome asks."""
+    52851353315. A real site that has no https, so Chrome asks."""
     browser = "Google Chrome"
-    drive.serve_stand_ins(mac)
     shut(browser)
     mac.start_session(SITE)
-    subprocess.run(["open", "-a", browser, f"http://{DISTRACTION}/", "--args", *PLAIN], check=True, timeout=90)
+    subprocess.run(["open", "-a", browser, "http://neverssl.com/", "--args", *PLAIN], check=True, timeout=90)
     in_front(mac, browser)
     time.sleep(12)
     mac.note("under Chrome's own warning", {
@@ -261,6 +273,10 @@ def notice(mac):
         if browser != "Safari" and not opened(mac, browser):
             mac.note(f"{browser} not tested, it never opened a window", None)
             continue
+        # Started again: the last session's "Session done." stays over a page that didn't start the next one.
+        mac.stop()
+        mac.start()
+        mac.skip_first_run()
         mac.start_session(SITE)
         visit(browser, DISTRACTION)
         in_front(mac, browser)
@@ -334,13 +350,29 @@ def pulls(mac):
         mac.note(f"our main window, level with another app's, {turn}", pull(mac.main_window))
         subprocess.run(["open", str(mac.stage_app)], check=True, timeout=30)
         time.sleep(1)
+    # As in runs 52877669549 and 52886096260, where the timer went half as far down as it was pulled:
+    # our main window and a big window of another app where they stood. Then a second window of that
+    # other app in the timer's place.
+    put(theirs, "Neutral window", 230, 40, (760, 508))
+    put(ours, "Supervisor", main["x"], top)
+    subprocess.run(["open", "-n", str(mac.stage_app), "--args", "stage", "Second window", "600", "corner", str(mac.out / "second.txt")], check=True, timeout=30)
+    time.sleep(3)
+    second = theirs + ' and name of window 1 is "Second window"'
+    small = lambda: next(w for w in mac.windows() if w["title"] == "Second window")
+    for turn in (1, 2):
+        put(second, "Second window", 20, away + 120, size)
+        put(ours, "Session timer", x, top)
+        mac.note(f"the timer, as in the old runs, {turn}", pull(mac.timer_window))
+        put(ours, "Session timer", 0, away + 150)
+        put(second, "Second window", x, top, size)
+        mac.note(f"another app's window in its place, as in the old runs, {turn}", pull(small))
     put(ours, "Supervisor", main["x"], main["y"])
     mac.check("the pulls were made", lambda: equal(bool(mac.timer_window()), True, "the timer still there"))
     mac.end_session()
     close("Neutral")
 
 
-drive.SCENARIOS.update(browsers=browsers, chrome_only=chrome_only, not_chrome=not_chrome, own_warning=own_warning, notice=notice, pulls=pulls)
+drive.SCENARIOS.update(browsers=browsers, chrome_only=chrome_only, firefox_only=firefox_only, not_chrome=not_chrome, own_warning=own_warning, notice=notice, pulls=pulls)
 
 if __name__ == "__main__":
     sys.exit(drive.main())
