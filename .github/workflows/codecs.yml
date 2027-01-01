@@ -1,0 +1,25 @@
+# Testing only, never for main. What the published 1.0 holds from other people, read on Linux.
+name: codecs
+on:
+  push:
+    branches: [test-updater]
+permissions:
+  contents: read
+jobs:
+  read:
+    if: contains(github.event.head_commit.message, '[read parts]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq llvm p7zip-full libimage-exiftool-perl binutils > /dev/null
+          bash scripts/codecs/read_parts.sh "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: parts
+          path: ${{ runner.temp }}/out
+          retention-days: 14
