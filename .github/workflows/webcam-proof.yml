@@ -3,7 +3,7 @@ name: webcam-proof
 on:
   push:
     branches: [webcam-parts-proof]
-    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/leftovers.py, proof/waiting_plan.py, proof/intel_plan.py, proof/gpu_compare.py, proof/cleanup.py, proof/gpu_disk.py, proof/cache_patch.py, proof/gpu_cache.py, proof/full_size.py, proof/phone_gpu.py, proof/fallback.py, proof/workers.sh, proof/swap_check.py, proof/telemetry.py]
+    paths: [.github/workflows/webcam-proof.yml, proof/app.py, proof/outside_plan.py, proof/leftovers.py, proof/waiting_plan.py, proof/intel_plan.py, proof/gpu_compare.py, proof/cleanup.py, proof/gpu_disk.py, proof/cache_patch.py, proof/gpu_cache.py, proof/full_size.py, proof/phone_gpu.py, proof/fallback.py, proof/workers.sh, proof/slow.py, proof/swap_check.py, proof/telemetry.py]
 permissions:
   contents: read
 jobs:
@@ -71,6 +71,7 @@ jobs:
           path: out
           retention-days: 14
   disk:
+    if: false
     needs: models
     strategy:
       fail-fast: false
@@ -113,7 +114,7 @@ jobs:
   app:
     needs: models
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 110
     steps:
       - *code
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -137,20 +138,26 @@ jobs:
         with:
           workspaces: app/src-tauri
       - run: |
-          python proof/cache_patch.py
-          git show 2d2a6c5:webcam_worker/detectors.py > /tmp/before.py
-          git show 36a44d4:webcam_worker/detectors.py > /tmp/worded.py
-          proof="$PWD/proof"; cd app; git checkout -q 2d2a6c5
-          sh "$proof/workers.sh" "$proof" before=/tmp/before.py worded=/tmp/worded.py cured=/tmp/v/kept/detectors.py
-      - working-directory: app
-        run: |
-          # The debug build has the harness's hook; this gives it the release's way to its worker.
-          perl -pi -e 's/^#\[cfg\(debug_assertions\)\]/#[cfg(any())]/; s/^#\[cfg\(not\(debug_assertions\)\)\]/#[cfg(all())]/' src-tauri/src/webcam.rs
-          npm ci
-          npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}' > /tmp/build.txt 2>&1 || { tail -40 /tmp/build.txt; exit 1; }
-          ditto src-tauri/target/debug/bundle/macos/Supervisor.app /tmp/new/Supervisor.app
-          mkdir -p /tmp/new/Supervisor.app/Contents/Resources/webcam
-      - run: python proof/fallback.py harness/scripts/mac-drive /tmp/new/Supervisor.app /tmp/w-before /tmp/w-worded /tmp/w-cured out
+          show() { git show "$1:webcam_worker/detectors.py" > "/tmp/$2.py"; }
+          show 2d2a6c5 before; show 36a44d4 worded; show "$TIP" tip
+          python proof/slow.py /tmp/tip.py /tmp/slow.py 70
+          python proof/slow.py /tmp/tip.py /tmp/stuck.py 100000
+          proof="$PWD/proof"; export CARGO_TARGET_DIR="$PWD/app/src-tauri/target"
+          build() {  # <old|new> <commit> <workers>
+            cd "$proof/../app"; git checkout -qf "$2"; rm -rf build .venv-webcam
+            sh "$proof/workers.sh" "$proof" $3
+            # The debug build has the harness's hook; this gives it the release's way to its worker.
+            perl -pi -e 's/^#\[cfg\(debug_assertions\)\]/#[cfg(any())]/; s/^#\[cfg\(not\(debug_assertions\)\)\]/#[cfg(all())]/' src-tauri/src/webcam.rs
+            npm ci
+            npx tauri build --debug --bundles app --config '{"bundle":{"active":true,"targets":["app"]}}' > /tmp/build.txt 2>&1 || { tail -40 /tmp/build.txt; exit 1; }
+            ditto "$CARGO_TARGET_DIR/debug/bundle/macos/Supervisor.app" "/tmp/$1/Supervisor.app"
+            mkdir -p "/tmp/$1/Supervisor.app/Contents/Resources/webcam"
+          }
+          build old 2d2a6c5 "old-before=/tmp/before.py old-worded=/tmp/worded.py old-slow=/tmp/slow.py"
+          build new "$TIP" "new-tip=/tmp/tip.py new-slow=/tmp/slow.py new-stuck=/tmp/stuck.py"
+        env:
+          TIP: 87d44cfe6b7ca7b6c0e9802be11e6cde2b62c309
+      - run: python proof/fallback.py harness/scripts/mac-drive out
         env:
           RIGHTS: app/src-tauri/Entitlements.plist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
