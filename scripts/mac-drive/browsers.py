@@ -633,7 +633,7 @@ def spelling(mac):
             return seen
         return test
     for name in NAMES:
-        mac.note(f"the goal {name}, as the session has it", goal(name)())
+        mac.check(f"the goal {name}, as the session has it, is only written down", goal(name), mac.end_session)
 
     def rule(field, name):
         """That field of a new distraction, and what is on the list afterwards."""
@@ -675,7 +675,7 @@ def spelling(mac):
         fresh("session")
         mac.start_session()
         drive.open_stage(mac)
-        time.sleep(40)
+        drive.stay(mac, 130)  # only an app of two minutes or more is asked about
         drive.bring_forward(mac)
         click(one('[data-action="stop"]'))
         mac.wait("Session done.", lambda: mac.text("#session-over-title"), 15)
