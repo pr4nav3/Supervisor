@@ -1746,6 +1746,16 @@ test("the parts a canceled download leaves can be deleted", async () => {
   assert.deepEqual(await enginePopup({ installed: true }), { delete: true, download: true });
 });
 
+test("a delete that is refused says so over its popup, not only at the top of the page", async () => {
+  await enginePopup({ installed: true });
+  const refused = "A download is running. Cancel it first.";
+  backend.delete_voice_cloning_model = () => Promise.reject(refused);
+  dom.showFeedback("");
+  await voice.voiceAction("delete-model-files");
+  assert.deepEqual([toast(), voice.voiceError], [{ text: refused, problem: true }, refused]);
+  voice.setVoiceError("");
+});
+
 test("a computer with too little memory isn't sent to download the voice engine", async () => {
   assert.deepEqual(await enginePopup({ too_small: true }), { delete: null, download: false });
   assert.deepEqual(await enginePopup({ too_small: true, on_disk: true }), { delete: true, download: false });
