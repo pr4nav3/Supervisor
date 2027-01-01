@@ -73,7 +73,7 @@ jobs:
   # main's worker frozen as the release does it, with OpenCV's own package and with a way out.
   frozen:
     if: contains(github.event.head_commit.message, '[try frozen]')
-    runs-on: macos-15
+    runs-on: macos-14
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

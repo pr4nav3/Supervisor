@@ -21,5 +21,5 @@ while todo:
 gone = [f.name for f in libs.iterdir() if f.name not in keep]
 for name in gone: (libs / name).unlink()
 print("dropped", len(gone), "libraries; left:", {n: (libs / n).stat().st_size for n in sorted(keep)})
-missing = {s for s in re.findall(r"external (_\w+) \(from lib(?:av(?!if)|sw)", run("nm", "-mu", so))} - {s for n in new for s in re.findall(r" [TSD] (_\w+)", run("nm", "-gU", libs / n))}
+missing = {s for s in re.findall(r"external (_\w+) \(from lib(?:av(?!if)|sw)", run("nm", "-mu", so))} - {s for n in new if n in keep for s in re.findall(r" [TSD] (_\w+)", run("nm", "-gU", libs / n))}
 print("asked for by cv2 and not there:", sorted(missing))
