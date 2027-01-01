@@ -336,7 +336,7 @@ function renderModelInfoModal(): string {
             ? `${voiceDownload.message} ${ENGINE_RUNS}`
             : installed
             ? `${ENGINE_RUNS} Supervisor checks for a newer one once a day and downloads it by itself; this button checks now.`
-            : `About ${escapeHtml(formatBytes(model?.required_bytes ?? 0))} to download; newer ones then come by themselves. Generated lines play without it; generating new ones needs it. ${machineTooSmall() ? TOO_LITTLE_MEMORY : ""}`
+            : `About ${escapeHtml(formatBytes(model?.required_bytes ?? 0))} to download; newer ones then come by themselves. Generated lines play without it; generating new ones needs it. ${machineTooSmall() ? `${TOO_LITTLE_MEMORY} This one has less.` : ""}`
         }</p>
         <div class="modal-actions">
           ${installed ? `<button class="danger" type="button" data-action="ask-delete-model" ${busy ? "disabled" : ""}>Delete voice engine</button>` : ""}
