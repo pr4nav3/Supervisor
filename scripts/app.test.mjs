@@ -7,7 +7,7 @@ import { backend, element, toast } from "./load-screens.mjs";
 
 /** The window's own mouse listeners, so a test can press and release. */
 const mouse = Object.assign(new EventTarget(), { closest: () => null });
-globalThis.addEventListener = (type, ...rest) => type.startsWith("pointer") && mouse.addEventListener(type, ...rest);
+globalThis.addEventListener = (type, ...rest) => /^(pointer|mousedown|keydown)/.test(type) && mouse.addEventListener(type, ...rest);
 globalThis.removeEventListener = (type, ...rest) => mouse.removeEventListener(type, ...rest);
 
 /** The report timeline's hover. */
@@ -998,6 +998,36 @@ test("Share your week is offered to someone with many sessions a day too", async
   } finally {
     localStorage.getItem = getItem;
     state.setHistory([]);
+  }
+});
+
+test("the Session done card stays away when its sound comes late and the user has gone on", async () => {
+  slowAudio(5);
+  backend["plugin:event|emit"] = nothing;
+  const over = lines.phraseBank.filter((phrase) => phrase.tone === "stern" && phrase.moment === "sessionover");
+  await voicePage(over.map((phrase, index) => ({ clip_id: `${index}`, phrase_id: phrase.id, text: phrase.text, path: `${phrase.id}.wav` })));
+  const ended = { current: null, settings: state.settings, storage_notice: null };
+  const picked = state.draft.voiceId;
+  state.draft.voiceId = voice.availableVoices().find((option) => option.name === "Elise").id;
+  state.setSnapshot(ended);
+  const card = async (type, detail = 0) => {
+    const playing = session.playSessionOver();
+    if (type) mouse.dispatchEvent(Object.assign(new Event(type), { detail }));
+    await playing;
+    const shown = session.sessionOver !== null;
+    session.setSessionOver(null);
+    return shown;
+  };
+  try {
+    assert.equal(await card(), true, "nothing pressed meanwhile");
+    assert.equal(await card("mousedown", 1), false, "a button pressed");
+    assert.equal(await card("keydown"), false, "a key pressed");
+    assert.equal(await card("mousedown", 2), true, "the second press of a double click on End session");
+  } finally {
+    voice.nudgeAudio?.pause();
+    await wait(5);
+    state.draft.voiceId = picked;
+    delete backend["plugin:event|emit"];
   }
 });
 
