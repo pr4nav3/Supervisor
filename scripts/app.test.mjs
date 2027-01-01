@@ -1720,3 +1720,28 @@ test("Report a problem names the last error notice, a voice error too, after it 
   state.clearLastError();
   assert.equal(await said(), "The week could not be read.");
 });
+
+/** The voice engine's popup for an engine and a computer like these: which of its buttons can be pressed. */
+async function enginePopup({ installed = false, on_disk = installed, too_small = false }) {
+  const before = state.settingsView;
+  state.setActiveTab("settings");
+  state.setSettingsView("voice");
+  voice.dismissDownloadModal(); // no download left over from another test
+  backend.get_voice_backend_status = () => ({ model: { installed, on_disk, required_bytes: 2e9 }, runtime: { installed }, system: { has_enough_ram: !too_small, too_small }, profiles: [] });
+  await voice.refreshVoiceStatus(false);
+  await voice.voiceAction("open-model-info");
+  const html = voice.renderVoiceDialogs();
+  await voice.voiceAction("close-model-info");
+  state.setSettingsView(before);
+  const usable = (action) => {
+    const button = html.match(new RegExp(`<button[^>]*data-action="${action}"[^>]*>`))?.[0];
+    return button ? !/ disabled/.test(button) : null;
+  };
+  return { delete: usable("ask-delete-model"), download: usable("download-model-pack") };
+}
+
+test("the parts a canceled download leaves can be deleted", async () => {
+  assert.deepEqual(await enginePopup({}), { delete: null, download: true }, "nothing there, nothing to delete");
+  assert.deepEqual(await enginePopup({ on_disk: true }), { delete: true, download: true });
+  assert.deepEqual(await enginePopup({ installed: true }), { delete: true, download: true });
+});
