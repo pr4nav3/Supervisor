@@ -339,6 +339,7 @@ def job_daily():
     click('[data-action="delete-model-files"]')
     time.sleep(0.7)
     picture("delete-refused-small-window")
+    check("the refusal is in view in a small window scrolled down", "a download is running" in toast() and there(".feedback-toast.is-problem"), toast())
     log("small window:", js("const e = document.querySelector('.notice'); const r = e?.getBoundingClientRect(); return { width: innerWidth, height: innerHeight, scrolled: scrollY, notice: r && [r.top, r.bottom, e.innerText], toast: document.querySelector('.feedback-toast').innerText }"))
     u.SetWindowPos(hwnd, None, 500, 120, 920, 790, 4)
     time.sleep(0.5)
