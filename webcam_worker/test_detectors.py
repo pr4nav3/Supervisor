@@ -110,6 +110,14 @@ class KeptCopyTests(unittest.TestCase):
             self.assertEqual(detectors.coreml_session("check", b"one", plain), "a session")
         plain.assert_called_once_with({})
 
+    def test_without_a_home_folder_it_starts_all_the_same(self):
+        plain = mock.Mock(return_value="a session")
+        with mock.patch("os.path.expanduser", lambda path: path), mock.patch.dict(sys.modules), mock.patch.object(sys, "stderr", io.StringIO()):
+            del sys.modules["detectors"]
+            fresh = importlib.import_module("detectors")  # asks for none either: Windows and processor mode need none
+            self.assertEqual(fresh.coreml_session("check", b"one", plain), "a session")
+        plain.assert_called_once_with({})
+
 
 class NmsTests(unittest.TestCase):
     def test_overlapping_phone_and_person_both_survive(self):

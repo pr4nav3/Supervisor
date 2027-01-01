@@ -34,7 +34,7 @@ GPU_PROVIDERS = {
 }
 
 
-CACHE = Path.home() / "Library/Caches/supervisor-webcam-worker"
+CACHE = Path("~/Library/Caches/supervisor-webcam-worker")
 
 
 def coreml_session(name: str, model: bytes, start) -> ort.InferenceSession:
@@ -42,12 +42,12 @@ def coreml_session(name: str, model: bytes, start) -> ort.InferenceSession:
     every start prepares it afresh and leaves that copy on the disk."""
     import fcntl
 
-    folder = CACHE / name
     # By content and versions: onnxruntime doesn't see that a model has other weights.
     made_for = f"{hashlib.sha256(model).hexdigest()[:16]}-{ort.__version__}-{platform.mac_ver()[0]}"
-    kept = folder / made_for
-    done = kept / "done"
     try:
+        folder = CACHE.expanduser() / name
+        kept = folder / made_for
+        done = kept / "done"
         folder.mkdir(parents=True, exist_ok=True)
         with open(folder / "lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
