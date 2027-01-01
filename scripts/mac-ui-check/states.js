@@ -136,12 +136,13 @@ const STATES = [
   ["settings-dark", M + "?done=1&dark=1", (d) => tab(d, "settings")],
   // Derek's hello widens his card and brings the row's scrollbar; five voices bring it from the start.
   ["voice-hello", M + "?done=1", async (d) => {
+    d.defaultView.HTMLMediaElement.prototype.play = async () => {};
     tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800);
-    const derek = d.querySelector(".voice-card:has(.voice-card-line)").classList, before = cardsHold(d, "with four voices");
-    derek.add("is-speaking"); await sleep(200); cardsHold(d, "during a hello");
-    derek.remove("is-speaking"); await sleep(200);
-    if (Math.abs(cardsHold(d, "after a hello") - before) > 1) throw new Error("the voice cards change height after a hello");
-    derek.add("is-speaking");
+    const derek = d.querySelector(".voice-card:has(.voice-card-line)"), press = async (on) => { click(d, ".voice-card:has(.voice-card-line) .voice-play"); await sleep(400); if (derek.classList.contains("is-speaking") !== on) throw new Error("the hello doesn't follow its button"); };
+    const before = cardsHold(d, "with four voices");
+    await press(true); cardsHold(d, "during a hello");
+    await press(false); if (Math.abs(cardsHold(d, "after a hello") - before) > 1) throw new Error("the voice cards change height after a hello");
+    await press(true);
   }],
   ["voice-five", M + "?done=1&dad=1", async (d) => { tab(d, "settings"); await sleep(300); click(d, '[data-action="open-voice-settings"]'); await sleep(800); cardsHold(d, "with five voices"); }],
   ["first-run-voice-hello", M + "?empty=1&done=1", async (d) => { click(d, '[data-action="onboard-show"]'); await sleep(800); d.querySelector(".first-run-voices .voice-card:has(.voice-card-line)").classList.add("is-speaking"); }],
