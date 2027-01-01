@@ -1,6 +1,6 @@
 import "./styles.css";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import type {
   AppRule, CurrentSession, NudgeVoice, PhraseLibraryState, SessionSnapshot,
   SessionSummary, StorageNotice, Strictness, Tab, WebcamFrame,
@@ -24,8 +24,8 @@ import {
   webcamAction,
 } from "./screens/webcam";
 import {
-  distractionDismissedFor, distractionIsActive, distractionLatchKey, makeWayForQuit, overlayAction, overlayMayDraw,
-  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, syncOverlayPlacement, windowWanted,
+  distractionDismissedFor, distractionIsActive, distractionLatchKey, overlayAction, overlayMayDraw,
+  overlayMoreOpen, overlayPlacement, overlayVoiceArrived, renderOverlay, setQuitAsked, syncOverlayPlacement, windowWanted,
 } from "./screens/overlay";
 import {
   closeFirstRun, currentFirstRunStep, discardPractice, FIRST_RUN_KEY, firstRunAction, firstRunOpen,
@@ -227,6 +227,15 @@ async function init(): Promise<void> {
       setQuitConfirmOpen(true);
       paintModalLayer();
     });
+    // The timer window holds its cards back for the question, but not while it is left open behind
+    // another window.
+    for (const [name, inFront] of [["focus", true], ["blur", false]] as const) {
+      window.addEventListener(name, () => {
+        if (quitConfirmOpen) {
+          void emit("quit-question", inFront);
+        }
+      });
+    }
     // The card's orb: stop the line, or hear it again.
     await listen<string>("nudge-control", (event) => {
       if (!nudgeAudio) {
@@ -255,7 +264,11 @@ async function init(): Promise<void> {
     });
     await listen<NudgeVoice>("nudge-voice", (event) => overlayVoiceArrived(event.payload));
     await listen("quit-requested", () => {
-      makeWayForQuit();
+      setQuitAsked(true);
+      render();
+    });
+    await listen<boolean>("quit-question", (event) => {
+      setQuitAsked(event.payload);
       render();
     });
   }
