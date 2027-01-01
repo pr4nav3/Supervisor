@@ -8,22 +8,10 @@ const ROWS = ".voice-grid{grid-auto-rows:max-content}", BOTH = ".voice-page,.voi
 const INNER = ".voice-list{display:block}.inner{display:flex;align-items:stretch;gap:10px;width:max-content}";
 const GRID = `${L}{display:grid;grid-auto-flow:column;grid-auto-columns:max-content;grid-auto-rows:max-content;justify-content:start}`;
 const RULES = {
-  "as it is": "",
-  "both grids' rows": BOTH,
-  "panel and row keep their own layout": `${P},${L}{contain:layout}`,
-  "panel a block": BLOCK,
-  "panel a block, rows": BLOCK + ROWS,
-  "panel a block, both grids' rows": BLOCK + BOTH,
-  "panel a flow-root, rows": BLOCK.replace("block", "flow-root") + ROWS,
-  "inner a column": COLUMN,
-  "panel a block, inner a column": BLOCK + COLUMN,
-  "panel a block, both columns": BLOCK + COLUMN + ".voice-page{display:flex;flex-direction:column}",
-  "row a grid, both grids' rows": GRID + BOTH,
-  "row a grid, panel a block, both grids' rows": GRID + BLOCK + BOTH,
-  "cards in a box": [INNER, true],
-  "cards in a box, both grids' rows": [INNER + BOTH, true],
-  "cards in a box, panel a block, both grids' rows": [INNER + BLOCK + BOTH, true],
-  "cards in a box, panel a block, inner a column": [INNER + BLOCK + COLUMN, true],
+  "as before": ".voice-list.is-scrolling{overflow-x:auto}",
+  "as on the branch": "",
+  "hidden unless marked": ".voice-list:not(.is-scrolling){overflow-x:hidden}",
+  "panel a block, for the least bad": ".voice-list.is-scrolling{overflow-x:auto}" + BLOCK,
 };
 const out = [], right = [];
 let base;
@@ -35,6 +23,7 @@ for (const [rule, value] of Object.entries(RULES)) {
     document.body.appendChild(f);
     const loaded = new Promise((r) => (f.onload = r));
     f.src = M + query; await loaded; await sleep(700);
+    f.contentWindow.HTMLMediaElement.prototype.play = async () => {};
     const d = f.contentDocument, s = d.createElement("style");
     s.textContent = "*,*::before,*::after{animation:none!important;transition:none!important}" + css; d.head.appendChild(s);
     d.querySelector('[data-tab="settings"]').click(); await sleep(300); d.querySelector('[data-action="open-voice-settings"]').click(); await sleep(700);
@@ -58,10 +47,10 @@ for (const [rule, value] of Object.entries(RULES)) {
   const fresh = async (f) => { const b = f.contentDocument.body; b.style.display = "none"; b.offsetHeight; b.style.display = ""; await sleep(60); };
   try {
     let f = await open("?done=1"); look(f, "four", false);
-    const derek = f.contentDocument.querySelector(".voice-card:has(.voice-card-line)");
+    const derek = f.contentDocument.querySelector(".voice-card:has(.voice-card-line) .voice-play");
     for (const turn of ["hello", "second hello"]) {
-      derek.classList.add("is-speaking"); await sleep(200); look(f, turn, true);
-      derek.classList.remove("is-speaking"); await sleep(200); look(f, `${turn} over`, false);
+      derek.click(); await sleep(400); look(f, turn, true);
+      derek.click(); await sleep(400); look(f, `${turn} over`, false);
     }
     f.remove();
     f = await open("?done=1&dad=1"); look(f, "five", true); await fresh(f); look(f, "five afresh", true);
@@ -72,7 +61,7 @@ for (const [rule, value] of Object.entries(RULES)) {
   out.push(`CARDS ${off.length ? `${off.length} wrong` : "ALL RIGHT"} | ${rule} | ${said.filter((t) => !t.endsWith(": right")).join(" | ")}`);
 }
 // The same row in Getting started, where it stands in a popup.
-for (const [rule, css] of [["as it is", ""], ["popup's rows", ".first-run-panel{grid-auto-rows:max-content}"]]) {
+for (const [rule, css] of [["as it is", ""], ["as before", ".voice-list.is-scrolling{overflow-x:auto}"]]) {
   const f = document.createElement("iframe");
   f.style.cssText = "position:fixed;left:0;top:0;width:920px;height:760px;border:0;z-index:9999;background:#fff"; document.body.appendChild(f);
   const loaded = new Promise((r) => (f.onload = r)); f.src = `${M}?empty=1&done=1&dad=1`; await loaded; await sleep(700);
@@ -82,5 +71,4 @@ for (const [rule, css] of [["as it is", ""], ["popup's rows", ".first-run-panel{
   out.push(`FIRST RUN ${rule}: ${row.children.length} cards, row ${row.offsetHeight}${row.offsetHeight - row.clientHeight > 4 ? " with a bar" : ""}, buttons ${Math.max(...[...row.querySelectorAll(".voice-card-foot")].map((e) => b(e) - b(e.closest(".voice-card")) + 12)).toFixed(0)}px too low`);
   f.remove();
 }
-out.push(`WINNER ${JSON.stringify(right.find(([rule, , wrap]) => !wrap && rule !== "as it is") ?? null)}`);
 return JSON.stringify(out);
