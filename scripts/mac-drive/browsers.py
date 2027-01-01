@@ -318,8 +318,10 @@ def page_menu(mac):
 
     def none_at(find, page="main", before=lambda: None, or_for_its_word=False):
         def test():
-            before()
-            seen = {way: menu(spot(find, page), way) for way in ("right-click", "ctrl-click")}
+            seen = {}
+            for way in ("right-click", "ctrl-click"):
+                before()  # each time: the Escape that closes a menu closes the start screen too
+                seen[way] = menu(spot(find, page), way)
             # WebKit selects the word under the pointer by itself, and then its menu has Copy.
             if any(items and not (or_for_its_word and "Copy" in items and not any("reload" in item.lower() for item in items)) for items in seen.values()):
                 raise Failed(f"a menu came: {seen}")
@@ -416,6 +418,7 @@ def late_sound(mac):
     def gone_on(seconds):
         def test():
             ended(seconds)
+            mac.js("document.querySelector('[data-tab=\"session\"]').click()")  # the report is open
             mac.wait("the home page", lambda: mac.text('[data-action="open-preflight"]'), 5)
             mac.click("open-preflight", "main")
             mac.wait("the goal box", lambda: mac.js("return document.activeElement?.id === 'preflight-goal'"), 5)
