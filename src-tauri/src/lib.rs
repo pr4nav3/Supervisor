@@ -1455,6 +1455,8 @@ fn hide_status_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         #[cfg(windows)]
         catch_second_click(&window);
+        #[cfg(target_os = "macos")]
+        macos::catch_second_click(&window);
         let _ = window.hide();
     }
 }
@@ -1595,6 +1597,11 @@ fn set_status_window_size(width: f64, height: f64, center: bool, app: AppHandle)
     // A grow cut short leaves the page taller than its window; this request sizes both.
     if matches!(previous, Some((_, Some(_)))) {
         let _ = window.as_ref().set_size(tauri::LogicalSize::new(size.0, size.1));
+    }
+    // The card goes, to the corner or out of sight.
+    #[cfg(target_os = "macos")]
+    if !center && STATUS_WINDOW_CENTRED.load(Ordering::SeqCst) {
+        macos::catch_second_click(&window);
     }
     // A card (centred) shows whether or not the session timer is on: with the timer off the
     // window is hidden the rest of the time, so it comes out for the card and goes back after.
