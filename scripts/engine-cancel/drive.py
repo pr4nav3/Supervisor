@@ -329,7 +329,7 @@ def job_daily():
     # The same in the smallest window, scrolled down to where the voice engine's card is.
     click('[data-action="close-model-info"]')
     hwnd = window(MAIN)
-    u.SetWindowPos(hwnd, None, 300, 100, 10, 10, 4)
+    u.SetWindowPos(hwnd, None, 500, 120, 936, 639, 4)
     time.sleep(1)
     js("document.querySelector('[data-action=\"open-model-info\"]').scrollIntoView({ block: 'start' }); return scrollY")
     time.sleep(0.5)
