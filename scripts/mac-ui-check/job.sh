@@ -15,6 +15,8 @@ open('$OUT/winner.css', 'w').write('\n' + won[1] + '\n' if won else '')
 for at in before after; do
   [ $at = after ] && { [ -s "$OUT/winner.css" ] || { echo "no rule is fully right"; break; }; cat "$OUT/winner.css" >> src/styles/voice.css; sleep 3; }
   echo "== $at"
+  mkdir -p "$OUT/look-$at"; sh scripts/mac-ui-check/look.sh > "$OUT/look.js"
+  SNAP_DIR="$OUT/look-$at" W=920 H=760 $RUN "$U#only=voice,voice-hello,voice-after-hello,voice-five" ${VIEW_W:-920} ${VIEW_H:-760} "$OUT/look.js" | tail -1 | cut -c1-300
   for size in $SIZES; do
     w=${size%x*}; h=${size#*x}
     SNAP_DIR="$OUT/$at" W=$w H=$h $RUN "$U$ONLY" ${VIEW_W:-$w} ${VIEW_H:-$h} scripts/mac-ui-check/states.js | tail -1 > "$OUT/s.json"
