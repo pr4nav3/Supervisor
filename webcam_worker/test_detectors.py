@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib
+import io
 import math
 import os
 import sys
@@ -49,7 +50,9 @@ class GpuTests(unittest.TestCase):
         provider = detectors.GPU_PROVIDERS[platform][0]
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(sys, "platform", platform), mock.patch.object(
             detectors.ort, "get_available_providers", return_value=[provider]
-        ), mock.patch.object(detectors.ort, "InferenceSession", session):
+        ), mock.patch.object(detectors.ort, "InferenceSession", session), mock.patch.object(
+            detectors, "CACHE", Path(folder)
+        ), mock.patch.dict(sys.modules, fcntl=mock.Mock()):
             model = Path(folder) / "model.onnx"
             model.write_bytes(b"")
             return detectors.create_session(model, device, 1)
@@ -61,6 +64,51 @@ class GpuTests(unittest.TestCase):
                 RuntimeError, "^GPU mode: .*Provider could not start on this computer: Failed to create MLModel"
             ):
                 self.start(platform, "gpu", mock.Mock(side_effect=Exception("Failed to create MLModel")))
+
+
+@mock.patch.dict(sys.modules, fcntl=mock.Mock())  # Windows has none
+class KeptCopyTests(unittest.TestCase):
+    """CoreML's prepared copy of a model: used again, and never in the way of a start."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.object(detectors, "CACHE", Path(folder.name) / "cache")
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.found = []
+
+    def start(self, more):
+        """Stands in for onnxruntime: notes what it finds in the folder and leaves a copy there."""
+        kept = Path(more["ModelCacheDirectory"])
+        self.found.append([p.name for p in kept.iterdir()])
+        (kept / "copy").touch()
+        return kept
+
+    def test_used_again_until_the_model_changes(self):
+        first = detectors.coreml_session("check", b"one", self.start)
+        self.assertEqual(detectors.coreml_session("check", b"one", self.start), first)
+        changed = detectors.coreml_session("check", b"two", self.start)
+        self.assertEqual(self.found, [[], ["copy"], []])
+        self.assertFalse(first.exists(), "the old model's copy stays on the disk")
+        self.assertTrue(changed.exists())
+
+    def test_a_copy_that_broke_a_start_is_made_again(self):
+        detectors.coreml_session("check", b"one", self.start)
+        plain = mock.Mock(side_effect=[Exception("damaged"), "a session"])
+        with mock.patch.object(sys, "stderr", io.StringIO()) as said:
+            self.assertEqual(detectors.coreml_session("check", b"one", plain), "a session")
+        self.assertEqual(plain.call_args, mock.call({}))
+        self.assertIn("GPU mode starts without its prepared copy of check: damaged", said.getvalue())
+        detectors.coreml_session("check", b"one", self.start)
+        self.assertEqual(self.found, [[], []])
+
+    def test_without_a_folder_it_starts_all_the_same(self):
+        detectors.CACHE.write_text("a file where the folder should be")
+        plain = mock.Mock(return_value="a session")
+        with mock.patch.object(sys, "stderr", io.StringIO()):
+            self.assertEqual(detectors.coreml_session("check", b"one", plain), "a session")
+        plain.assert_called_once_with({})
 
 
 class NmsTests(unittest.TestCase):
