@@ -548,8 +548,11 @@ export async function homeAction(action: string, source?: HTMLElement): Promise<
 
   if (action === "tip-webcam") {
     await setWebcamEnabled(true);
-    localStorage.setItem("tip.webcam", "1");
-    showFeedback("Webcam on. Change it in Settings › Webcam");
+    // A save that failed has said so, and the tip stays to try again.
+    if (settings.webcam_enabled) {
+      localStorage.setItem("tip.webcam", "1");
+      showFeedback("Webcam on. Change it in Settings › Webcam");
+    }
     render();
     return;
   }

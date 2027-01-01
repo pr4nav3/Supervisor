@@ -1680,3 +1680,43 @@ test("the Voice page says when memory can't be read, and when no closing of apps
   assert.doesNotMatch(enough.engine, small);
   state.setSettingsView(before);
 });
+
+test("Home's webcam tip says the webcam is on only when it is", async () => {
+  const kept = [];
+  localStorage.setItem = (key) => kept.push(key);
+  state.settings.webcam_enabled = false;
+  try {
+    dom.showFeedback("");
+    backend.update_settings = () => {
+      throw "That couldn't be saved because the disk is full.";
+    };
+    await home.homeAction("tip-webcam");
+    assert.deepEqual([toast(), kept], [{ text: "That couldn't be saved because the disk is full.", problem: true }, []]);
+    backend.update_settings = ({ update }) => ({ ...state.settings, ...update });
+    await home.homeAction("tip-webcam");
+    assert.deepEqual([toast(), kept], [{ text: "Webcam on. Change it in Settings › Webcam", problem: false }, ["tip.webcam"]]);
+  } finally {
+    localStorage.setItem = () => {};
+    state.settings.webcam_enabled = false;
+  }
+});
+
+test("Report a problem names the last error notice, a voice error too, after it is gone", async () => {
+  let url = "";
+  Object.assign(backend, { system_line: () => "Windows", open_problem_form: (sent) => (url = sent.url) });
+  const said = async () => {
+    await settingsPage.settingsAction("report-problem");
+    return decodeURIComponent(url).match(/Last error notice: (.*)/)[1];
+  };
+  backend.get_voice_backend_status = () => {
+    throw "The voices could not be read from C:\\Users\\someone\\voices.";
+  };
+  await voice.refreshVoiceStatus(false);
+  assert.equal(await said(), "The voices could not be read from <path>");
+  await voicePage(); // read again: the notice goes
+  assert.equal(voice.voiceError, "");
+  assert.equal(await said(), "The voices could not be read from <path>");
+  state.setLastError("The week could not be read.");
+  state.clearLastError();
+  assert.equal(await said(), "The week could not be read.");
+});

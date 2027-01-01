@@ -10,7 +10,7 @@ import {
   afterPointer, attr, confirmModal, errorText, escapeHtml, modal, modalHead, showFeedback, showProblem,
 } from "../core/dom";
 import { decodeClip, playVolume } from "../core/audio";
-import { activeTab, draft, setSettings, settingsView, theme } from "../core/state";
+import { activeTab, draft, noteProblem, setSettings, settingsView, theme } from "../core/state";
 import { paintSlot, render } from "../core/shell";
 import {
   clearDamagedFailure, clearFailedQueue, clipQueue, closeToneForms, effectivePhrases, FIRST_CLIP_SECONDS, MOMENTS,
@@ -96,6 +96,7 @@ let recordingStartedAtMs: number | null = null;
 export let voiceError = "";
 export function setVoiceError(value: string): void {
   voiceError = value;
+  noteProblem(value);
 }
 let downloadPollId: number | undefined;
 export let nudgeAudio: HTMLAudioElement | null = null;
@@ -147,7 +148,7 @@ export async function refreshVoiceStatus(shouldRender = true): Promise<void> {
       clearDamagedFailure();
     }
   } catch (error) {
-    voiceError = errorText(error);
+    setVoiceError(errorText(error));
   }
   watchMemory();
 
@@ -174,7 +175,7 @@ export async function refreshVoiceDownload(): Promise<void> {
       // A download that failed before this page loaded; the modal is gone, so the notice says it.
       // A check for updates that never reached the server is not that: the installed engine is
       // fine, and the popup already says the check failed.
-      voiceError = download.message;
+      setVoiceError(download.message);
     }
   } catch {
     voiceDownload = null;
@@ -676,7 +677,7 @@ async function cancelModelDownload(): Promise<void> {
     stopDownloadPolling();
     voiceBusy = null;
     voiceDownload = null;
-    voiceError = "Couldn't cancel the download. Restart Supervisor to stop it.";
+    setVoiceError("Couldn't cancel the download. Restart Supervisor to stop it.");
   }
   render();
 }
@@ -692,7 +693,7 @@ function stopDownloadPolling(): void {
 
 /** The toast shows over an open popup; the notice stays for whoever left it downloading. */
 function downloadFailed(reason: string): void {
-  voiceError = reason;
+  setVoiceError(reason);
   showProblem(reason);
 }
 
@@ -828,7 +829,7 @@ export async function runVoiceBusy(kind: Exclude<VoiceBusy, null>, task: () => P
     await task();
     voiceError = "";
   } catch (error) {
-    voiceError = errorText(error);
+    setVoiceError(errorText(error));
   } finally {
     voiceBusy = null;
     if (redrawAfter) {
@@ -987,7 +988,7 @@ export async function renameVoice(): Promise<void> {
     voiceError = "";
     saved = true;
   } catch (error) {
-    voiceError = errorText(error);
+    setVoiceError(errorText(error));
   }
   // Leaving the field by clicking Done or Delete: the redraw waits for that click to land.
   afterPointer(() => {
@@ -1152,7 +1153,7 @@ export async function playLine(clip: VoiceClipSummary | null, moment: PhraseMome
     if (error instanceof DOMException && error.name === "AbortError") {
       return false;
     }
-    voiceError = "Could not play the line.";
+    setVoiceError("Could not play the line.");
     console.error(error);
     // Settings shows the error; during a session the card is where the user looks.
     void emit("nudge-voice", { speaking: false, failed: true, ...chosen } satisfies NudgeVoice);
@@ -1252,7 +1253,7 @@ async function playClip(path: string): Promise<void> {
     if (error instanceof DOMException && error.name === "AbortError") {
       return;
     }
-    voiceError = "Could not play the line.";
+    setVoiceError("Could not play the line.");
     console.error(error);
     render();
   }
@@ -1586,7 +1587,7 @@ async function toggleVoicePreview(): Promise<void> {
     if (voicePreviewAudio !== audio || (error instanceof DOMException && error.name === "AbortError")) {
       return;
     }
-    voiceError = "Could not play the line.";
+    setVoiceError("Could not play the line.");
     console.error(error);
     render();
   }

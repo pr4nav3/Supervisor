@@ -90,14 +90,14 @@ export function renderAccessNotice(short = false): string {
 }
 
 /** A browser whose address bar can't be read (Vivaldi, Arc on Windows) counts as work, so a
- *  website on the list is never caught there: the user has to know why. */
+ *  website on the list is caught there only when the window's title names it: the user has to know why. */
 export function renderUnreadableBrowserNotice(browser: string | null): string {
   if (!browser) {
     return "";
   }
   return `
     <section class="notice notice-access">
-      <span>Supervisor can't read the address bar in ${escapeHtml(browser)}, so its websites count as work and nothing on your list is caught there. Chrome, Edge, Brave and Firefox can be read.</span>
+      <span>Supervisor can't read the address bar in ${escapeHtml(browser)}, so most of its websites count as work and aren't caught there. Chrome, Edge, Brave and Firefox can be read.</span>
     </section>
   `;
 }

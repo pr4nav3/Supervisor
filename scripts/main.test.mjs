@@ -1,5 +1,6 @@
 // The main window's own life, on main.ts itself: a session ending, the first run's practice,
 // midnight. The page and the backend are stand-ins (load-screens.mjs).
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
@@ -409,6 +410,14 @@ test("a launch read that fails doesn't hide what the others brought", async () =
   const page = await launch({ ...others, get_phrase_library: fail("EOF while parsing a value"), get_app_names: fail("disk I/O error") });
   assert.deepEqual([rules.permanentRules, state.siteNames["youtube.com"], accessChecks], [[youtube], "YouTube", 1]);
   assert.match(page, /id="last-error"[^>]*>Supervisor couldn&#039;t read your lines and your names for apps\. Restart it to try again\.</);
+
+  // Damaged lines are set aside: no restart brings them back, and the banner doesn't say one will.
+  const text = readFileSync(new URL("../src-tauri/src/storage.rs", import.meta.url), "utf8").match(/"(Something Supervisor had saved[^"]+)"/)[1];
+  assert.match(
+    await launch({ get_phrase_library: fail(text), get_app_names: fail("disk I/O error") }),
+    />Supervisor couldn&#039;t read your names for apps\. Restart it to try again\. Damaged and set aside: your lines\. Supervisor starts without them next time\.</,
+  );
+  accessChecks = 1;
 
   // With history off everything read from it fails, and the storage notice alone says so.
   const off = fail("History is off: Supervisor could not open its storage.");
