@@ -79,6 +79,26 @@ window.addEventListener("keydown", (event) => {
     closeTopLayer();
   }
 });
+// Loading the page again is a browser's: it loses what was typed. Its menu (Back, Refresh, Print)
+// comes only where it has Copy and Paste.
+if (!import.meta.env?.DEV) {
+  window.addEventListener("keydown", (event) => {
+    // By the key's number, as Windows does: on a Russian keyboard R types another letter.
+    const r = event.keyCode === 82 && (event.ctrlKey || event.metaKey) && !event.altKey;
+    if (r || event.key === "F5" || event.key === "BrowserRefresh") {
+      event.preventDefault();
+    }
+  }, true);
+  window.addEventListener("contextmenu", (event) => {
+    const { clientX: x, clientY: y } = event;
+    const selected = getSelection();
+    const onSelected = selected?.type === "Range" && [...selected.getRangeAt(0).getClientRects()]
+      .some((line) => x >= line.left && x <= line.right && y >= line.top && y <= line.bottom);
+    if (!onSelected && !(event.target as Element).matches("textarea, input:not([type=range], [type=checkbox], [type=radio])")) {
+      event.preventDefault();
+    }
+  });
+}
 // A hidden page's timers run as seldom as once a minute; back in view, it catches up at once.
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
