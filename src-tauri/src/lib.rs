@@ -2230,6 +2230,7 @@ fn start_session_ticker(app: AppHandle) {
                 // This loop runs every second; a long silence means the machine slept or froze.
                 if now.saturating_sub(last_loop) > session::LOST_TIME_AFTER {
                     sessions.record_lost_time(last_loop, now);
+                    state.webcam.slept();
                 }
                 last_loop = now;
                 let had_current = sessions.has_current();

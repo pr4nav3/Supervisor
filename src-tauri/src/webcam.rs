@@ -127,6 +127,13 @@ impl WebcamPreview {
             && !self.gpu_failed.swap(true, Ordering::SeqCst)
     }
 
+    /// The computer slept or froze: a worker still starting has its whole time again.
+    pub fn slept(&self) {
+        if let Ok(mut at) = self.spawned_at.lock() {
+            *at = at.map(|_| Instant::now());
+        }
+    }
+
     pub fn gpu_failed(&self) -> bool {
         self.gpu_failed.load(Ordering::SeqCst)
     }
@@ -552,6 +559,9 @@ mod tests {
         assert!(!quiet_for(long, false, None), "on the processor");
         assert!(!quiet_for(long, true, stalled), "it had worked");
         assert!(state.is_stalled() && !state.gpu_failed());
+        *state.last_line_at.lock().unwrap() = None;
+        state.slept();
+        assert!(!state.gpu_hung(), "asleep for most of it");
         assert!(quiet_for(long, true, None));
         assert!(state.gpu_failed());
         assert!(!state.gpu_hung(), "said once");
