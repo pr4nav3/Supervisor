@@ -2777,11 +2777,16 @@ HEAVY = """<title>Rows</title><body><p>Rows</p><input id="urlbar-input" value="y
 <script>rows.innerHTML = Array.from({ length: 15000 }, (_, i) => `<p>Row ${i} <a href="#${i}">link</a> <input value="${i}"></p>`).join('')</script>"""
 
 
+LONG = """<title>Long</title><body><div id="rows"></div>
+<script>rows.innerHTML = Array.from({ length: 15000 }, (_, i) => `<p>Row ${i} <a href="#${i}">link</a> and <b>more</b></p>`).join('')</script>"""
+
+
 def serve():
     import functools, http.server, threading
     folder = OUT.parent / "served"
     folder.mkdir(exist_ok=True)
     (folder / "heavy.html").write_text(HEAVY, encoding="utf-8")
+    (folder / "long.html").write_text(LONG, encoding="utf-8")
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *_): pass
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), functools.partial(Quiet, directory=str(folder)))
@@ -2885,9 +2890,23 @@ def job_foxesrbefore(): firefox_all("esr")
 def job_foxesrafter(): firefox_all("esr")
 
 
-def job_foxversions():
+def job_foxheavy():
+    """A long page without a single box of its own, in which main's look finds nothing; and older Firefoxes."""
+    serve()
+    browser = browser_at("firefox", "https://example.com")
+    look_time(browser, "a light page")
+    site(browser, "localhost:8123/long.html")
+    time.sleep(20)
+    look_time(browser, "15000 rows without a box")
+    picture("long")
+    u.PostMessageW(browser, 0x10, 0, 0)
+    time.sleep(5)
+    job_foxversions(("115.0", "128.0", "140.0", "143.0", "145.0", "147.0", "148.0", "149.0"))
+
+
+def job_foxversions(versions=("150.0", "154.0", "156.0", "157.0", "158.0", "159.0", "160.0", "161.0", "162.0")):
     """From which Firefox on there is no text box for the address."""
-    for version in ("150.0", "154.0", "156.0", "157.0", "158.0", "159.0", "160.0", "161.0", "162.0"):
+    for version in versions:
         try:
             fetch_firefox(version)
             shutil.rmtree(OUT.parent / "firefox-profile", ignore_errors=True)
