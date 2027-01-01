@@ -2184,9 +2184,10 @@ def question_stays(mac):
     mac.check("right after another app came forward, a click on our window under a card brings it forward",
               at_once("Supervisor", True, lambda: open_stage(mac), our_corner), lambda: close("Neutral"))
     stood = mac.main_window()
+    put_back = lambda: stood and place(stood["x"], stood["y"])
     for gap in (0.1, 0.2, 0.35):
         mac.check(f"a double click on Cancel, {gap} s apart, presses nothing on the card that comes",
-                  cancel_twice(gap, "dismiss-moment", round_is_up, lambda: not round_card()), lambda: place(stood["x"], stood["y"]))
+                  cancel_twice(gap, "dismiss-moment", round_is_up, lambda: not round_card()), put_back)
     mac.check("after Cancel the round's card comes", after_cancel)
     mac.check("Got it closes it", got_it, lambda: mac.end_session())
     mac.check("right after another app came forward, a click on our window without a card brings it forward",
@@ -2194,7 +2195,7 @@ def question_stays(mac):
     for gap in (0.1, 0.35):
         mac.check(f"a double click on Cancel, {gap} s apart, presses nothing on a reminder's card",
                   cancel_twice(gap, "allow-session", distraction_is_up, lambda: mac.session()["exceptions"]),
-                  lambda: (place(stood["x"], stood["y"]), mac.end_session(), close("Neutral")))
+                  lambda: (put_back(), mac.end_session(), close("Neutral")))
 
 
 def quitting(mac):
