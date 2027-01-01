@@ -168,15 +168,17 @@ static CGEventSourceRef hardware(void) {
     return source;
 }
 
-static void mouse(CGEventType type, CGPoint at) {
+static void nth(CGEventType type, CGPoint at, int count) {
     CGEventRef event = CGEventCreateMouseEvent(hardware(), type, at,
         type == kCGEventRightMouseDown || type == kCGEventRightMouseUp ? kCGMouseButtonRight : kCGMouseButtonLeft);
     // Without a click count of its own WebKit takes the press and the release but makes no click.
-    if (type != kCGEventMouseMoved) CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
+    if (type != kCGEventMouseMoved) CGEventSetIntegerValueField(event, kCGMouseEventClickState, count);
     CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
     usleep(80000);
 }
+
+static void mouse(CGEventType type, CGPoint at) { nth(type, at, 1); }
 
 static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
     [NSApplication sharedApplication];
@@ -201,6 +203,13 @@ static void stage(NSString *title, double seconds, BOOL full, NSString *typed) {
             [((NSTextView *)note.object).string writeToFile:typed atomically:YES encoding:NSUTF8StringEncoding error:nil];
         }];
     }
+    // Each press that reaches this window, by its place in a double click.
+    if (typed) [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown handler:^(NSEvent *event) {
+        NSString *file = [typed stringByAppendingString:@".clicks"];
+        NSString *before = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:nil] ?: @"";
+        [[before stringByAppendingFormat:@"%ld ", (long)event.clickCount] writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        return event;
+    }];
     // Cmd-W closes the window, Cmd-M minimizes it, and the app stays, as in most Mac apps.
     NSMenu *bar = [NSMenu new], *file = [[NSMenu alloc] initWithTitle:@"File"];
     [bar addItemWithTitle:@"Neutral" action:nil keyEquivalent:@""].submenu = [NSMenu new];
@@ -428,6 +437,14 @@ int main(int argc, const char **argv) {
             mouse(kCGEventMouseMoved, at);
             mouse(kCGEventRightMouseDown, at);
             mouse(kCGEventRightMouseUp, at);
+        } else if ([job isEqual:@"double"] && argc > 4) {
+            CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
+            mouse(kCGEventMouseMoved, at);
+            for (int count = 1; count <= 2; count++) {
+                nth(kCGEventLeftMouseDown, at, count);
+                nth(kCGEventLeftMouseUp, at, count);
+                if (count == 1) usleep((useconds_t)(args[4].doubleValue * 1e6));
+            }
         } else if ([job isEqual:@"drag"] && argc > 5) {
             CGPoint from = CGPointMake(args[2].doubleValue, args[3].doubleValue), to = CGPointMake(args[4].doubleValue, args[5].doubleValue);
             mouse(kCGEventMouseMoved, from);

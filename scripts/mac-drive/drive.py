@@ -357,7 +357,7 @@ class Mac(App):
             raise RuntimeError(f"not tested: no picture of {app}'s window in {seconds} s")
         return [(round((frame["at"] - began) * 1000), round(frame["one_colour"], 3)) for frame in seen]
 
-    def click(self, action, page="overlay", hold=()):
+    def click(self, action, page="overlay", hold=(), job="click"):
         """A real click, by the mouse, on a button of the main window or of the timer window (the card)."""
         window = self.main_window() if page == "main" else self.timer_window()
         if not window:
@@ -374,7 +374,9 @@ class Mac(App):
         if at["right"] > window["w"] + 1 or at["bottom"] > at["h"] + 1:
             raise Failed(f"the {action} button is outside its window: {at} in {window}")
         # The page is laid out under the title bar.
-        self.look("click", window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"], *hold)
+        point = window["x"] + at["x"], window["y"] + window["h"] - at["h"] + at["y"]
+        self.look(job, *point, *hold)
+        return point
 
 
 # The checks. Each takes the Mac and raises Failed when the behaviour is not there.
@@ -1128,6 +1130,53 @@ def card_buttons(mac):
             mac.note(f"what reached the page during the press on {time_of}", the_press(mac))
             mac.end_session()
             close("Neutral")
+
+
+def double_click(mac):
+    """Two quick clicks on a card's button. The first takes the card away; the second must not press
+    what lay behind it, here our own app, which writes down every press it gets."""
+    presses = Path(f"{mac.typed}.clicks")
+
+    def reached():
+        return presses.read_text().split() if presses.exists() else []
+
+    def without_a_card():
+        open_stage(mac)
+        window = next(w for w in mac.windows() if w["app"] == "Neutral")
+        presses.unlink(missing_ok=True)
+        mac.look("double", window["x"] + window["w"] / 2, window["y"] + window["h"] / 2, 0.1)
+        time.sleep(1)
+        return equal(reached(), ["1", "2"], "the presses the app got with no card over it")
+    sees = mac.check("a double click on the app itself is seen twice", without_a_card, lambda: close("Neutral"))
+
+    def twice(action, done, gap):
+        def test():
+            if not sees:
+                raise RuntimeError("not tested: a press on the app itself was not seen")
+            mac.start_session(STAGE)
+            open_stage(mac)
+            card_up(mac, "Neutral")
+            under = next(w for w in mac.windows() if w["app"] == "Neutral")
+            presses.unlink(missing_ok=True)
+            x, y = mac.click(action, hold=(gap,), job="double")
+            if not (under["x"] < x < under["x"] + under["w"] and under["y"] < y < under["y"] + under["h"]):
+                raise RuntimeError(f"not tested: the app was not behind the button, {under} and {x, y}")
+            mac.wait("what the first click is for", done, 5)
+            time.sleep(1)
+            page = mac.js("return window.driveClicks", "overlay")
+            if reached():
+                raise Failed(f"the app behind the card got a press: {reached()}; the card's page got {page}")
+            equal(mac.session()["status"], "active", f"the session after a double click, where the page got {page}")
+            equal(mac.front(), "Neutral", "the app in front")
+            return {"the card's page got": page}
+        return test
+
+    for turn, gap in enumerate((0.02, 0.1, 0.25), 1):
+        for button, action, done in (
+                ("Back to my task", "dismiss-distraction", lambda: mac.text(".interrupt-alert h2", "overlay") is None),
+                ("Allow once", "allow-session", lambda: mac.session()["exceptions"])):
+            mac.check(f"a double click on {button} presses nothing behind the card, {turn} of 3", twice(action, done, gap),
+                      lambda: (mac.end_session(), close("Neutral")))
 
 
 def held_clicks(mac):
@@ -2110,7 +2159,7 @@ def quits_clean(mac):
 
 
 SCENARIOS = {
-    "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "card_reached": card_reached, "keyboard_to_the_card": keyboard_to_the_card, "card_grows": card_grows,
+    "launch": launch, "first_moments": first_moments, "starts": starts, "permission": permission, "sites": sites, "card_buttons": card_buttons, "double_click": double_click, "card_reached": card_reached, "keyboard_to_the_card": keyboard_to_the_card, "card_grows": card_grows,
     "live_bar": live_bar, "timer_in_use": timer_in_use, "safari_full_screen": safari_full_screen, "comes_along": comes_along, "quick_restart": quick_restart, "timer_switch": timer_switch, "held_clicks": held_clicks, "unseen_site": unseen_site, "card_leaves_all": card_leaves_all,
     "card_over_full_screen": card_over_full_screen, "floats": floats, "card_over_an_app": card_over_an_app,
     "corner_timer": corner_timer, "card_when_hidden": card_when_hidden, "closed_window": closed_window,
