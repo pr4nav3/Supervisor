@@ -18,16 +18,15 @@ DETECTOR = "phone_detector.onnx"
 # Shipped with the app, but not in git (the root .gitignore ignores them). The detector is YOLO26s
 # fine-tuned in train/ and pinned here, so every build ships exactly the model that was judged.
 # OPEN: it has no "url", because where a fresh checkout gets it is not decided (README.md).
-# Its description still names the full path of the training folder, as Ultralytics writes it; taking
-# that out before it goes anywhere changes the hash.
 REQUIRED = {
     FACE_MODEL: {
         "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
         "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
     },
     DETECTOR: {
-        # train/runs/distil2-neck/epoch8.onnx, exported 2026-11-22 (train/README.md).
-        "sha256": "d62da80acbdc3b67339a69d93e4b8b2a633b38f352a34f128beb228b5d70b57e",
+        # train/runs/distil2-neck/epoch8.onnx (d62da80a...), exported 2026-11-22, with the
+        # training-data path Ultralytics writes into its "description" metadata taken out (README.md).
+        "sha256": "ebbec8f497b7cb1acc737cccadcc4ba06151b5337e100cf44c1e7cd64b06fa27",
     },
 }
 

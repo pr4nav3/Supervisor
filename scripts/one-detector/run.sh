@@ -17,7 +17,7 @@ archive = zipfile.ZipFile(io.BytesIO(data)); inside = "Supervisor.app/Contents/R
 (models / "phone_detector.onnx").write_bytes(archive.read(inside + "yolo26s.onnx"))
 (models / "face_detection_yunet_2023mar.onnx").write_bytes(archive.read(inside + "face_detection_yunet_2023mar.onnx"))
 pins = Path("one/webcam_worker/download_models.py"); text = pins.read_text(encoding="utf-8")
-real = "d62da80acbdc3b67339a69d93e4b8b2a633b38f352a34f128beb228b5d70b57e"
+real = "ebbec8f497b7cb1acc737cccadcc4ba06151b5337e100cf44c1e7cd64b06fa27"
 stand_in = hashlib.sha256((models / "phone_detector.onnx").read_bytes()).hexdigest()
 assert text.count(real) == 1
 pins.write_text(text.replace(real, stand_in), encoding="utf-8")
