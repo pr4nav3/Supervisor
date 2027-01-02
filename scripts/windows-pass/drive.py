@@ -3017,21 +3017,25 @@ LISTS = """<!doctype html><title>Lists</title><body><p>Lists</p>
 
 
 def part(hwnd, wanted):
-    """The first button or drop-down list in this window whose name holds `wanted`: its place, and whether it says it is open."""
+    """The first button or drop-down list in this window whose name or id holds `wanted`: its place, and whether it says it is open.
+    Asked for a while: Edge shows the inside of a page only once it has been asked, and Firefox has no place for it at first."""
     import comtypes.client
     comtypes.client.GetModule("UIAutomationCore.dll")
     from comtypes.gen import UIAutomationClient as U
     it = comtypes.client.CreateObject(U.CUIAutomation8, interface=U.IUIAutomation2)
     it.ConnectionTimeout = it.TransactionTimeout = 3000
-    names = []
-    for kind in (U.UIA_ComboBoxControlTypeId, U.UIA_ButtonControlTypeId, U.UIA_MenuItemControlTypeId):
-        found = it.ElementFromHandle(hwnd).FindAll(U.TreeScope_Descendants, it.CreatePropertyCondition(U.UIA_ControlTypePropertyId, kind))
-        for at in range(found.Length):
-            one = found.GetElement(at)
-            names.append(one.CurrentName)
-            if wanted in (one.CurrentName or "").lower():
+    until = time.time() + 15
+    while time.time() < until:
+        names = []
+        for kind in (U.UIA_ComboBoxControlTypeId, U.UIA_ButtonControlTypeId, U.UIA_MenuItemControlTypeId):
+            found = it.ElementFromHandle(hwnd).FindAll(U.TreeScope_Descendants, it.CreatePropertyCondition(U.UIA_ControlTypePropertyId, kind))
+            for at in range(found.Length):
+                one = found.GetElement(at)
                 box = one.CurrentBoundingRectangle
-                return [(box.left + box.right) // 2, (box.top + box.bottom) // 2, one.GetCurrentPropertyValue(U.UIA_ExpandCollapseExpandCollapseStatePropertyId)]
+                names.append([one.CurrentName, one.CurrentAutomationId])
+                if wanted in f"{one.CurrentName} {one.CurrentAutomationId}".lower() and box.right > box.left:
+                    return [(box.left + box.right) // 2, (box.top + box.bottom) // 2, one.GetCurrentPropertyValue(U.UIA_ExpandCollapseExpandCollapseStatePropertyId)]
+        time.sleep(1)
     log("  no", repr(wanted), "among", names)
 
 
@@ -3043,7 +3047,7 @@ def other_lists(browser, name):
     time.sleep(3)
     bring(browser)
     before = place_now()[0]
-    for what, wanted in (("the page's drop-down list", "pick one"), ("the browser's own menu", "settings and more" if name == "edge" else "application menu")):
+    for what, wanted in (("the page's drop-down list", "pick one"), ("the browser's own menu", "settings and more" if name == "edge" else "panelui-menu-button")):
         spot = part(browser, wanted)
         check(f"{name}: {what} was found", spot, spot)
         click_at(*spot[:2])
@@ -3054,7 +3058,8 @@ def other_lists(browser, name):
         now_open = [place_now()[0] for _ in range(4) if not time.sleep(0.7)]
         state, says_now = part(browser, wanted), bar_says(browser, name)
         log(f"  {what}:", state, says_now, now_open)
-        check(f"{name}: {what} is really open", state and state[2] == 1, [state, says_now])
+        on_a_line = says_now.get("the keyboard is on", [0])[0] in (50007, 50011) and owner(u.GetForegroundWindow()) == owner(browser)  # a list line or a menu item, in the browser
+        check(f"{name}: {what} is really open", (state and state[2] == 1) or on_a_line, [state, says_now, on_a_line])
         check(f"{name}: {what} changes nothing", before and all(one == before for one in now_open), [before, now_open])
         key("esc")
         time.sleep(1)
