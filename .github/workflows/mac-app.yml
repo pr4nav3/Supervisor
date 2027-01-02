@@ -39,9 +39,7 @@ jobs:
     strategy:
       matrix:
         include:
-          # Main with the line that can be read while it is spoken, and main before it
-          - { app: readable, commit: 6adb01171aa0f30bca76a2a8641dfae32a0e4a8a }
-          - { app: release, commit: 7ba874d1716e9bff1a35e2c495e8a68581406dec }
+          - { app: main, commit: 6adb01171aa0f30bca76a2a8641dfae32a0e4a8a }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -83,11 +81,14 @@ jobs:
     if: ${{ !cancelled() && needs.build-apple.result != 'skipped' }}
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         include:
-          - { os: macos-15, app: readable, accessibility: granted, scenarios: spoken_line, script: browsers }
-          - { os: macos-15, app: release, accessibility: granted, scenarios: spoken_line, script: browsers }
+          # The whole pass in three, each on its own Mac. Out: `card_when_hidden`, a known fault, and
+          # `starts`, for the timed build. The stand-in sites of the first two never meet the real ones of the last.
+          - { os: macos-26, app: main, accessibility: granted, scenarios: launch first_moments permission sites card_buttons double_click card_reached keyboard_to_the_card card_grows live_bar timer_in_use safari_full_screen comes_along quick_restart timer_switch, copy: -first }
+          - { os: macos-26, app: main, accessibility: granted, scenarios: held_clicks unseen_site card_leaves_all card_over_full_screen floats card_over_an_app corner_timer closed_window desktop_clicked quitting main_clicked question_stays history_off permission_changes recovery one_copy runs_out chrome after_sleep quits_clean screen_off, copy: -second }
+          - { os: macos-26, app: main, accessibility: granted, scenarios: spoken_line late_sound round_about page_menu notice new_name dropped_file browsers, script: browsers, copy: -third }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
@@ -119,14 +120,12 @@ jobs:
           retention-days: 14
 
   build-intel:
-    if: false
     needs: pretend
     strategy:
       max-parallel: 1
       matrix:
         include:
-          # main
-          - { app: main, commit: be3360f792baaadd601c30daddfb9d16cade5ff7 }
+          - { app: main, commit: 6adb01171aa0f30bca76a2a8641dfae32a0e4a8a }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps: *build
@@ -138,9 +137,12 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          # The way to the card without a mouse, twelve times.
-          - { os: macos-15-intel, app: main, accessibility: granted, scenarios: keyboard_to_the_card }
+          # The whole pass in three, each on its own Mac. Out: `card_when_hidden`, a known fault, and
+          # `starts`, for the timed build. The stand-in sites of the first two never meet the real ones of the last.
+          - { os: macos-15-intel, app: main, accessibility: granted, scenarios: launch first_moments permission sites card_buttons double_click card_reached keyboard_to_the_card card_grows live_bar timer_in_use safari_full_screen comes_along quick_restart timer_switch, copy: -first }
+          - { os: macos-15-intel, app: main, accessibility: granted, scenarios: held_clicks unseen_site card_leaves_all card_over_full_screen floats card_over_an_app corner_timer closed_window desktop_clicked quitting main_clicked question_stays history_off permission_changes recovery one_copy runs_out chrome after_sleep quits_clean screen_off, copy: -second }
+          - { os: macos-15-intel, app: main, accessibility: granted, scenarios: spoken_line late_sound round_about page_menu notice new_name dropped_file browsers, script: browsers, copy: -third }
     runs-on: ${{ matrix.os }}
-    # Every scenario in one go takes under two hours.
-    timeout-minutes: 150
+    # Slower than Apple silicon, where a part takes up to 80 minutes.
+    timeout-minutes: 240
     steps: *drive
