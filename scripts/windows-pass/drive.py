@@ -3542,12 +3542,19 @@ def drag(take, to, name):
             u.SetCursorPos(int(a + shift), int(b))
             send(Input(0, Either(mouse=Mouse(flags=1))))
             time.sleep(0.25)
-        if dragging():
+        held = dragging()
+        if not held:
+            # The timer window's own drag handling hides Windows' picture: half-way back it shows again, if there is one.
+            for x1, y1 in (((x + a) / 2, (y + b) / 2), (a + 3, b), (a, b), (a + 3, b), (a, b)):
+                u.SetCursorPos(int(x1), int(y1))
+                send(Input(0, Either(mouse=Mouse(flags=1))))
+                time.sleep(0.4)
+                held = held or dragging()
+        if held:
             break
         log(f"  {name}: nothing is being dragged, try {attempt + 1}")
         button(False)
         time.sleep(1)
-    held = dragging()
     picture(f"{name}-over")
     button(False)
     time.sleep(2.5)
@@ -3664,6 +3671,55 @@ def goal_box():
     click("#preflight-goal")
     key("ctrl", "a"); key("del")
     time.sleep(0.3)
+
+
+def add_explorer():
+    tab("settings")
+    click('[data-rule-action="add"]')
+    time.sleep(0.3)
+    type_text("Windows Explorer")
+    click('form.rule-editor button[type="submit"]')
+    time.sleep(1)
+    log("  the list now:", [rule["value"] for rule in call("get_rules")])
+
+
+def drop_on_the_card():
+    """Explorer itself is the distraction, so that the card stays up while a file is taken from it."""
+    strict()
+    add_explorer()
+    for what in ("a text file", "a picture"):
+        begin(f"Card under {what}")
+        bring(drop_from["files"])
+        came = card(60)
+        check(f"the card is up over Explorer: {what}", came, came)
+        drop(f"{what} on the reminder card", drop_from["files"], drop_from[what], ".interrupt-alert h2", timer=True)
+        check(f"the card is still up after {what}", there(".interrupt-alert h2", timer=True))
+        click('[data-action="dismiss-distraction"]', timer=True)
+        check(f"Back to my task still works after {what}", card_gone())
+        end_from("main")
+        time.sleep(1)
+
+
+def job_droptimer():
+    """Only the small window: the session timer and the reminder card."""
+    open_app()
+    skip_first_run()
+    files, note, image, edge, link, word = drop_places()
+    drop_from.update({"files": files, "a text file": note, "a picture": image})
+    begin("On the timer")
+    drop("a text file on the session timer", files, note, ".overlay-slab h2", timer=True)
+    drop("a picture on the session timer", files, image, ".overlay-slab h2", timer=True)
+    drop("a link on the session timer", edge, link, ".overlay-slab h2", timer=True)
+    click('[data-action="pause"]', timer=True)
+    time.sleep(1)
+    check("the timer's Pause works", current()["status"] == "paused", current()["status"])
+    end_from("main")
+    time.sleep(1)
+    drop_on_the_card()
+    quit_app("drop timer", expect=(".*",))
+
+
+drop_from = {}
 
 
 def job_drops():

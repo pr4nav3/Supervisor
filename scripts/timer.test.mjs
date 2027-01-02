@@ -116,6 +116,21 @@ for (const [history, first, second] of [["History on", 7, 8], ["History off", 0,
   });
 }
 
+test("a line that begins while its card is still on the way can be read at once", async () => {
+  const says = (news) => pushes["nudge-voice"]({ event: "nudge-voice", id: 0, payload: { voice: "Elise", line: "Back to it.", moment: "nudge", turn: 1, speaking: false, ...news } });
+  await look(null);
+  await look(running(7));
+  let outOfView;
+  backend.cloak_status_window = () => new Promise((done) => (outOfView = done));
+  await says({ pending: true });
+  await look(running(7, onVideos(true)));
+  await says({ speaking: true });
+  outOfView(null);
+  await wait(20);
+  backend.cloak_status_window = () => null;
+  assert.match(dom.app.innerHTML, /Elise is speaking/);
+});
+
 for (const looksBetween of [true, false]) {
   const how = looksBetween ? "" : ", both before the page looks";
 
