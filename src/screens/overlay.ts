@@ -120,10 +120,9 @@ export function overlayVoiceArrived(news: NudgeVoice): void {
     render();
     return;
   }
-  if (!cardVoice.voice || news.moment !== cardVoice.voice.moment || !news.line) {
+  if (!document.querySelector(".interrupt-voice") || !cardVoice.voice || news.moment !== cardVoice.voice.moment || !news.line) {
     return;
   }
-  // Kept also before the card is drawn: its window can still be on the way out of view.
   cardVoice.voice = news;
   afterPointer(drawVoiceRow);
 }
