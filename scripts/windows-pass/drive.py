@@ -2939,7 +2939,7 @@ def leaves(browser, name, how, act, wanted):
     key("ctrl", "l")
     key("ctrl", "a")  # an address left in the bar isn't always selected
     type_text("https://example.com/")
-    key("delete")
+    key("del")
     key("enter")
     time.sleep(5)
     area = rect(browser)
@@ -2969,6 +2969,11 @@ def leaves(browser, name, how, act, wanted):
     check(f"{name}: {how}: the app names {wanted}, and goes on naming it", named and all(wanted in str(one).lower() for one in after), [named, after, title(browser), bar_says(browser, name)])
     log(f"  {how}: {wanted} named after {named} s (the page has to load where one opens)")
     picture(f"{name}-{how}")
+    if how == "Escape":
+        began = time.time()
+        key("ctrl", "2")
+        named = wait("the tab after Escape", lambda: "reddit" in str(place_now()[0]).lower() and round(time.time() - began, 1), 6, every=0.1)
+        check(f"{name}: after Escape the next tab counts at once", named, [named, place_now()])
 
 
 def stick(name):
@@ -3007,33 +3012,52 @@ def stick(name):
     quit_app("goes on", expect=(".*",))
 
 
+LISTS = """<!doctype html><title>Lists</title><body><p>Lists</p>
+<select aria-label="pick one" style="font-size:24px"><option>first</option><option>reddit.com</option><option>youtube.com</option></select>"""
+
+
+def part(hwnd, wanted):
+    """The first button or drop-down list in this window whose name holds `wanted`: its place, and whether it says it is open."""
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as U
+    it = comtypes.client.CreateObject(U.CUIAutomation8, interface=U.IUIAutomation2)
+    it.ConnectionTimeout = it.TransactionTimeout = 3000
+    names = []
+    for kind in (U.UIA_ComboBoxControlTypeId, U.UIA_ButtonControlTypeId, U.UIA_MenuItemControlTypeId):
+        found = it.ElementFromHandle(hwnd).FindAll(U.TreeScope_Descendants, it.CreatePropertyCondition(U.UIA_ControlTypePropertyId, kind))
+        for at in range(found.Length):
+            one = found.GetElement(at)
+            names.append(one.CurrentName)
+            if wanted in (one.CurrentName or "").lower():
+                box = one.CurrentBoundingRectangle
+                return [(box.left + box.right) // 2, (box.top + box.bottom) // 2, one.GetCurrentPropertyValue(U.UIA_ExpandCollapseExpandCollapseStatePropertyId)]
+    log("  no", repr(wanted), "among", names)
+
+
 @step
 def other_lists(browser, name):
     """The browser's own menu and a page's drop-down list, open while the address bar's list is closed: nothing changes."""
-    site(browser, "localhost:8123/heavy.html")
-    time.sleep(10)
+    (OUT.parent / "served" / "lists.html").write_text(LISTS, encoding="utf-8")
+    site(browser, "localhost:8123/lists.html")
+    time.sleep(3)
     bring(browser)
     before = place_now()[0]
-    left, top, right, bottom = rect(browser)
-    click_at(left + 400, top + 160)  # empty space at the top of the page
-    key("tab"); key("tab"); key("tab")
-    key("alt", "down")
-    time.sleep(1.5)
-    picture(f"{name}-page-list")
-    now_open = [place_now()[0] for _ in range(4) if not time.sleep(0.7)]
-    log("  the page's list open:", bar_says(browser, name), now_open)
-    check(f"{name}: a page's drop-down list changes nothing", before and all(one == before for one in now_open), [before, now_open])
-    key("esc")
-    time.sleep(0.5)
-    key("alt", "f")
-    time.sleep(1.5)
-    key("down")
-    time.sleep(1)
-    picture(f"{name}-own-menu")
-    now_open = [place_now()[0] for _ in range(4) if not time.sleep(0.7)]
-    log("  the browser's own menu open:", bar_says(browser, name), now_open)
-    check(f"{name}: the browser's own menu changes nothing", all(one == before for one in now_open), [before, now_open])
-    key("esc"); key("esc")
+    for what, wanted in (("the page's drop-down list", "pick one"), ("the browser's own menu", "settings and more" if name == "edge" else "application menu")):
+        spot = part(browser, wanted)
+        check(f"{name}: {what} was found", spot, spot)
+        click_at(*spot[:2])
+        time.sleep(1.5)
+        key("down")
+        time.sleep(1)
+        picture(f"{name}-{what}")
+        now_open = [place_now()[0] for _ in range(4) if not time.sleep(0.7)]
+        state, says_now = part(browser, wanted), bar_says(browser, name)
+        log(f"  {what}:", state, says_now, now_open)
+        check(f"{name}: {what} is really open", state and state[2] == 1, [state, says_now])
+        check(f"{name}: {what} changes nothing", before and all(one == before for one in now_open), [before, now_open])
+        key("esc")
+        time.sleep(1)
     site(browser, "www.youtube.com")
     check(f"{name}: and the next site counts at once", wait("YouTube", lambda: "youtube" in str(place_now()[0]).lower(), 8), place_now())
 
