@@ -52,6 +52,8 @@ pub struct SessionManager {
     unfinished_tried_at: Duration,
     /// The ones saved since, not told to the main window yet.
     saved_late: Vec<u64>,
+    /// Reminders were muted when the last session ended.
+    ended_muted: bool,
     /// The rules in use could not be saved; tried again along with `unfinished`.
     rules_unsaved: bool,
 }
@@ -70,6 +72,7 @@ impl SessionManager {
                 unfinished: Vec::new(),
                 unfinished_tried_at: Duration::ZERO,
                 saved_late: Vec::new(),
+                ended_muted: false,
                 rules_unsaved: false,
             },
             None => Self::without_storage(startup_notice),
@@ -87,6 +90,7 @@ impl SessionManager {
             unfinished: Vec::new(),
             unfinished_tried_at: Duration::ZERO,
             saved_late: Vec::new(),
+            ended_muted: false,
             rules_unsaved: false,
         }
     }
@@ -614,6 +618,7 @@ impl SessionManager {
         };
         // A delayed tick (for example after sleep) must not credit time beyond the timer.
         let now = session.capped_at_end(now);
+        self.ended_muted = session.snoozed_until_seconds.is_some_and(|until| now.as_secs() < until);
         session.finish(now, self.storage.as_ref());
         let elapsed_seconds = session.timer_elapsed_seconds(now);
         let mut ended = EndedSession { session, ended_at: utc_now(), reason: reason.to_string(), elapsed_seconds, deleted: false };
@@ -652,6 +657,11 @@ impl SessionManager {
             self.forget_failure_once_saved();
             self.refresh_history();
         }
+    }
+
+    /// Whether reminders were muted when the last session ended: then its closing line stays silent.
+    pub fn ended_muted(&self) -> bool {
+        self.ended_muted
     }
 
     /// The sessions saved after their end since the last call, by id.
@@ -3477,6 +3487,31 @@ mod tests {
         manager.pause(seconds(90));
         manager.resume(seconds(400));
         assert_eq!(status(&manager.snapshot(seconds(400))), Some(SessionStatus::Active));
+    }
+
+    #[test]
+    fn a_session_says_whether_it_ended_muted() {
+        // Stopped, 5 minutes of mute from 0:10: still muted, paused meanwhile, run out, not muted.
+        for (muted, pause, end, expected) in [(true, None, 40, true), (true, Some(20), 40, true), (true, None, 400, false), (true, Some(20), 400, false), (false, None, 40, false)] {
+            let mut manager = test_manager();
+            manager.start(input("Mute", Strictness::Normal), seconds(0));
+            if muted {
+                manager.snooze(seconds(10), 5 * 60);
+            }
+            if let Some(at) = pause {
+                manager.pause(seconds(at));
+            }
+            manager.stop(seconds(end));
+            assert_eq!(manager.ended_muted(), expected, "muted {muted}, paused {pause:?}, ended at {end}");
+        }
+        // Run out by itself after 25 min, with the mute still on and with it over.
+        for (from, expected) in [(1400, true), (1000, false)] {
+            let mut manager = test_manager();
+            manager.start(input("Mute", Strictness::Normal), seconds(0));
+            manager.snooze(seconds(from), 5 * 60);
+            assert!(manager.tick(seconds(1500)).is_none());
+            assert_eq!(manager.ended_muted(), expected, "muted from {from}");
+        }
     }
 
     #[test]

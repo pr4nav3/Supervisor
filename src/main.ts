@@ -251,10 +251,13 @@ async function init(): Promise<void> {
       await refreshSnapshotNow();
       void playMoment(event.payload);
     });
-    // Sent once when a session ends, whether it ran out or was ended early.
-    await listen("session-end", async () => {
+    // Sent once when a session ends, whether it ran out or was ended early. Mute means silence:
+    // only the report opens.
+    await listen<boolean>("session-end", async ({ payload: muted }) => {
       await refreshSnapshotNow();
-      void playSessionOver();
+      if (!muted) {
+        void playSessionOver();
+      }
     });
     // Sessions that ended while nothing could be saved are saved now, and no poll sees it: Home
     // and History count them. Their end is minutes ago, so no report opens by itself.
