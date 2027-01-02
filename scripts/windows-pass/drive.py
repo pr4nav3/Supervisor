@@ -3425,6 +3425,70 @@ def job_foxversions(versions=("150.0", "154.0", "156.0", "157.0", "158.0", "159.
             log(version, "could not be tried:", repr(error)[:200])
 
 
+def job_suggestedgeold(): suggestions("edge")
+
+
+def cameras():
+    import psutil
+    return [one.pid for one in psutil.process_iter(["name"]) if one.info["name"] == "supervisor-webcam-worker.exe"]
+
+
+@step
+def page_left(name, leave):
+    """The webcam page without a session, then away from it: is the camera's process gone, and does it stay gone?"""
+    webcam_page()
+    on = wait("the camera's process", cameras, 15)
+    time.sleep(8)
+    picture(f"page-before-{name}")
+    check(f"on the webcam page the camera runs, before: {name}", on and cameras(), [on, cameras()])
+    left = time.time()
+    leave()
+    gone = wait("the camera's process gone", lambda: not cameras() and round(time.time() - left, 1), 15, every=0.1)
+    later = [cameras() for _ in range(10) if not time.sleep(0.5)]
+    picture(f"after-{name}")
+    check(f"the camera's process is gone after: {name}, and stays gone", gone and not any(later), [gone, later])
+    log(f"  {name}: gone after {gone} s")
+
+
+def job_pageleft():
+    shutil.rmtree(FOLDER / "webcam")
+    shutil.copytree(BUILT.parent / "workers" / "branch", FOLDER / "webcam")
+    open_app()
+    skip_first_run()
+    call("update_settings", update={"webcam_enabled": True, "webcam_gpu": False})
+    quit_app("so that the page knows the settings", expect=(".*",))
+    open_app()
+    page_left("the Session tab", lambda: tab("session"))
+    page_left("the History tab", lambda: tab("history"))
+    page_left("Back", lambda: click('[data-action="back-settings"]'))
+    page_left("the webcam switched off", lambda: click(".toggle-field:has(#webcam-phone-use)"))
+    quit_app("the page left", expect=(".*",))
+
+
+def job_linelater():
+    """The reminder's line, from the moment the card is up: first session and the ones after it."""
+    open_app()
+    skip_first_run()
+    strict()
+    add_app("Notepad")
+    for turn in range(3):
+        begin(f"Line {turn + 1}")
+        notepad()
+        check(f"the card came: {turn + 1}", card(45))
+        began, rows = time.time(), []
+        while time.time() - began < 6:
+            says_now = js("const row = document.querySelector('.interrupt-voice'); if (!row) return null; const line = row.querySelector('.interrupt-voice-line'); return [row.className, row.innerText, getComputedStyle(line).visibility, getComputedStyle(line).opacity]", timer=True)
+            if not rows or rows[-1][1] != says_now:
+                rows.append([round(time.time() - began, 1), says_now])
+            time.sleep(0.15)
+        picture(f"line-{turn + 1}-after-6s")
+        log(f"  session {turn + 1}:", json.dumps(rows, ensure_ascii=False))
+        check(f"the line can be read within 2 s: {turn + 1}", any(row[0] <= 2 and row[1] and "is-pending" not in row[1][0] for row in rows), rows)
+        end_from("main")
+        time.sleep(1)
+    quit_app("the line later", expect=(".*",))
+
+
 try:
     log("job", JOB, "on", shell("(Get-CimInstance Win32_OperatingSystem).Caption"))
     big_screen()
