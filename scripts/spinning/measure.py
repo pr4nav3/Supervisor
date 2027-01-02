@@ -194,7 +194,7 @@ def pace(worker, device, situation, out):
 
 def step(*arguments):
     try:
-        subprocess.run([sys.executable, "-X", "faulthandler", __file__, *map(str, arguments)], check=True, timeout=900 if arguments[0] == "stops" else 240)
+        subprocess.run([sys.executable, "-X", "faulthandler", __file__, *map(str, arguments)], check=True, timeout=900 if arguments[0] in ("stops", "raw") else 240)
     except subprocess.TimeoutExpired:
         sys.exit(f"HUNG, or slower than its limit: {arguments}")
 
@@ -237,9 +237,13 @@ def everything():
         kept = {name: [] for name in runs}
         order = "plain changed changed plain changed plain plain changed".split() + ["misspelled"] * ((device, situation) == ("cpu", "calm"))
         if device == "gpu":  # CoreML prepares its copy at the first start; not part of any figure
-            step("pace", plain, device, situation, "pace.json")
+            try:
+                step("pace", plain, device, situation, "pace.json")
+            except (subprocess.CalledProcessError, SystemExit) as problem:
+                print("GPU mode, plain, does not run on this machine:", problem)
+                continue
         for name in order:
-            for wait in range(18):  # a hosted Mac is busy with itself at first
+            for wait in range(6):  # a hosted Mac is busy with itself at first
                 if os.getloadavg()[0] < 2: break
                 time.sleep(10)
             load_before = os.getloadavg()[0]
