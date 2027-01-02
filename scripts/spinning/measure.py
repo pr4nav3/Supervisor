@@ -139,6 +139,21 @@ def stops(worker, seconds):
         print(f"{Path(worker).name}, {os.cpu_count()} cores, {files[0]} and {files[1]}: {done[0]} stops and starts, none hung, every answer the same; slowest {1000 * slowest:.0f} ms", sessions[-1][1:], flush=True)
 
 
+def idle(worker):
+    """What the process uses in the 400 ms after a run of the detector, when it has nothing to do: the waiting itself."""
+    import numpy as np
+    d, rt, sessions = load(worker)
+    session = d.create_session(MODELS / "detector.onnx", "cpu", rt.THREADS)
+    one = session.get_inputs()[0]
+    fed, used, nothing = {one.name: np.full([1, *one.shape[1:]], 0.4, np.float32)}, [], []
+    for look in range(40):
+        session.run(None, fed)
+        before = time.process_time(); time.sleep(0.4); used.append(1000 * (time.process_time() - before))
+        before = time.process_time(); time.sleep(0.4); nothing.append(1000 * (time.process_time() - before))
+    used, nothing = sorted(used), sorted(nothing)
+    print(f"{Path(worker).name:10} processor ms in the 400 ms after a look: middle {used[20]:.2f}, from {used[0]:.2f} to {used[-1]:.2f}; in the 400 ms after that: middle {nothing[20]:.2f}, up to {nothing[-1]:.2f}", flush=True)
+
+
 def pace(worker, device, situation, out):
     import cv2
     import numpy as np
@@ -179,9 +194,9 @@ def pace(worker, device, situation, out):
 
 def step(*arguments):
     try:
-        subprocess.run([sys.executable, "-X", "faulthandler", __file__, *map(str, arguments)], check=True, timeout=240)
+        subprocess.run([sys.executable, "-X", "faulthandler", __file__, *map(str, arguments)], check=True, timeout=900 if arguments[0] == "stops" else 240)
     except subprocess.TimeoutExpired:
-        sys.exit(f"HUNG, or slower than 4 minutes: {arguments}")
+        sys.exit(f"HUNG, or slower than its limit: {arguments}")
 
 
 def compare(a, b):
@@ -209,8 +224,11 @@ def everything():
     if not same:
         print("so the figures below only say what it costs, not that it may be used")
     print("\n== can it hang?", flush=True)
-    step("stops", plain, 40); step("stops", changed, 120)
+    step("stops", plain, 40); step("stops", changed, float(os.environ.get("STOPS", 120)))
     runs = {"plain": plain, "changed": changed, "misspelled": wrong}
+    print("\n== the waiting itself", flush=True)
+    for name in "plain changed misspelled changed plain".split():
+        step("idle", runs[name])
     total = 0
     for device, situation in ("cpu", "calm"), ("cpu", "boxes"), ("gpu", "boxes"):
         if device == "gpu" and platform.system() != "Darwin":
@@ -221,6 +239,9 @@ def everything():
         if device == "gpu":  # CoreML prepares its copy at the first start; not part of any figure
             step("pace", plain, device, situation, "pace.json")
         for name in order:
+            for wait in range(18):  # a hosted Mac is busy with itself at first
+                if os.getloadavg()[0] < 2: break
+                time.sleep(10)
             load_before = os.getloadavg()[0]
             step("pace", runs[name], device, situation, "pace.json")
             got = json.loads(Path("pace.json").read_text()); sessions = got.pop("sessions"); total += name == "changed"; kept[name].append(got)
@@ -234,4 +255,4 @@ def everything():
 
 
 if __name__ == "__main__":
-    sys.exit({"pick": pick, "raw": raw, "pace": pace, "stops": stops, "all": everything}[sys.argv[1]](*sys.argv[2:]))
+    sys.exit({"pick": pick, "raw": raw, "pace": pace, "stops": stops, "idle": idle, "all": everything}[sys.argv[1]](*sys.argv[2:]))

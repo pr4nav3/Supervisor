@@ -8,7 +8,7 @@ permissions:
 jobs:
   rehearse:
     if: contains(github.event.head_commit.message, '[spin rehearse]')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 37
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -41,7 +41,7 @@ jobs:
   mac26:
     if: contains(github.event.head_commit.message, '[spin mac26]')
     runs-on: macos-26
-    timeout-minutes: 57
+    timeout-minutes: 67
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -52,7 +52,10 @@ jobs:
       - run: bash scripts/spinning/run.sh prepare
         timeout-minutes: 10
       - run: bash scripts/spinning/run.sh measure
-        timeout-minutes: 45
+        timeout-minutes: 55
+        env:
+          LENGTH: 30
+          STOPS: 540
   windows:
     if: contains(github.event.head_commit.message, '[spin windows]')
     runs-on: windows-latest
