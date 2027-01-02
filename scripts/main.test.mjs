@@ -158,6 +158,25 @@ test("the browser's reload keys do nothing, and its menu comes only for copy and
   }
 });
 
+test("a file dropped on the page never opens in its place; text and links go into a text field", () => {
+  for (const type of ["dragover", "drop"]) {
+    const refused = (field, ...types) => {
+      let it = false;
+      const dataTransfer = { types, dropEffect: "copy" };
+      does(type, { target: { matches: (selector) => selector === ":read-write" && field }, dataTransfer, preventDefault: () => { it = true; } });
+      assert.equal(dataTransfer.dropEffect, it ? "none" : "copy");
+      return it;
+    };
+    assert.equal(refused(false, "Files"), true, `${type}: a file beside the fields`);
+    assert.equal(refused(true, "Files"), true, `${type}: a file over a field`);
+    assert.equal(refused(true, "text/uri-list", "text/plain", "Files"), true, `${type}: a picture from a browser over a field`);
+    assert.equal(refused(false, "text/uri-list", "text/plain"), true, `${type}: a link beside the fields`);
+    assert.equal(refused(false, "text/plain"), true, `${type}: text beside the fields`);
+    assert.equal(refused(true, "text/uri-list", "text/plain"), false, `${type}: a link over a field`);
+    assert.equal(refused(true, "text/plain"), false, `${type}: text over a field`);
+  }
+});
+
 test("a session saved minutes after its end is counted on Home, and opens no report", async () => {
   const before = { ...backend }, was = held.history;
   const { setItem } = localStorage;
