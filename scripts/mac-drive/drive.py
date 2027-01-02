@@ -745,6 +745,7 @@ def permission_changes(mac):
 
     def taken_away():
         how = changed(grant.revoke, "missing")
+        mac.note("what the session says with the permission gone, before its window comes back", mac.text(".notice-access"))
         back()
         noticed()
         return how
@@ -759,10 +760,10 @@ def permission_changes(mac):
     mac.start_session()
     if mac.granted:
         grant.grant(str(mac.stage_app), "Accessibility")
-        mac.check("the permission taken away during a session is noticed", taken_away)
-        mac.check("and given back", given)
+        mac.check("the permission taken away during a session is said once the window comes back to the front", taken_away)
+        mac.check("and given back, the notice goes once the window comes back to the front", given)
     else:
-        mac.check("the permission given during a session is noticed", given)
+        mac.check("the permission given during a session, the notice goes once the window comes back to the front", given)
         # Left as this run found it, and started again: a running app may go on reading "granted".
         grant.revoke(str(mac.app), "Accessibility")
         mac.stop()
