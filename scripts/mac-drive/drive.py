@@ -269,7 +269,7 @@ class Mac(App):
         return path.name
 
     def surroundings(self):
-        return {name: self.look(name) for name in ("front", "session", "windows")}
+        return {name: self.look(name) for name in ("front", "session", "windows", "held")}
 
     def front(self):
         return self.look("front")["app"]
@@ -738,13 +738,21 @@ def permission_changes(mac):
             raise (Failed if bare["accessibility"] == (wanted == "granted") else NotOnThisMac)(words)
         return f"without a restart, within {time.time() - started:.1f} s"
 
+    def back():
+        """The page asks again when its window comes back to the front, as from System Settings."""
+        open_stage(mac)
+        bring_forward(mac)
+
     def taken_away():
         how = changed(grant.revoke, "missing")
+        back()
         noticed()
         return how
 
     def given():
+        noticed()  # or there is nothing to go away
         how = changed(grant.grant, "granted")
+        back()
         mac.wait("the notice gone", lambda: mac.text(".notice-access") is None, 10)
         return how
 
@@ -761,6 +769,7 @@ def permission_changes(mac):
         mac.start()
         says("missing")
     mac.end_session()
+    close("Neutral")
 
 
 def card_over_an_app(mac):
@@ -1723,8 +1732,11 @@ def card_reached(mac):
 
 
 def fills(mac, app):
-    # A display with a notch keeps the strip beside it; hosted Macs have none.
-    return any(w["app"] == app and (w["w"], w["h"]) == screen_size(mac) for w in mac.windows())
+    # A display with a notch keeps the strip beside it; hosted Macs have none. Chrome's toolbar is a
+    # window of its own there, over the page's.
+    width, height = screen_size(mac)
+    wide = [w for w in mac.windows() if w["app"] == app and w["w"] == width]
+    return bool(wide) and min(w["y"] for w in wide) == 0 and max(w["y"] + w["h"] for w in wide) == height
 
 
 def full_screen(mac, app):
@@ -2018,6 +2030,17 @@ def main_clicked(mac):
     for card in ("no card", "a card never touched", "a card clicked before"):
         for place in ("its lower right", "its lower middle", "its title bar"):
             mac.check(f"with {card}, a click on the main window at {place} brings it forward", clicked(None if card == "no card" else card, place), tidy)
+
+    def with_cmd():
+        """What a click with Cmd held does, which macOS gives to the window without bringing it forward."""
+        set_up(None)
+        window = mac.main_window()
+        mac.js(WRITE_CLICKS_DOWN)
+        mac.look("cmd-click", window["x"] + window["w"] - 60, window["y"] + window["h"] - 20)
+        time.sleep(3)
+        return {"in front": mac.front(), "our page got": mac.js("return window.driveClicks")}
+    mac.note("the same click with Cmd held", with_cmd())
+    tidy()
 
 
 def question_in_view(mac):
@@ -2528,10 +2551,19 @@ def clear(mac):
         raise RuntimeError(f"not tested: a system dialog is on the screen, {shown}")
 
 
+def refuse_the_network(mac):
+    """A browser asks by itself whether it may look for devices on the network. It may not."""
+    for w in mac.look("windows"):
+        if w["app"] == "UserNotificationCenter" and w["w"] > 100:
+            mac.log("a question of macOS, answered with Don't Allow:", mac.look("press", w["pid"], "Don\u2019t Allow"))
+            time.sleep(2)
+
+
 def run(mac, names):
     for name in names:
         mac.log("=====", name)
         try:
+            refuse_the_network(mac)
             clear(mac)
             if not mac.pid():
                 mac.start()

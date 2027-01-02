@@ -59,6 +59,8 @@ class Fake(drive.Mac):
         self.upd()
         if w[0]=='front': return dict(app=self.frontapp,pid=1,bundle=drive.IDENTIFIER if self.frontapp=='Supervisor' else 'x')
         if w[0]=='idle': return dict(seconds=clock[0]-self.lastinput)
+        if w[0]=='held': return dict(hardware=[],all=[])
+        if w[0]=='cmd-click': return
         if w[0]=='move':
             if 'noinput' not in self.f: self.lastinput=clock[0]
             return
@@ -79,7 +81,7 @@ class Fake(drive.Mac):
                 elif (self.cur and not self.timeroff and (not self.hidden or self.minimized or 'timerout' in self.f) and not ('timerlost' in self.f and self.washidden)) or 'timerstays' in self.f or ('timerback' in self.f and self.running and not self.cur and self.unhid): out.append(mk(7,'Supervisor',(860 if 'offscreen' in self.f else 796)+self.at[0],30+self.at[1],312 if 'nosize' in self.f else 228,286 if 'nosize' in self.f else 189,3))
             if 'unhides' in self.f and self.hidden and self.carded(): self.hidden=False
             if self.running and not self.hidden and (not self.full or 'fakefull' in self.f): out.append(mk(7,'Supervisor',*getattr(self,'mainat',(50,30)),920,788,0))
-            if self.desk or (self.frontapp=='Neutral' and self.windowless is None) or (self.full and self.frontapp in ('Safari','Google Chrome','TextEdit')): out.insert(0 if ('covered' in self.f and self.full) or ('buried' in self.f and not self.full) else len(out), mk(9,'Neutral' if self.desk else self.frontapp,(0 if not (self.desk and self.aside) else 900)+getattr(self,'sat',[0,0])[0],0+getattr(self,'sat',[0,0])[1],*((1024,768) if self.full else (760,480)),0))
+            if self.desk or (self.frontapp=='Neutral' and self.windowless is None) or (self.full and self.frontapp in ('Safari','Google Chrome','TextEdit')): out.insert(0 if ('covered' in self.f and self.full) or ('buried' in self.f and not self.full) else len(out), mk(9,'Neutral' if self.desk else self.frontapp,(0 if not (self.desk and self.aside) else 900)+(0 if self.full else getattr(self,'sat',[0,0])[0]),0 if self.full else getattr(self,'sat',[0,0])[1],*((1024,768) if self.full else (760,480)),0))
             if self.other: out.append(mk(13,'Other',80,140,760,508,0))
             if self.frontapp=='Safari' and not self.full: out.append(mk(10,'Safari',100,40,800,600,0))
             if self.chrome or (self.frontapp=='Google Chrome' and not self.full): out.append(mk(11,'Google Chrome',0,0,800,600,0))
@@ -333,7 +335,7 @@ for g in (True,False):
     print('good app, granted' if g else 'good app, missing', 'exit',code, len(res),'checks')
     for r in res:
         if r['verdict'] in('failed','broken'): bad+=1; print('  UNEXPECTED',r['verdict'],r['check'],str(r['detail'])[-500:])
-    if g: whole=[r['check'] for r in res]
+whole=[r['check'] for r in go(True,names=[name for name in drive.SCENARIOS if name!='starts'])[1]]
 halves=[go(True,names=names) for names in drive.HALVES.values()]; ok=all(code==0 for code,_ in halves) and [r['check'] for _,res in halves for r in res]==whole; bad+=not ok; print('ok ' if ok else 'BAD','two halves are the whole',[len(res) for _,res in halves])
 for g,fault,expect in [(1,'nosize','card'),(1,'nosize','timer is on screen'),(1,'offscreen','timer is on screen'),(1,'covered','full-screen'),(1,'notoverfull','full-screen'),(1,'nocard','card over an app'),(1,'slowlaunch','once its page'),
   (1,'stealskeys','typing'),(1,'deadclick','real click'),(1,'cancelthrough','on the card that comes'),(1,'notagain','comes back with the next reminder'),(1,'cancelthrough',"on a reminder's card"),(1,'clickstays','with a card never touched, a click on the main window'),(1,'cardcovers',"ends under Quit's open question"),(1,'heldback','left behind another app holds no card'),(1,'staysup','by the Dock, the card steps aside'),(1,'staysup','by a click on its window'),(1,'cardlost','after Cancel'),(1,'cardstays','with a card up puts the question'),(1,'questionunder','with a card up puts the question'),(1,'doublethrough','presses nothing in the app behind the card'),(1,'doublemain','presses nothing in our main window behind the card'),(1,'doublepauses','presses nothing in our main window'),(1,'doublefront','presses nothing in our main window'),(1,'blindstage','on the app itself is seen twice'),(1,'blindmain','on our main window itself is seen twice'),(1,'trayquits',"tray's Quit"),(1,'dockquits',"Dock's Quit, sent as its event, asks"),(1,'docktwice','one quit event asks to quit once'),(1,'cmdw','Cmd-W'),(1,'losesspans','killed'),(1,'twocopies','second copy'),(1,'countslocked','locked screen'),(1,'countslocked','sleeping'),

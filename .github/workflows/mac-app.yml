@@ -39,9 +39,8 @@ jobs:
     strategy:
       matrix:
         include:
-          # The next main, and the app before its last repairs
+          # The next main
           - { app: next-main, commit: 7d9123378984e1313d09ee47bcd15cd9a9c5ab49 }
-          - { app: no-reload, commit: 4c5435f2e407a48195cec5d82b2059dba11185d0 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -86,11 +85,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-15, app: next-main, accessibility: granted, scenarios: first-half, copy: -first }
-          - { os: macos-15, app: next-main, accessibility: granted, scenarios: second-half, copy: -second }
-          - { os: macos-15, app: next-main, accessibility: granted, scenarios: browsers notice page_menu late_sound round_about, script: browsers, copy: -browsers }
-          # A control: the newest checks without the repairs they are for
-          - { os: macos-15, app: no-reload, accessibility: granted, scenarios: late_sound round_about, script: browsers, copy: -browsers }
+          # The clicks that failed after Cmd-H in the whole pass, after the same Cmd-H
+          - { os: macos-15, app: next-main, accessibility: granted, scenarios: card_when_hidden desktop_clicked main_clicked question_stays permission_changes chrome }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150

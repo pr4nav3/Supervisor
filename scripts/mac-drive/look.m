@@ -444,6 +444,20 @@ int main(int argc, const char **argv) {
         else if ([job isEqual:@"idle"]) say(@{@"seconds": @(CGEventSourceSecondsSinceLastEventType(
             kCGEventSourceStateHIDSystemState, kCGAnyInputEventType))});
         else if ([job isEqual:@"trusted"]) say(trusted(NO));
+        else if ([job isEqual:@"held"]) {
+            // The keys macOS takes for held down, by hardware and by everything together.
+            NSMutableDictionary *out = [NSMutableDictionary dictionary];
+            for (int which = 0; which < 2; which++) {
+                CGEventFlags flags = CGEventSourceFlagsState(which ? kCGEventSourceStateCombinedSessionState : kCGEventSourceStateHIDSystemState);
+                NSMutableArray *keys = [NSMutableArray array];
+                if (flags & kCGEventFlagMaskCommand) [keys addObject:@"cmd"];
+                if (flags & kCGEventFlagMaskControl) [keys addObject:@"ctrl"];
+                if (flags & kCGEventFlagMaskAlternate) [keys addObject:@"alt"];
+                if (flags & kCGEventFlagMaskShift) [keys addObject:@"shift"];
+                out[which ? @"all" : @"hardware"] = keys;
+            }
+            say(out);
+        }
         else if ([job isEqual:@"watched"] && argc > 3) say(watched(args[2].intValue, args[3].doubleValue));
         else if ([job isEqual:@"announce"] && argc > 2) [NSDistributedNotificationCenter.defaultCenter
             postNotificationName:args[2] object:nil userInfo:nil deliverImmediately:YES];
@@ -486,12 +500,12 @@ int main(int argc, const char **argv) {
             mouse(kCGEventMouseMoved, at);
             mouse(kCGEventRightMouseDown, at);
             mouse(kCGEventRightMouseUp, at);
-        } else if ([job isEqual:@"ctrl-click"] && argc > 3) {
+        } else if (([job isEqual:@"ctrl-click"] || [job isEqual:@"cmd-click"]) && argc > 3) {
             CGPoint at = CGPointMake(args[2].doubleValue, args[3].doubleValue);
             mouse(kCGEventMouseMoved, at);
             for (int down = 1; down >= 0; down--) {
                 CGEventRef event = CGEventCreateMouseEvent(hardware(), down ? kCGEventLeftMouseDown : kCGEventLeftMouseUp, at, kCGMouseButtonLeft);
-                CGEventSetFlags(event, kCGEventFlagMaskControl);
+                CGEventSetFlags(event, [job isEqual:@"cmd-click"] ? kCGEventFlagMaskCommand : kCGEventFlagMaskControl);
                 CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
                 CGEventPost(kCGHIDEventTap, event);
                 CFRelease(event);
