@@ -3489,6 +3489,279 @@ def job_linelater():
     quit_app("the line later", expect=(".*",))
 
 
+# --- things dragged onto the app with the real mouse, from Explorer and from Edge --------------
+# Only listens, and never stops anything: what reached the page, and whether the page refused it.
+HEARD = """window.__mark = 'still the same page'; window.__heard = [];
+ if (!window.__hears) { window.__hears = true; let last = '';
+  for (const kind of ['dragstart', 'dragenter', 'dragover', 'drop']) addEventListener(kind, (e) => { const t = e.target, types = [...(e.dataTransfer?.types ?? [])];
+   setTimeout(() => { const row = [kind, types.join('+'), t.id || t.className?.baseVal || t.className || t.tagName, e.defaultPrevented ? 'refused by the page' : 'left to the browser'];
+    if (kind !== 'dragover' || String(row) !== last) window.__heard.push(row); last = String(row); }); }, true); }
+ return true"""
+
+
+def named_spot(hwnd, name, kind):
+    """The middle of the first thing of this kind in a window whose name begins with `name`."""
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as U
+    it = comtypes.client.CreateObject(U.CUIAutomation8, interface=U.IUIAutomation2)
+    def look():
+        found = it.ElementFromHandle(hwnd).FindAll(U.TreeScope_Descendants, it.CreatePropertyCondition(U.UIA_ControlTypePropertyId, kind))
+        for at in range(found.Length):
+            one = found.GetElement(at)
+            box = one.CurrentBoundingRectangle
+            if (one.CurrentName or "").startswith(name) and box.right > box.left:
+                return box.left + min(40, (box.right - box.left) // 2), (box.top + box.bottom) // 2
+    spot = wait(f"{name} in {title(hwnd)}", look, 15)
+    if not spot:
+        raise RuntimeError(f"{name} is not in {title(hwnd)}")
+    return spot
+
+
+def drag(start_at, to, name):
+    """Press, go over slowly, stay a moment, let go."""
+    (x, y), (a, b) = start_at, to
+    move(x, y)
+    time.sleep(0.2)
+    button(True)
+    time.sleep(0.3)
+    for part_way in range(1, 31):
+        u.SetCursorPos(int(x + (a - x) * part_way / 30), int(y + (b - y) * part_way / 30))
+        send(Input(0, Either(mouse=Mouse(flags=1))))
+        time.sleep(0.04)
+    for shift in (3, 0):
+        u.SetCursorPos(int(a + shift), int(b))
+        send(Input(0, Either(mouse=Mouse(flags=1))))
+        time.sleep(0.3)
+    picture(f"{name}-over")
+    button(False)
+    time.sleep(2.5)
+    picture(f"{name}-after")
+
+
+def still_there(what, timer=False):
+    """The same page answers, and a press on it still works."""
+    try:
+        mark = js("return [window.__mark ?? null, location.href, !!document.querySelector('.tabs, .overlay-shell'), document.body.innerText.slice(0, 80)]", timeout=6, timer=timer)
+    except (RuntimeError, TimeoutError) as error:
+        mark = [f"no answer: {error}"]
+    ok = mark[0] == "still the same page" and mark[2]
+    check(f"{what}: the app is still there", ok, mark)
+    return ok
+
+
+def after_the_page_is_gone(what):
+    """What a person can still do, then the app begun anew."""
+    hwnd = window(MAIN)
+    log(f"  {what}: the window is called", title(hwnd) if hwnd else None)
+    if hwnd:
+        bring(hwnd)
+        key("alt", "left")
+        time.sleep(2)
+        picture("gone-alt-left")
+        key("alt", "f4")
+        closed = wait("the app to quit", lambda: not running(), 10)
+        picture("gone-alt-f4")
+        log(f"  {what}: Alt+F4 with the page gone:", "the app quit" if closed else "nothing happens")
+    for process in started:
+        if process.poll() is None:
+            process.kill()
+    time.sleep(3)
+    open_app()
+    u.SetWindowPos(window(MAIN), None, 980, 60, 920, 760, 4)
+    js(HEARD)
+
+
+def value():
+    return js("return document.querySelector('#preflight-goal')?.value ?? null")
+
+
+@step
+def drop(what, source, take, target, timer=False, arrives=None):
+    """One thing dragged from a window to a place on the app. `target` is a selector, or (x, y) from the window's corner."""
+    hwnd = window(TIMER if timer else MAIN)
+    js(HEARD, timer=timer)
+    if isinstance(target, str):
+        spot = place(target, timer=timer)
+        to = (spot[0], spot[1])
+    else:
+        left, top, _, _ = rect(hwnd)
+        to = (left + target[0], top + target[1])
+    if source:
+        bring(source)
+        time.sleep(0.5)
+    at = take()
+    cover = uncovered(to[0], to[1], hwnd)
+    drag(at, to, what)
+    alive = still_there(what, timer)
+    if not alive:
+        return after_the_page_is_gone(what)
+    heard = js("return window.__heard", timer=timer)
+    log(f"  {what}: the page heard {json.dumps(heard)}", f"| the spot was under {cover}" if cover else "")
+    if not timer:
+        check(f"{what}: the drop or the drag reached the page", any(row[0] in ("dragover", "drop") for row in heard), heard)
+    if arrives is not None:
+        held = value()
+        check(f"{what}: it arrives in the field" if arrives else f"{what}: the field stays empty", arrives in str(held) if arrives else held == "", held)
+    others_open = [title(h) for h in windows() if u.IsWindowVisible(h) and title(h) and owner(h) == owner(hwnd)]
+    log(f"  {what}: the app's windows:", others_open)
+
+
+def drop_places():
+    from PIL import Image
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as U
+    folder = pathlib.Path("C:/dropped")
+    folder.mkdir(exist_ok=True)
+    (folder / "anote.txt").write_text("The text of the dropped file")
+    (folder / "bpicture.png").unlink(missing_ok=True)
+    Image.new("RGB", (400, 300), (200, 40, 40)).save(folder / "bpicture.png")
+    subprocess.Popen(["explorer.exe", str(folder).replace("/", "\\")])
+    files = wait("the folder", lambda: next((h for h in windows() if u.IsWindowVisible(h) and "dropped" in title(h)), None), 25)
+    serve()
+    (OUT.parent / "served" / "drag.html").write_text("""<!doctype html><title>Drag</title><body style="font:48px sans-serif;margin:30px">
+<p><a href="https://example.com/dragged-link">alinktodrag</a></p><p>awordtodrag</p>""", encoding="utf-8")
+    edge = browser_at("edge", "http://localhost:8123/drag.html")
+    u.SetWindowPos(files, None, 20, 20, 560, 400, 4)
+    u.SetWindowPos(edge, None, 20, 440, 900, 600, 4)
+    u.SetWindowPos(window(MAIN), None, 980, 60, 920, 760, 4)
+    time.sleep(1)
+    def word():
+        spot = named_spot(edge, "awordtodrag", U.UIA_TextControlTypeId)
+        click_at(*spot, times=2)
+        time.sleep(0.6)
+        return spot
+    return (files, lambda: named_spot(files, "anote", U.UIA_ListItemControlTypeId), lambda: named_spot(files, "bpicture", U.UIA_ListItemControlTypeId),
+            edge, lambda: named_spot(edge, "alinktodrag", U.UIA_HyperlinkControlTypeId), word)
+
+
+def goal_box():
+    """The start screen with an empty goal box."""
+    bring(window(MAIN))
+    if not there("#preflight-goal"):
+        if there('[data-action="close-session-over"]'):
+            click('[data-action="close-session-over"]')
+            time.sleep(0.5)
+        tab("session")
+        click('[data-action="open-preflight"]')
+        wait("the goal box", lambda: there("#preflight-goal"), 5)
+    click("#preflight-goal")
+    key("ctrl", "a"); key("del")
+    time.sleep(0.3)
+
+
+def job_drops():
+    open_app()
+    skip_first_run()
+    files, note, image, edge, link, word = drop_places()
+    empty, words = (13, 600), "h1.brand"
+    picture("the three windows")
+    tab("session")
+    drop("a text file on empty space", files, note, empty)
+    tab("session")
+    drop("a picture on empty space", files, image, empty)
+    tab("session")
+    drop("a text file on words", files, note, words)
+    for name, take in (("a link", link), ("text", word)):
+        tab("session")
+        drop(f"{name} on empty space", edge, take, empty)
+        tab("session")
+        drop(f"{name} on words", edge, take, words)
+    for name, source, take, arrives in (("a text file", files, note, ""), ("a picture", files, image, ""), ("a link", edge, link, "https://example.com/dragged-link"), ("text", edge, word, "awordtodrag")):
+        goal_box()
+        drop(f"{name} on the goal box", source, take, "#preflight-goal", arrives=arrives)
+    goal_box()
+    type_text("moveme")
+    def own():
+        spot = place("#preflight-goal")
+        box = js("const r = document.querySelector('#preflight-goal').getBoundingClientRect(); return r.width")
+        at = (spot[0] - box / 2 + 35, spot[1])
+        click_at(*at, times=2)
+        time.sleep(0.5)
+        return at
+    drop("a word of the goal box on empty space", None, own, empty)
+    check("a word of the goal box on empty space: it stays in the box", value() == "moveme", value())
+    key("esc")
+    time.sleep(0.5)
+    begin("Dropped in a session")
+    drop("a text file on a session's page", files, note, empty)
+    drop("a picture on a session's page", files, image, words)
+    drop("a link on a session's page", edge, link, empty)
+    drop("a text file on the session timer", files, note, ".overlay-slab h2", timer=True)
+    drop("a link on the session timer", edge, link, ".overlay-slab h2", timer=True)
+    check("the session goes on after all drops", (current() or {}).get("goal"), current() and current()["goal"])
+    click('[data-action="pause"]', timer=True)
+    time.sleep(1)
+    check("the timer's Pause works", current()["status"] == "paused", current()["status"])
+    click('[data-action="resume"]', timer=True)
+    time.sleep(1)
+    end_from("main")
+    time.sleep(2)
+    if there('[data-action="close-session-over"]'):
+        click('[data-action="close-session-over"]')
+    # Explorer itself is the distraction, so that the card stays up while a file is taken from it.
+    strict()
+    add_app("Windows Explorer")
+    begin("Dropped on a card")
+    bring(files)
+    came = card(60)
+    check("the card is up over Explorer", came, came)
+    drop("a text file on the reminder card", files, note, ".interrupt-alert h2", timer=True)
+    check("the card is still up after the drop", there(".interrupt-alert h2", timer=True))
+    click('[data-action="dismiss-distraction"]', timer=True)
+    check("Back to my task still works", card_gone())
+    bring(window(MAIN))
+    key("alt", "f4")
+    check("Quit still asks during a session", wait("the question", lambda: there('[data-action="confirm-quit"]'), 4))
+    picture("quit-after-all-drops")
+    key("esc")
+    time.sleep(1.2)
+    end_from("main")
+    time.sleep(1)
+    quit_app("drops", expect=(".*",))
+
+
+def job_dropown():
+    """The one picture in the app itself: the webcam's, dragged onto the app's own page."""
+    shutil.rmtree(FOLDER / "webcam")
+    shutil.copytree(BUILT.parent / "workers" / "branch", FOLDER / "webcam")
+    open_app()
+    skip_first_run()
+    call("update_settings", update={"webcam_enabled": True, "webcam_gpu": False})
+    quit_app("so that the page knows the settings", expect=(".*",))
+    open_app()
+    u.SetWindowPos(window(MAIN), None, 980, 60, 920, 760, 4)
+    webcam_page()
+    time.sleep(8)
+    drop("the webcam's picture on the app's own page", None, lambda: place("#webcam-preview")[:2], (13, 600))
+    quit_app("drop own", expect=(".*",))
+
+
+@step
+def what_the_line_waits_for():
+    for turn in range(3):
+        begin(f"Heard {turn + 1}")
+        js(TRACE)
+        js("""const inner = window.__TAURI_INTERNALS__; if (!window.__told) { window.__told = true; const was = inner.invoke; try { inner.invoke = (name, args, more) => { if (name === 'plugin:event|emit' && args?.event === 'nudge-voice')
+ window.__trace.push([Math.round(performance.now()), 'told the card', args.payload.pending ? 'pending' : args.payload.speaking ? 'speaking' : 'said']); return was(name, args, more); }; } catch (e) { window.__trace.push(['cannot listen', String(e)]); } } return true""")
+        notepad()
+        card(45)
+        time.sleep(5)
+        log(f"  session {turn + 1}, the main window:", json.dumps(js("return window.__trace.filter((row) => /play|told|cannot/.test(row[1]))")))
+        end_from("main")
+        time.sleep(1)
+
+
+def job_linewhy():
+    open_app()
+    skip_first_run()
+    strict()
+    add_app("Notepad")
+    what_the_line_waits_for()
+    quit_app("why the line waits", expect=(".*",))
+
+
 try:
     log("job", JOB, "on", shell("(Get-CimInstance Win32_OperatingSystem).Caption"))
     big_screen()
