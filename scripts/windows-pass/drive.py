@@ -3493,7 +3493,7 @@ def job_linelater():
 # Only listens, and never stops anything: what reached the page, and whether the page refused it.
 HEARD = """window.__mark = 'still the same page'; window.__heard = [];
  if (!window.__hears) { window.__hears = true; let last = '';
-  for (const kind of ['dragstart', 'dragenter', 'dragover', 'drop']) addEventListener(kind, (e) => { const t = e.target, types = [...(e.dataTransfer?.types ?? [])];
+  for (const kind of ['dragstart', 'dragenter', 'dragover', 'dragleave', 'drop']) addEventListener(kind, (e) => { const t = e.target, types = [...(e.dataTransfer?.types ?? [])];
    setTimeout(() => { const row = [kind, types.join('+'), t.id || t.className?.baseVal || t.className || t.tagName, e.defaultPrevented ? 'refused by the page' : 'left to the browser'];
     if (kind !== 'dragover' || String(row) !== last) window.__heard.push(row); last = String(row); }); }, true); }
  return true"""
@@ -3518,25 +3518,41 @@ def named_spot(hwnd, name, kind):
     return spot
 
 
-def drag(start_at, to, name):
-    """Press, go over slowly, stay a moment, let go."""
-    (x, y), (a, b) = start_at, to
-    move(x, y)
-    time.sleep(0.2)
-    button(True)
-    time.sleep(0.3)
-    for part_way in range(1, 31):
-        u.SetCursorPos(int(x + (a - x) * part_way / 30), int(y + (b - y) * part_way / 30))
-        send(Input(0, Either(mouse=Mouse(flags=1))))
-        time.sleep(0.04)
-    for shift in (3, 0):
-        u.SetCursorPos(int(a + shift), int(b))
-        send(Input(0, Either(mouse=Mouse(flags=1))))
-        time.sleep(0.3)
+def dragging():
+    """Windows' own picture of what is being dragged is on the screen only while a drag is under way."""
+    u.FindWindowW.restype = w.HWND
+    hwnd = u.FindWindowW("SysDragImage", None)
+    return bool(hwnd and u.IsWindowVisible(hwnd))
+
+
+def drag(take, to, name):
+    """Press, go over slowly, stay a moment, let go. Answers whether something was really dragged when it was let go."""
+    a, b = to
+    for attempt in range(4):
+        x, y = take()
+        move(x, y)
+        time.sleep(0.2)
+        button(True)
+        time.sleep(0.4)
+        for part_way in range(1, 31):
+            u.SetCursorPos(int(x + (a - x) * part_way / 30), int(y + (b - y) * part_way / 30))
+            send(Input(0, Either(mouse=Mouse(flags=1))))
+            time.sleep(0.05)
+        for shift in (3, 0, 3, 0):
+            u.SetCursorPos(int(a + shift), int(b))
+            send(Input(0, Either(mouse=Mouse(flags=1))))
+            time.sleep(0.25)
+        if dragging():
+            break
+        log(f"  {name}: nothing is being dragged, try {attempt + 1}")
+        button(False)
+        time.sleep(1)
+    held = dragging()
     picture(f"{name}-over")
     button(False)
     time.sleep(2.5)
     picture(f"{name}-after")
+    return held
 
 
 def still_there(what, timer=False):
@@ -3568,7 +3584,7 @@ def after_the_page_is_gone(what):
             process.kill()
     time.sleep(3)
     open_app()
-    u.SetWindowPos(window(MAIN), None, 980, 60, 920, 760, 4)
+    u.SetWindowPos(window(MAIN), None, 980, 230, 920, 760, 4)
     js(HEARD)
 
 
@@ -3590,9 +3606,8 @@ def drop(what, source, take, target, timer=False, arrives=None):
     if source:
         bring(source)
         time.sleep(0.5)
-    at = take()
     cover = uncovered(to[0], to[1], hwnd)
-    drag(at, to, what)
+    check(f"{what}: it was really being dragged when it was let go", drag(take, to, what))
     alive = still_there(what, timer)
     if not alive:
         return after_the_page_is_gone(what)
@@ -3623,9 +3638,9 @@ def drop_places():
     (OUT.parent / "served" / "drag.html").write_text("""<!doctype html><title>Drag</title><body style="font:48px sans-serif;margin:30px">
 <p><a href="https://example.com/dragged-link">alinktodrag</a></p><p>awordtodrag</p>""", encoding="utf-8")
     edge = browser_at("edge", "http://localhost:8123/drag.html")
-    u.SetWindowPos(files, None, 20, 20, 560, 400, 4)
+    u.SetWindowPos(files, None, 20, 20, 900, 400, 4)
     u.SetWindowPos(edge, None, 20, 440, 900, 600, 4)
-    u.SetWindowPos(window(MAIN), None, 980, 60, 920, 760, 4)
+    u.SetWindowPos(window(MAIN), None, 980, 230, 920, 760, 4)
     time.sleep(1)
     def word():
         spot = named_spot(edge, "awordtodrag", U.UIA_TextControlTypeId)
@@ -3731,7 +3746,7 @@ def job_dropown():
     call("update_settings", update={"webcam_enabled": True, "webcam_gpu": False})
     quit_app("so that the page knows the settings", expect=(".*",))
     open_app()
-    u.SetWindowPos(window(MAIN), None, 980, 60, 920, 760, 4)
+    u.SetWindowPos(window(MAIN), None, 980, 230, 920, 760, 4)
     webcam_page()
     time.sleep(8)
     drop("the webcam's picture on the app's own page", None, lambda: place("#webcam-preview")[:2], (13, 600))
