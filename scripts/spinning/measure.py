@@ -3,7 +3,7 @@
   measure.py pick WORKER                      frames for the two situations, from photos/
   measure.py raw WORKER OUT                   the raw outputs of every processor model on every photo
   measure.py stops WORKER SECONDS             can the option hang? stops and starts by the thousand
-  measure.py pace WORKER DEVICE SITUATION OUT the worker's own main() at 2 looks a second, for a minute
+  measure.py pace WORKER DEVICE SITUATION OUT the worker's own main() at its pace
   measure.py all                              everything, in order, with the figures
 """
 import faulthandler, hashlib, json, os, platform, random, statistics, subprocess, sys, threading, time
@@ -13,7 +13,9 @@ from types import SimpleNamespace
 if os.environ.get("GITHUB_ACTIONS") != "true":
     sys.exit("only on GitHub's machines")
 HERE, MODELS = Path(__file__).resolve().parent, Path("models")
-WARM, LENGTH = 6.0, 30.0  # seconds
+WARM, LENGTH = 6.0, float(os.environ.get("LENGTH", 40))  # seconds
+# A hosted Mac needs some 300 ms for the detector and 140 for the check: at 2 looks a second nothing would be left to wait.
+RATE = {("cpu", "calm"): 2, ("cpu", "boxes"): 1, ("gpu", "boxes"): 2}
 OPTION = "session.force_spinning_stop"
 
 
@@ -49,7 +51,7 @@ def watch(count, what):
                 print(f"HUNG: {what} stands still after {seen}; the process uses {(time.process_time() - used) / 5:.2f} cores", flush=True)
                 if sys.platform == "darwin":
                     subprocess.run(["sample", str(os.getpid()), "2", "-mayDie"])
-                faulthandler.dump_traceback(); os._exit(3)
+                sys.stdout.flush(); faulthandler.dump_traceback(); os._exit(3)
     threading.Thread(target=watching, daemon=True).start()
 
 
@@ -75,9 +77,9 @@ def pick(worker):
     calm, boxes = [], []
     for _, frame in photos():
         seen = [b.class_id for b in detector.detect(frame)]
-        if d.PERSON_CLASS in seen:
+        if d.PERSON_CLASS in seen and seen.count(d.CELL_PHONE_CLASS) < 2:
             (boxes if d.CELL_PHONE_CLASS in seen else calm).append(frame)
-    print(f"a person and no phone box: {len(calm)} photos; a person and a phone box: {len(boxes)}")
+    print(f"a person and no phone box: {len(calm)} photos; a person and one phone box: {len(boxes)}")
     if min(len(calm), len(boxes)) < 6:
         sys.exit("too few photos")
     np.save("calm.npy", np.stack(calm[:6])); np.save("boxes.npy", np.stack(boxes[:6]))
@@ -134,7 +136,7 @@ def stops(worker, seconds):
                 elif pause:  # shorter than a sleep can be
                     until = time.perf_counter() + pause
                     while time.perf_counter() < until: pass
-        print(f"{files[0]} and {files[1]}: {done[0]} stops and starts, none hung, every answer the same; slowest {1000 * slowest:.0f} ms", sessions[-1][1:], flush=True)
+        print(f"{Path(worker).name}, {os.cpu_count()} cores, {files[0]} and {files[1]}: {done[0]} stops and starts, none hung, every answer the same; slowest {1000 * slowest:.0f} ms", sessions[-1][1:], flush=True)
 
 
 def pace(worker, device, situation, out):
@@ -162,7 +164,7 @@ def pace(worker, device, situation, out):
     rt.cv2 = SimpleNamespace(**{**vars(cv2), "VideoCapture": Camera})
     rt.emit = lambda row: looks.append((time.monotonic() - starts[-1][0], row))
     rt.verify_models = lambda *_: {rt.DETECTOR: MODELS / "detector.onnx", rt.VERIFIER: MODELS / "check.onnx", rt.FACE_MODEL: MODELS / "face.onnx"}
-    sys.argv = ["run_tracker.py", "--device", device]
+    sys.argv = ["run_tracker.py", "--device", device, "--fps", str(RATE[device, situation])]
     before = time.monotonic()
     rt.main()
     last = looks.pop()[1]
@@ -187,6 +189,7 @@ def compare(a, b):
 
 
 def everything():
+    print(os.cpu_count(), "cores")
     plain, changed, wrong = HERE / "plain", HERE / "changed", Path("misspelled")
     wrong.mkdir()
     for path in changed.glob("*.py"):
@@ -212,7 +215,7 @@ def everything():
     for device, situation in ("cpu", "calm"), ("cpu", "boxes"), ("gpu", "boxes"):
         if device == "gpu" and platform.system() != "Darwin":
             continue
-        print(f"\n== {device}, {situation}", flush=True)
+        print(f"\n== {device}, {situation}, {RATE[device, situation]} looks a second", flush=True)
         kept = {name: [] for name in runs}
         order = "plain changed changed plain changed plain plain changed".split() + ["misspelled"] * ((device, situation) == ("cpu", "calm"))
         if device == "gpu":  # CoreML prepares its copy at the first start; not part of any figure

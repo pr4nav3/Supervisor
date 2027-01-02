@@ -6,10 +6,10 @@ on:
 permissions:
   contents: read
 jobs:
-  measure:
-    if: contains(github.event.head_commit.message, '[spin ')
-    runs-on: ${{ contains(github.event.head_commit.message, '[spin mac15]') && 'macos-15' || contains(github.event.head_commit.message, '[spin mac26]') && 'macos-26' || 'ubuntu-24.04-arm' }}
-    timeout-minutes: 50
+  rehearse:
+    if: contains(github.event.head_commit.message, '[spin rehearse]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 37
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -20,4 +20,51 @@ jobs:
       - run: bash scripts/spinning/run.sh prepare
         timeout-minutes: 10
       - run: bash scripts/spinning/run.sh measure
-        timeout-minutes: 38
+        timeout-minutes: 25
+        env:
+          LENGTH: 8
+  mac15:
+    if: contains(github.event.head_commit.message, '[spin mac15]')
+    runs-on: macos-15
+    timeout-minutes: 57
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - run: bash scripts/spinning/run.sh prepare
+        timeout-minutes: 10
+      - run: bash scripts/spinning/run.sh measure
+        timeout-minutes: 45
+  mac26:
+    if: contains(github.event.head_commit.message, '[spin mac26]')
+    runs-on: macos-26
+    timeout-minutes: 57
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - run: bash scripts/spinning/run.sh prepare
+        timeout-minutes: 10
+      - run: bash scripts/spinning/run.sh measure
+        timeout-minutes: 45
+  windows:
+    if: contains(github.event.head_commit.message, '[spin windows]')
+    runs-on: windows-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - run: bash scripts/spinning/run.sh prepare
+        timeout-minutes: 10
+      - run: bash scripts/spinning/run.sh stops
+        timeout-minutes: 10
