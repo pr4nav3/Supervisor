@@ -88,7 +88,7 @@ def raw(worker, out):
     import numpy as np
     d, rt, sessions = load(worker)
     detector = d.create_session(MODELS / "detector.onnx", "cpu", rt.THREADS)
-    check = d.create_session(MODELS / "check.onnx", "cpu", rt.THREADS)
+    check = d.create_session(MODELS / "check-raw.onnx", "cpu", rt.THREADS)
     face = cv2.FaceDetectorYN.create("onnx", np.fromfile(str(MODELS / "face.onnx"), np.uint8), np.empty(0, np.uint8), (320, 320), 0.05, 0.3, 5000)
     found, faces = {}, 0
     for name, frame in photos():
