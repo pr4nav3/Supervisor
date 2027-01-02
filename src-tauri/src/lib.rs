@@ -1470,7 +1470,8 @@ fn hide_status_window(app: &AppHandle) {
 const SESSION_START_EVENT: &str = "session-start";
 
 /// A session ended, run out or stopped: the status window goes, and the main window plays a
-/// closing line. Sent once per session, from wherever it ended.
+/// closing line, unless it's true: reminders were muted. Sent once per session, from wherever
+/// it ended.
 const SESSION_END_EVENT: &str = "session-end";
 /// Sessions that couldn't be saved when they ended are saved now: their ids.
 const SAVED_LATE_EVENT: &str = "session-saved-late";
@@ -1481,7 +1482,8 @@ const RULES_CHANGED_EVENT: &str = "rules-changed";
 fn session_ended(app: &AppHandle) {
     hide_status_window(app);
     raise_main_window(app);
-    let _ = app.emit(SESSION_END_EVENT, ());
+    let muted = sessions(&app.state::<AppState>()).ended_muted();
+    let _ = app.emit(SESSION_END_EVENT, muted);
 }
 
 /// The main window up front without taking the keyboard. Nobody asked for the window here (a
