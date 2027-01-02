@@ -3795,7 +3795,7 @@ def job_drops():
         click('[data-action="close-session-over"]')
     # Explorer itself is the distraction, so that the card stays up while a file is taken from it.
     strict()
-    add_app("Windows Explorer")
+    add_explorer()
     begin("Dropped on a card")
     bring(files)
     came = card(60)

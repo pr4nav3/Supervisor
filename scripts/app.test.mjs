@@ -1,6 +1,6 @@
 // What the screens do with typing, answers and data, run on the screens themselves
 // (load-screens.mjs stands in for the page and the backend).
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { backend, element, toast } from "./load-screens.mjs";
@@ -1625,6 +1625,14 @@ test("the after-session question that can't be read is not taken for nothing to 
   });
   assert.deepEqual(failed, [1, null, { text: "Couldn't check this session for missed distractions.", problem: true }]);
   history.setSessionReport(null);
+});
+
+test("macOS doesn't correct a name being typed: only the goal is a sentence", () => {
+  const screens = new URL("../src/screens/", import.meta.url);
+  const fields = readdirSync(screens).flatMap((file) => readFileSync(new URL(file, screens), "utf8").match(/<input [^\n]*/g) ?? [])
+    .filter((field) => !/ type="(range|checkbox|radio)"| id="preflight-goal"/.test(field));
+  assert.ok(fields.length >= 10, `${fields.length} fields found`);
+  assert.deepEqual(fields.filter((field) => !field.includes(' spellcheck="false"')), []);
 });
 
 test("a name being typed after a session is kept by the main button and by another Rename", async () => {
