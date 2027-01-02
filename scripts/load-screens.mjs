@@ -79,6 +79,7 @@ Object.assign(globalThis, {
   HTMLInputElement: class {},
   HTMLSelectElement: class {},
   HTMLTextAreaElement: class {},
+  getComputedStyle: () => ({ lineHeight: "20px" }),
   matchMedia: () => ({ matches: false, addEventListener() {} }),
   __TAURI_INTERNALS__: {
     invoke: async (command, args) => {

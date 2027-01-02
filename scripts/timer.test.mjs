@@ -116,6 +116,28 @@ for (const [history, first, second] of [["History on", 7, 8], ["History off", 0,
   });
 }
 
+test("a line that begins while the window is still going out of view for its card is there to read", async (t) => {
+  const { cloak_status_window } = backend;
+  const find = document.querySelector;
+  t.after(() => {
+    Object.assign(backend, { cloak_status_window });
+    document.querySelector = find;
+  });
+  // The stand-in finds anything: the card's voice row is there only once it is drawn.
+  document.querySelector = (what) => (what === ".interrupt-voice" && !dom.app.innerHTML.includes("interrupt-voice") ? null : find(what));
+  const says = (news) => pushes["nudge-voice"]({ event: "nudge-voice", id: 0, payload: { voice: "Elise", line: "Back to it.", moment: "nudge", turn: 1, pending: false, speaking: false, ...news } });
+  await look(null);
+  await look(running(7));
+  let outOfView;
+  backend.cloak_status_window = () => new Promise((done) => (outOfView = done));
+  await says({ pending: true });
+  await look(running(7, onVideos(true)));
+  await says({ speaking: true });
+  outOfView(null);
+  await wait(20);
+  assert.match(dom.app.innerHTML, /Elise is speaking[^]*Back to it\./);
+});
+
 for (const looksBetween of [true, false]) {
   const how = looksBetween ? "" : ", both before the page looks";
 
