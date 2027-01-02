@@ -145,6 +145,12 @@ def end_from(where="main", times=1):
     return at
 
 
+SOUNDS = """window.__sounds = [];
+ if (!window.__listens) { window.__listens = true; const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () { window.__sounds.push([this.currentSrc || this.src, this.volume, this.muted]); return play.call(this); }; }
+ return true"""
+
+
 def report_of(goal, wall=None, nudges=None):
     """The report opens by itself; its words on the page against its numbers."""
     opened = wait("the report", lambda: there('[data-action="ask-delete-session"]') or there('[data-action="close-session-over"]'), 10)
@@ -347,8 +353,11 @@ def odd_orders():
     held = time.time()
     time.sleep(5)
     check("paused means the clock stands still", current()["status"] == "paused" and current()["elapsed_seconds"] <= 10, current()["elapsed_seconds"])
+    js(SOUNDS)
     end_from("timer")
     report_of("Ended while paused", held - at, 0)
+    spoken = js("return window.__sounds")
+    check("the last line is heard: Ended while paused", len(spoken) == 1, spoken)
     at = begin("Ended while muted")
     time.sleep(2)
     click('[data-action="toggle-overlay-more"]', timer=True)
@@ -358,7 +367,13 @@ def odd_orders():
     check("muted from the timer", current()["status"] == "snoozed", current()["status"])
     notepad()
     check("no card while muted", not wait("no card", lambda: there(".overlay-interrupt", timer=True), 36, quiet=True))
+    js(SOUNDS)
     end = end_from("timer")
+    came = wait("a Session done card", lambda: there('[data-action="close-session-over"]'), 6, quiet=True)
+    picture("ended-while-muted")
+    check("no Session done card after a session that ended muted", not came, came and text(".session-over-card")[:200])
+    spoken = js("return window.__sounds")
+    check("no voice is heard after a session that ended muted", spoken == [], spoken)
     report_of("Ended while muted", end - at, 0)
     at = begin("Over in a second")
     click('[data-action="stop"]', timer=True) if timer_up() else None

@@ -911,3 +911,45 @@ test("Escape closes every popup, one at a time, from the top down", async () => 
   await main.refreshSnapshotNow();
   await settle();
 });
+
+test("a session that ends muted opens its report without a line", async () => {
+  const session = await import("../src/screens/session.ts");
+  const voice = await import("../src/screens/voice.ts");
+  const { Audio } = globalThis;
+  const { get_voice_backend_status } = backend;
+  const played = [];
+  globalThis.Audio = class extends EventTarget {
+    paused = true;
+    removeAttribute() {}
+    play() {
+      this.paused = false;
+      played.push(this);
+      return Promise.resolve();
+    }
+    pause() {
+      this.paused = true;
+    }
+  };
+  const over = lines.phraseBank.filter((phrase) => phrase.tone === "stern" && phrase.moment === "sessionover");
+  const clips = over.map((phrase, index) => ({ clip_id: `${index}`, phrase_id: phrase.id, text: phrase.text, path: `${phrase.id}.wav` }));
+  const elise = { profile_id: "elise", display_name: "Elise", profile_dir: "", reference_path: "r.wav", tone: "stern", clips };
+  backend.get_voice_backend_status = () => ({ model: { installed: true }, runtime: { installed: true }, system: { has_enough_ram: true }, profiles: [elise] });
+  const picked = state.draft.voiceId;
+  try {
+    await voice.refreshVoiceStatus(false);
+    firstRun.setPracticeQuietUntil(0);
+    for (const [id, muted] of [[90, true], [91, false]]) {
+      await runSession(id);
+      state.draft.voiceId = voice.availableVoices().find((option) => option.name === "Elise").id;
+      await pushes["session-end"]({ event: "session-end", id: 0, payload: muted });
+      await wait(50);
+      assert.deepEqual([played.length, session.sessionOver !== null, history.sessionReport?.id], muted ? [0, false, id] : [1, true, id]);
+    }
+  } finally {
+    voice.nudgeAudio?.pause();
+    session.setSessionOver(null);
+    state.draft.voiceId = picked;
+    Object.assign(backend, { get_voice_backend_status });
+    globalThis.Audio = Audio;
+  }
+});
