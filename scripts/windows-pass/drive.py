@@ -3518,48 +3518,55 @@ def named_spot(hwnd, name, kind):
     return spot
 
 
+class ThreadState(ctypes.Structure):
+    _fields_ = [("size", w.DWORD), ("flags", w.DWORD), ("active", w.HWND), ("focus", w.HWND), ("capture", w.HWND),
+                ("menu", w.HWND), ("moving", w.HWND), ("caret", w.HWND), ("box", w.RECT)]
+
+
 def dragging():
-    """Windows' own picture of what is being dragged is on the screen only while a drag is under way."""
+    """What Windows shows of a drag under way: its picture of the thing, and the hidden window that holds the mouse
+    while a drag lasts (ole32's, called CLIPBRDWNDCLASS). A window that handles drops itself may not show the picture."""
     u.FindWindowW.restype = w.HWND
     hwnd = u.FindWindowW("SysDragImage", None)
-    return bool(hwnd and u.IsWindowVisible(hwnd))
+    shown = bool(hwnd and u.IsWindowVisible(hwnd))
+    state = ThreadState(size=ctypes.sizeof(ThreadState))
+    name = ctypes.create_unicode_buffer(80)
+    if u.GetGUIThreadInfo(0, ctypes.byref(state)) and state.capture:
+        u.GetClassNameW(w.HWND(state.capture), name, 80)
+    return {"picture": shown, "mouse held by": name.value}
 
 
-def drag(take, to, name):
-    """Press, go over slowly, stay a moment, let go. Answers whether something was really dragged when it was let go."""
-    a, b = to
+def drag(take, to, name, over=None):
+    """Press, go over slowly (by way of `over`), stay a moment, let go. Answers whether something was really dragged when it was let go."""
     for attempt in range(4):
         x, y = take()
         move(x, y)
         time.sleep(0.2)
         button(True)
         time.sleep(0.4)
-        for part_way in range(1, 31):
-            u.SetCursorPos(int(x + (a - x) * part_way / 30), int(y + (b - y) * part_way / 30))
-            send(Input(0, Either(mouse=Mouse(flags=1))))
-            time.sleep(0.05)
-        for shift in (3, 0, 3, 0):
-            u.SetCursorPos(int(a + shift), int(b))
-            send(Input(0, Either(mouse=Mouse(flags=1))))
-            time.sleep(0.25)
-        held = dragging()
-        if not held:
-            # The timer window's own drag handling hides Windows' picture: half-way back it shows again, if there is one.
-            for x1, y1 in (((x + a) / 2, (y + b) / 2), (a + 3, b), (a, b), (a + 3, b), (a, b)):
-                u.SetCursorPos(int(x1), int(y1))
+        for a, b in ([over] if over else []) + [to]:
+            for part_way in range(1, 31):
+                u.SetCursorPos(int(x + (a - x) * part_way / 30), int(y + (b - y) * part_way / 30))
                 send(Input(0, Either(mouse=Mouse(flags=1))))
-                time.sleep(0.4)
-                held = held or dragging()
-        if held:
+                time.sleep(0.05)
+            for shift in (3, 0, 3, 0):
+                u.SetCursorPos(int(a + shift), int(b))
+                send(Input(0, Either(mouse=Mouse(flags=1))))
+                time.sleep(0.25)
+            state = dragging()
+            log(f"  {name}: at {int(a)}, {int(b)}:", state)
+            x, y = a, b
+        if state["picture"] or state["mouse held by"] == "CLIPBRDWNDCLASS":
             break
-        log(f"  {name}: nothing is being dragged, try {attempt + 1}")
         button(False)
         time.sleep(1)
     picture(f"{name}-over")
     button(False)
-    time.sleep(2.5)
+    time.sleep(0.5)
+    log(f"  {name}: let go:", dragging())
+    time.sleep(2)
     picture(f"{name}-after")
-    return held
+    return state["picture"] or state["mouse held by"] == "CLIPBRDWNDCLASS"
 
 
 def still_there(what, timer=False):
@@ -3614,7 +3621,17 @@ def drop(what, source, take, target, timer=False, arrives=None):
         bring(source)
         time.sleep(0.5)
     cover = uncovered(to[0], to[1], hwnd)
-    check(f"{what}: it was really being dragged when it was let go", drag(take, to, what))
+    over = None
+    if timer:
+        # By way of the main window, whose page hears it go by.
+        js(HEARD)
+        left, top, _, _ = rect(window(MAIN))
+        over = (left + 13, top + 600)
+    check(f"{what}: it was really being dragged when it was let go", drag(take, to, what, over))
+    if timer:
+        passed = js("return window.__heard")
+        check(f"{what}: it went over the main window's page and left it again", passed and passed[0][0] == "dragenter" and passed[-1][0] == "dragleave", passed)
+        still_there(f"{what}, the main window")
     alive = still_there(what, timer)
     if not alive:
         return after_the_page_is_gone(what)
@@ -3685,6 +3702,10 @@ def add_explorer():
 
 def drop_on_the_card():
     """Explorer itself is the distraction, so that the card stays up while a file is taken from it."""
+    time.sleep(3)
+    if there('[data-action="close-session-over"]'):
+        click('[data-action="close-session-over"]')
+        time.sleep(0.8)
     strict()
     add_explorer()
     for what in ("a text file", "a picture"):
@@ -3706,6 +3727,7 @@ def job_droptimer():
     skip_first_run()
     files, note, image, edge, link, word = drop_places()
     drop_from.update({"files": files, "a text file": note, "a picture": image})
+    drop("a text file on empty space", files, note, (13, 600))
     begin("On the timer")
     drop("a text file on the session timer", files, note, ".overlay-slab h2", timer=True)
     drop("a picture on the session timer", files, image, ".overlay-slab h2", timer=True)
