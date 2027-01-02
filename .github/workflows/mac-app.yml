@@ -39,8 +39,8 @@ jobs:
     strategy:
       matrix:
         include:
-          # The next main
-          - { app: next-main, commit: 7d9123378984e1313d09ee47bcd15cd9a9c5ab49 }
+          # The release
+          - { app: release, commit: 7ba874d1716e9bff1a35e2c495e8a68581406dec }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -85,8 +85,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # What the session says with the permission gone, and a second try of the clicks after Cmd-H
-          - { os: macos-15, app: next-main, accessibility: granted, scenarios: permission_changes card_when_hidden main_clicked }
+          # What the whole pass left open, never seen on a repaired app first
+          - { os: macos-15, app: release, accessibility: granted, scenarios: late_sound round_about page_menu notice card_buttons double_click chrome spelling dropped_file desktop_clicked main_clicked question_stays permission_changes browsers, script: browsers }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
