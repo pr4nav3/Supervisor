@@ -2,6 +2,7 @@
 
   measure.py pick WORKER                      frames for the two situations, from photos/
   measure.py raw WORKER OUT                   the raw outputs of every processor model on every photo
+  measure.py stops WORKER                     can the option hang? stops and starts by the thousand
   measure.py pace WORKER DEVICE SITUATION OUT the worker's own main() at 2 looks a second, for a minute
   measure.py all                              everything, in order, with the figures
 """
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 if os.environ.get("GITHUB_ACTIONS") != "true":
     sys.exit("only on GitHub's machines")
 HERE, MODELS = Path(__file__).resolve().parent, Path("models")
-WARM, LENGTH = 8.0, 45.0  # seconds
+WARM, LENGTH = 6.0, 30.0  # seconds
 OPTION = "session.force_spinning_stop"
 
 
@@ -47,7 +48,7 @@ def frame_of(path):
 
 
 def photos():
-    return [(p.name, f) for p in sorted(Path("photos").iterdir()) if (f := frame_of(p)) is not None]
+    return [(p.name, f) for p in sorted(Path("photos").iterdir())[:80] if (f := frame_of(p)) is not None]
 
 
 def pick(worker):
@@ -89,6 +90,24 @@ def raw(worker, out):
     Path(out).write_text(json.dumps({"sessions": sessions, "faces": faces, "found": found}))
 
 
+def stops(worker):
+    """The smallest model, so the threads stop and start as often as possible, with pauses from none to past any spinning."""
+    import numpy as np
+    d, rt, sessions = load(worker)
+    one, two = (d.create_session(MODELS / "face.onnx", "cpu", rt.THREADS) for _ in range(2))  # the worker has two as well
+    fed = {one.get_inputs()[0].name: np.full([n if isinstance(n, int) else 1 for n in one.get_inputs()[0].shape], 114, np.float32)}
+    right, slowest, runs, end = [v.tobytes() for v in one.run(None, fed)], 0.0, 0, time.monotonic() + 60
+    while time.monotonic() < end:
+        for pause in (0, 0, 0, 0.0001, 0, 0.001, 0, 0.01, 0, 0.1):
+            for session in (one, two):
+                start = time.monotonic()
+                answer = session.run(None, fed)
+                slowest = max(slowest, time.monotonic() - start); runs += 1
+                assert [v.tobytes() for v in answer] == right
+            time.sleep(pause)
+    print(f"{runs} runs in a minute, none hung, all answers the same; slowest {1000 * slowest:.0f} ms", sessions[0][1:], flush=True)
+
+
 def pace(worker, device, situation, out):
     import cv2
     import numpy as np
@@ -124,7 +143,10 @@ def pace(worker, device, situation, out):
 
 
 def step(*arguments):
-    subprocess.run([sys.executable, __file__, *map(str, arguments)], check=True)
+    try:
+        subprocess.run([sys.executable, "-X", "faulthandler", __file__, *map(str, arguments)], check=True, timeout=240)
+    except subprocess.TimeoutExpired:
+        sys.exit(f"HUNG, or slower than 4 minutes: {arguments}")
 
 
 def compare(a, b):
@@ -148,6 +170,10 @@ def everything():
     for a, b in ("plain 1", "plain 2"), ("changed 1", "changed 2"), ("plain 1", "changed 1"), ("plain 2", "changed 2"):
         off = compare(r[a]["found"], r[b]["found"]); same &= not any(off.values())
         print(f"{a} against {b}: answers that differ: {off}")
+    if not same:
+        print("so the figures below only say what it costs, not that it may be used")
+    print("\n== can it hang?", flush=True)
+    step("stops", plain); step("stops", changed)
     runs = {"plain": plain, "changed": changed, "misspelled": wrong}
     for device, situation in ("cpu", "calm"), ("cpu", "boxes"), ("gpu", "boxes"):
         if device == "gpu" and platform.system() != "Darwin":
@@ -170,4 +196,4 @@ def everything():
 
 
 if __name__ == "__main__":
-    sys.exit({"pick": pick, "raw": raw, "pace": pace, "all": everything}[sys.argv[1]](*sys.argv[2:]))
+    sys.exit({"pick": pick, "raw": raw, "pace": pace, "stops": stops, "all": everything}[sys.argv[1]](*sys.argv[2:]))

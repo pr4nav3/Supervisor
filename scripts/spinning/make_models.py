@@ -5,7 +5,8 @@ import hashlib, io, os, sys, zipfile
 from pathlib import Path
 if os.environ.get("GITHUB_ACTIONS") != "true":
     sys.exit("only on GitHub's machines")
-import onnx, torch
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+import numpy as np, onnx, onnxruntime as ort, torch
 from onnxconverter_common import float16
 
 data, out = Path(sys.argv[1]).read_bytes(), Path(sys.argv[2])
@@ -36,6 +37,16 @@ class Check(torch.nn.Module):
         return self.head(features).squeeze(1), features
 torch.onnx.export(Check().eval(), torch.full((2, 3, SIZE, SIZE), 114.0), "check32.onnx", input_names=["crop"], output_names=["logit", "features"],
                   dynamic_axes={"crop": {0: "N"}, "logit": {0: "N"}, "features": {0: "N"}}, opset_version=17, dynamo=False)
-onnx.save(float16.convert_float_to_float16(onnx.load("check32.onnx"), keep_io_types=True, op_block_list=float16.DEFAULT_OP_BLOCK_LIST + ["Cast"]), str(out / "check.onnx"))
+whole = onnx.load("check32.onnx")
+casts = {node.name for node in whole.graph.node if node.op_type == "Cast" and node.attribute[0].i == onnx.TensorProto.FLOAT}
+half = float16.convert_float_to_float16(whole, keep_io_types=True)
+for node in half.graph.node:  # the converter leaves the network's own casts at full precision, and then nothing fits
+    if node.name in casts:
+        node.attribute[0].i = onnx.TensorProto.FLOAT16
+onnx.save(half, str(out / "check.onnx"))
+fed = {"crop": np.random.default_rng(0).integers(0, 256, (1, 3, SIZE, SIZE)).astype(np.float32)}
+a, b = (ort.InferenceSession(path, providers=["CPUExecutionProvider"]).run(None, fed) for path in ("check32.onnx", str(out / "check.onnx")))
+print("the stand-in says", a[0], "in full and", b[0], "in half precision; largest difference in its", a[1].size, "features", np.abs(a[1] - b[1]).max())
+assert np.abs(a[1] - b[1]).max() < 0.1 and b[0] < -10
 for path in sorted(out.iterdir()):
     print(path.name, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest()[:16])
