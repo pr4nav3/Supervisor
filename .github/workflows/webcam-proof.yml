@@ -178,8 +178,8 @@ jobs:
       - run: |
           git -C app fetch -q origin double-click-end
           git -C app show "$TIP:webcam_worker/detectors.py" > /tmp/split.py
-          # A GPU start that CoreML refuses.
-          sed 's/"ModelFormat": "MLProgram"/"ModelFormat": "nonsense"/' /tmp/split.py > /tmp/broken.py; if cmp -s /tmp/split.py /tmp/broken.py; then exit 1; fi
+          # A GPU start that never ends.
+          python proof/slow.py /tmp/split.py /tmp/stuck.py 99999 ''
           proof="$PWD/proof"; export CARGO_TARGET_DIR="$PWD/app/src-tauri/target"
           build() {  # <old|new> <commit> <workers>
             cd "$proof/../app"; git checkout -qf "$2"; rm -rf build .venv-webcam
@@ -191,12 +191,13 @@ jobs:
             ditto "$CARGO_TARGET_DIR/debug/bundle/macos/Supervisor.app" "/tmp/$1/Supervisor.app"
             mkdir -p "/tmp/$1/Supervisor.app/Contents/Resources/webcam"
           }
-          build new "$TIP" "new-split=/tmp/split.py"
-          export MAY_FAIL=1; cd "$proof/../app"; git checkout -qf "$TIP"; rm -rf build .venv-webcam
-          sh "$proof/workers.sh" "$proof" new-broken=/tmp/broken.py
+          build new "$TIP" "new-stuck=/tmp/stuck.py"
+          build old "$BEFORE" "old-stuck=/tmp/stuck.py"
         env:
-          TIP: 7d9123378984e1313d09ee47bcd15cd9a9c5ab49
-      - run: python proof/fallback.py harness/scripts/mac-drive out split
+          # The release's commit, and the one before f9826ad
+          TIP: 576e22445f1c1148a8bde6344d233bac9c4d5487
+          BEFORE: d6671a41e63470e08ea6ae4606ea49d6d4554caf
+      - run: python proof/fallback.py harness/scripts/mac-drive out hung
         env:
           RIGHTS: app/src-tauri/Entitlements.plist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

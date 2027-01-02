@@ -40,7 +40,9 @@ PLAN = [("old", "before", [(SESSION, 75), (PAGE, 60)]), ("old", "worded", [(SESS
         ("new", "tip", [(SESSION, 75), (SESSION, 45), (PAGE, 45)]), ("new", "slow", [(SESSION, 120), (PAGE, 100)]), ("new", "stuck", [(SESSION, 345), (PAGE, 345)])]
 # `broken`: the detector itself is refused by CoreML.
 SPLIT = [("new", "split", [(SESSION, 45), (PAGE, 45), (SESSION, 30)]), ("new", "broken", [(SESSION, 75), (PAGE, 60)])]
-for version, worker, watching in SPLIT if sys.argv[3:] == ["split"] else PLAN:
+# A GPU start that never ends: 60 s, then the processor. The app before that repair starts on the GPU again.
+HUNG = [("new", "stuck", [(SESSION, 120), (PAGE, 100)]), ("old", "stuck", [(SESSION, 150)])]
+for version, worker, watching in {"split": SPLIT, "hung": HUNG}.get("".join(sys.argv[3:]), PLAN):
     which, app = f"{version} app, {worker}", f"/tmp/{version}/Supervisor.app"
     subprocess.run(["rsync", "-a", "--delete", f"/tmp/w-{version}-{worker}/", f"{app}/Contents/Resources/webcam/"], check=True)
     subprocess.run(["sh", f"{sys.argv[1]}/sign.sh", app, os.environ["RIGHTS"]], check=True)
