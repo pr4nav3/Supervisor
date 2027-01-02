@@ -36,6 +36,6 @@ class Check(torch.nn.Module):
         return self.head(features).squeeze(1), features
 torch.onnx.export(Check().eval(), torch.full((2, 3, SIZE, SIZE), 114.0), "check32.onnx", input_names=["crop"], output_names=["logit", "features"],
                   dynamic_axes={"crop": {0: "N"}, "logit": {0: "N"}, "features": {0: "N"}}, opset_version=17, dynamo=False)
-onnx.save(float16.convert_float_to_float16(onnx.load("check32.onnx"), keep_io_types=True), str(out / "check.onnx"))
+onnx.save(float16.convert_float_to_float16(onnx.load("check32.onnx"), keep_io_types=True, op_block_list=float16.DEFAULT_OP_BLOCK_LIST + ["Cast"]), str(out / "check.onnx"))
 for path in sorted(out.iterdir()):
     print(path.name, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest()[:16])
