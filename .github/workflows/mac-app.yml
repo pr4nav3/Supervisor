@@ -85,8 +85,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # The clicks that failed after Cmd-H in the whole pass, after the same Cmd-H
-          - { os: macos-15, app: next-main, accessibility: granted, scenarios: card_when_hidden desktop_clicked main_clicked question_stays permission_changes chrome }
+          # What the session says with the permission gone, and a second try of the clicks after Cmd-H
+          - { os: macos-15, app: next-main, accessibility: granted, scenarios: permission_changes card_when_hidden main_clicked }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
