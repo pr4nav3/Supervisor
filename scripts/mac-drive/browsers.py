@@ -879,7 +879,92 @@ def dropped_file(mac):
         after()
 
 
-drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound, round_about=round_about, spelling=spelling, new_name=new_name, dropped_file=dropped_file)
+def spoken_line(mac):
+    """The reminder's line can be read while the voice says it, from the first session to the third
+    in one run of the app. The sound is the app's own file, played by the app's own page."""
+    sound = subprocess.run(["system_profiler", "SPAudioDataType"], capture_output=True, text=True, timeout=60).stdout
+    mac.note("the sound devices of this Mac", [line.strip() for line in sound.splitlines() if line.strip()])
+    # What the main window's page plays: when it sounds and when it ends, by the media's own events.
+    mac.js("""
+        window.driveSound = [];
+        const play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () {
+          const tell = (e) => window.driveSound.push({ what: e.type, at: Date.now(), 'at second': this.currentTime, 'of seconds': this.duration, file: decodeURIComponent(this.src).split('/').pop() });
+          for (const kind of ['playing', 'ended', 'pause', 'error']) this.addEventListener(kind, tell, { once: true });
+          return play.call(this);
+        };""")
+    # What the card's page shows, at every change of it. A page out of view has slow timers, so
+    # the changes themselves are heard too.
+    mac.js("""
+        window.driveRows = [];
+        let last = '';
+        const look = () => {
+          const row = document.querySelector('.interrupt-voice'), line = row?.querySelector('.interrupt-voice-line');
+          const seen = { card: !!document.querySelector('.interrupt-alert'), who: row?.querySelector('.interrupt-voice-who')?.textContent ?? null,
+            'words to read': line && line.offsetHeight && getComputedStyle(line).visibility === 'visible' ? line.textContent : null };
+          if (JSON.stringify(seen) !== last) { last = JSON.stringify(seen); window.driveRows.push({ at: Date.now(), ...seen }); }
+        };
+        new MutationObserver(look).observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+        setInterval(look, 8);""", "overlay")
+
+    def reminder(number):
+        def test():
+            drive.bring_forward(mac)
+            mac.start_session(drive.STAGE)
+            mac.wait("the session timer", mac.timer_window, 10)
+            time.sleep(3)
+            mac.js("window.driveSound = []")
+            mac.js("window.driveRows = []", "overlay")
+            drive.open_stage(mac)
+            shown, picture, until = None, None, time.time() + drive.CARD_WAIT + 20
+            while time.time() < until:
+                mac.attend()
+                if not shown:
+                    window = mac.timer_window()
+                    if window and abs(window["w"] - drive.CARD_WIDTH) <= 3:
+                        shown = time.time() * 1000
+                    else:
+                        continue
+                heard = {told["what"]: told for told in mac.js("return window.driveSound")}
+                if "playing" in heard and not picture:
+                    began = time.time() * 1000
+                    name = f"speaking-{number}.png"
+                    mac.picture(mac.steps / name)
+                    picture = [name, began, time.time() * 1000]
+                if "ended" in heard or "error" in heard:
+                    break
+            time.sleep(1)
+            rows = mac.js("return window.driveRows", "overlay")
+            if not shown or "playing" not in heard or "ended" not in heard:
+                raise RuntimeError(f"not tested: no card with a line spoken to its end, {shown}, {heard}, {rows}")
+            began, ended = heard["playing"]["at"], heard["ended"]["at"]
+            after = lambda at: None if at is None else round((at - shown) / 1000, 2)
+            # Of the card now up: what it says from the last time there was none.
+            first = max((i for i, row in enumerate(rows) if not row["card"]), default=-1) + 1
+            words = next((row["at"] for row in rows[first:] if row["words to read"]), None)
+            seen = {"seconds from the card's window on the screen": {"the voice begins": after(began), "the words can be read": after(words), "the voice ends": after(ended),
+                                                                     "the picture, from and to": [after(at) for at in picture[1:]]},
+                    "the sound": heard, "the card's voice row": [{**row, "at": after(row["at"])} for row in rows], "the picture": picture[0]}
+            card = drive.card_up(mac, "Neutral")
+            seen["buttons"] = mac.js("return [...document.querySelectorAll('.overlay-shell button')].map((b) => b.textContent.trim()).filter(Boolean)", "overlay")
+            seen["card"] = card["window"]["w"], card["window"]["h"]
+            if words is None or words > max(began, shown) + 500:
+                raise Failed(f"the words can't be read while they are spoken: {seen}")
+            if not picture[1] < ended - 300:
+                raise RuntimeError(f"not tested: the picture came too late, {seen}")
+            return seen
+
+        def after():
+            mac.end_session()
+            close("Neutral")
+            time.sleep(6)  # the closing line
+        mac.check(f"reminder {number} in a row: its words can be read while they are spoken", test, after)
+
+    for number in (1, 2, 3):
+        reminder(number)
+
+
+drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound, round_about=round_about, spelling=spelling, new_name=new_name, dropped_file=dropped_file, spoken_line=spoken_line)
 
 if __name__ == "__main__":
     sys.exit(drive.main())

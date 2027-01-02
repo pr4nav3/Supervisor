@@ -39,8 +39,9 @@ jobs:
     strategy:
       matrix:
         include:
-          # The release with the two repairs of `dropped-file`
-          - { app: repaired, commit: 280bb4d902ec25e50bd5391f532a4fd53b9d8842 }
+          # Main with the line that can be read while it is spoken, and main before it
+          - { app: readable, commit: 6adb01171aa0f30bca76a2a8641dfae32a0e4a8a }
+          - { app: release, commit: 7ba874d1716e9bff1a35e2c495e8a68581406dec }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -85,7 +86,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { os: macos-15, app: repaired, accessibility: granted, scenarios: dropped_file new_name permission_changes, script: browsers }
+          - { os: macos-15, app: readable, accessibility: granted, scenarios: spoken_line, script: browsers }
+          - { os: macos-15, app: release, accessibility: granted, scenarios: spoken_line, script: browsers }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
