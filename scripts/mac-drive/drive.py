@@ -340,8 +340,11 @@ class Mac(App):
         self.wait("the app to exit", lambda: self.pid() is None, seconds)
 
     def stop(self):
-        if self.pid():
-            os.kill(self.pid(), signal.SIGTERM)
+        if pid := self.pid():
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass  # on its way out already
             self.gone()
 
     def last_session(self):
@@ -758,10 +761,14 @@ def permission_changes(mac):
         return how
 
     mac.start_session()
+    # The notice stands on the session's page, and the last session's report may lie over it.
+    mac.js("document.querySelector('[data-action=\"close-session-over\"]')?.click(); document.querySelector('[data-tab=\"session\"]').click()")
+    mac.wait("the session's page", lambda: mac.text('[data-action="pause"]') and not mac.text("#session-over-title"), 5)
     if mac.granted:
         grant.grant(str(mac.stage_app), "Accessibility")
         mac.check("the permission taken away during a session is said once the window comes back to the front", taken_away)
-        mac.check("and given back, the notice goes once the window comes back to the front", given)
+        mac.check("and given back, the notice goes once the window comes back to the front", given,
+                  lambda: grant.grant(str(mac.app), "Accessibility"))
     else:
         mac.check("the permission given during a session, the notice goes once the window comes back to the front", given)
         # Left as this run found it, and started again: a running app may go on reading "granted".

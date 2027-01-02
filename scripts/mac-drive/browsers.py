@@ -545,12 +545,19 @@ KEYS = dict(zip("asdfhgzxcvbqweryt", (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 
 KEYS["."] = 47
 # Two words that are no words, and two apps a dictionary has hardly heard of.
 NAMES = ("xyzxyz", "teh", "kodi", "plexamp")
+MORE_NAMES = (*NAMES, "recieve", "adress", "wich", "dont")
 
 
-def spelling(mac):
+def new_name(mac):
+    """Only the name given after a session, with more words, beside the same in plain fields."""
+    spelling(mac, only_after=True)
+
+
+def spelling(mac, only_after=False):
     """macOS corrects what is typed. In a distraction's fields that would be an app nobody catches.
     The goal box is the control: if nothing is corrected there, this Mac corrects nothing."""
     look = mac.look
+    names = MORE_NAMES if only_after else NAMES
 
     def click(find):
         outside = mac.main_window()
@@ -589,6 +596,8 @@ def spelling(mac):
     # of an app after a session stand in the page like the first of these.
     kinds = {"no attribute": "", "spellcheck=false": 'spellcheck="false"', "autocorrect=off": 'autocorrect="off"',
              "autocorrect and autocapitalize off": 'autocorrect="off" autocapitalize="off"'}
+    if only_after:
+        kinds = dict(list(kinds.items())[:2])
 
     def plain():
         fresh("session")
@@ -597,7 +606,7 @@ def spelling(mac):
                "document.body.append(box);")
         seen = {}
         for at, kind in enumerate(kinds):
-            for name in NAMES:
+            for name in names:
                 for way in ("Tab", "a click"):
                     before = typed(one(f"#drive-{at}"), name)
                     look("key", 48) if way == "Tab" else click("({ getBoundingClientRect: () => ({ x: 60, y: innerHeight - 20, width: 2, height: 2 }) })")
@@ -632,7 +641,7 @@ def spelling(mac):
                 mac.end_session()
             return seen
         return test
-    for name in NAMES:
+    for name in () if only_after else NAMES:
         mac.check(f"the goal {name}, as the session has it, is only written down", goal(name), mac.end_session)
 
     def rule(field, name):
@@ -665,7 +674,7 @@ def spelling(mac):
                     raise RuntimeError(f"not tested: nothing was saved, left by {way}; the form says {mac.text('[data-rule-form]')!r}")
             return told(text, seen)
         return test
-    for field in ("rule-app", "rule-name", "rule-site"):
+    for field in () if only_after else ("rule-app", "rule-name", "rule-site"):
         for name in NAMES:
             mac.check(f"{name} typed in {field} is saved as typed", rule(field, name))
     mac.call("update_rules", rules=[])
@@ -682,7 +691,7 @@ def spelling(mac):
         click(one('[data-action="close-session-over"]'))
         mac.wait("the question about the apps", lambda: mac.js("return !!document.querySelector('[data-review-rename]')"), 15)
         seen = {}
-        for name in NAMES:
+        for name in names:
             for way in ("Enter", "a click on Save"):
                 click(one("[data-review-rename]"))
                 typed(one(".review-name"), name)
@@ -697,13 +706,22 @@ def spelling(mac):
 
 
 def dropped_file(mac):
-    """A file from Finder let go over the main window: the app's page has to stay, above all in a
-    session, where Quit and the red button ask that page."""
+    """A file, a link or text let go over our windows: the app's page has to stay, above all in a
+    session, where Quit and the red button ask that page. Text and links go into a text field."""
     folder = mac.out.resolve() / "Drops"
     folder.mkdir(exist_ok=True)
     (folder / "note.txt").write_text("A note.")
     (folder / "site.html").write_text("<title>Another page</title><h1>Another page</h1>")
-    mac.picture(folder / "picture.png")
+    # Its bytes only: a screenshot's own file hides its extension in Finder.
+    mac.picture(mac.out / "raw.png")
+    (folder / "picture.png").write_bytes((mac.out / "raw.png").read_bytes())
+    # Pages that are a link, or text, wherever one takes hold of them.
+    pages = mac.out.resolve() / "Pages"
+    pages.mkdir(exist_ok=True)
+    words = "dragged " * 200
+    (pages / "a link.html").write_text("<title>A link</title><a href='https://example.com/dragged' "
+                                       f"style='position:fixed;inset:0;overflow:hidden;font:60px sans-serif'>{words}</a>")
+    (pages / "text.html").write_text(f"<title>Text</title><p style='margin:0;font:60px sans-serif'>{words}</p>")
 
     def at(find):
         outside = mac.main_window()
@@ -713,6 +731,12 @@ def dropped_file(mac):
     def on_home():
         main = mac.main_window()
         return main["x"] + 12, main["y"] + 330
+
+    def on_the_heading():
+        return at("document.querySelector('h1.brand')")
+
+    def on_a_paragraph():
+        return at("[...document.querySelectorAll('#app p')].find((p) => p.textContent.trim() && p.getBoundingClientRect().width > 80)")
 
     def on_the_goal():
         mac.press("open-preflight")
@@ -724,55 +748,138 @@ def dropped_file(mac):
         mac.wait("End session", lambda: mac.text('[data-action="stop"]'), 5)
         return on_home()
 
-    def let_go(file, where):
+    def in_the_middle(window):
+        return window["x"] + window["w"] / 2, window["y"] + window["h"] / 2
+
+    def on_the_timer():
+        mac.start_session()
+        return in_the_middle(mac.wait("the session timer", mac.timer_window, 10))
+
+    def on_the_card():
+        """Finder itself is the distraction, so its window can stay in front."""
+        mac.start_session({"target": "app", "value": "Finder"})
+        subprocess.run(["open", str(folder)], check=True, timeout=30)
+        try:
+            return in_the_middle(drive.card_up(mac, "Finder")["window"])
+        except Failed as error:
+            raise RuntimeError(f"not tested: no card over Finder, {error}") from None
+
+    def put(process, x, y, width, height):
+        mac.script(f'tell application "System Events" to tell process "{process}"\nset position of window 1 to {{{x}, {y}}}\n'
+                   f'set size of window 1 to {{{width}, {height}}}\nend tell')
+        time.sleep(1)
+
+    def taken_from(what):
+        """Where to take hold of it: a file in Finder, a link or text in Safari, at the lower right."""
+        if what in ("a link", "text"):
+            subprocess.run(["open", "-a", "Safari", str(pages / f"{what}.html")], check=True, timeout=30)
+            mac.wait("Safari in front", lambda: mac.front() == "Safari", 30)
+            time.sleep(3)
+            put("Safari", 440, 440, 580, 320)
+            window = next(w for w in mac.windows() if w["app"] == "Safari" and w["w"] > 300)
+            place = window["x"] + window["w"] - 150, window["y"] + window["h"] - 90
+            if what == "text":
+                mac.look("double", *place, 0.1)  # a word, selected
+                time.sleep(1)
+            return window, place
+        subprocess.run(["open", str(folder)], check=True, timeout=30)
+        mac.wait("Finder in front", lambda: mac.front() == "Finder", 15)
+        time.sleep(2)
+        put("Finder", 560, 420, 390, 290)
+        window = next((w for w in mac.windows() if w["app"] == "Finder"), None)
+        icon = window and mac.look("item", window["pid"], what)
+        if not icon:
+            raise RuntimeError(f"not tested: {what} not found in Finder's window")
+        return window, (icon["x"], icon["y"])
+
+    # Hears the drag before the app's page does, and with `off` keeps it from the page: then the
+    # browser does what it does by itself, which is the control.
+    def listen(page, off=False):
+        mac.js("window.driveStays = 1; window.driveDrag = {}; window.driveErrors = []; "
+               "addEventListener('error', (e) => window.driveErrors.push(e.message)); "
+               "for (const kind of ['dragenter', 'dragover', 'drop']) addEventListener(kind, (e) => { "
+               "window.driveDrag[kind] = { types: [...e.dataTransfer.types], over: e.target.nodeName, 'kind of node': e.target.nodeType }; "
+               f"{'e.stopImmediatePropagation();' if off else ''} }}, true);", page)
+
+    def asked(way, act):
+        act()
+        try:
+            return mac.wait("Quit's question", lambda: mac.text("#quit-confirm-title"), 8)
+        except Failed as error:
+            raise Failed(f"{way} asks nothing: {error}") from None
+        finally:
+            mac.js("document.querySelector('[data-action=\"cancel-quit\"]')?.click()")
+            time.sleep(0.5)
+
+    def by_quit():
+        subprocess.run(["osascript", "-e", f'tell application id "{drive.IDENTIFIER}" to quit'], capture_output=True, timeout=30)
+
+    def by_red_button():
+        drive.bring_forward(mac)
+        mac.script(f'tell application "System Events" to tell (first process whose bundle identifier is "{drive.IDENTIFIER}") '
+                   'to click (first button of (first window whose name is "Supervisor") whose subrole is "AXCloseButton")')
+
+    def let_go(what, where, page="main", off=False):
         def test():
             mac.stop(), mac.start(), mac.skip_first_run()
             drive.bring_forward(mac)
             to = where()
-            mac.js("window.driveStays = 1; window.driveDrag = {}; for (const kind of ['dragenter', 'dragover', 'drop']) "
-                   "addEventListener(kind, (e) => { window.driveDrag[kind] = [...e.dataTransfer.types]; }, true);")
-            subprocess.run(["open", str(folder)], check=True, timeout=30)
-            mac.wait("Finder in front", lambda: mac.front() == "Finder", 15)
-            time.sleep(2)
-            # At the lower right, where it covers none of the places.
-            mac.script('tell application "System Events" to tell process "Finder"\nset position of window 1 to {620, 420}\nset size of window 1 to {390, 290}\nend tell')
-            time.sleep(1)
-            finder = next((w["pid"] for w in mac.windows() if w["app"] == "Finder"), None)
-            icon = finder and mac.look("item", finder, file)
-            if not icon:
-                raise RuntimeError(f"not tested: {file} not found in Finder's window")
-            mac.step(f"before {file}")
-            mac.look("drop", icon["x"], icon["y"], *to)
+            listen(page, off)
+            window, source = taken_from(what)
+            if window["x"] <= to[0] <= window["x"] + window["w"] and window["y"] <= to[1] <= window["y"] + window["h"]:
+                raise RuntimeError(f"not tested: {to} is under the window {what} comes from")
+            mac.step(f"before {what}")
+            mac.look("drop", *source, *to)
             time.sleep(3)
             try:
-                page = mac.js("return { stays: window.driveStays ?? null, at: location.href, 'the drag seen': window.driveDrag ?? null, "
-                              "goal: document.querySelector('#preflight-goal')?.value ?? null }")
+                left = mac.js("return { stays: window.driveStays ?? null, at: location.href, 'the drag seen': window.driveDrag ?? null, "
+                              "errors: window.driveErrors ?? null, goal: document.querySelector('#preflight-goal')?.value ?? null }", page)
             except Failed as error:
-                page = {"stays": None, "says": str(error)}
-            seen = {"icon": icon, "let go at": [round(v) for v in to], "page": page}
-            if page["stays"] != 1:
+                left = {"stays": None, "says": str(error)}
+            seen = {"let go at": [round(v) for v in to], "page": left}
+            if left["stays"] != 1:
                 raise Failed(f"the app's page is gone: {seen}")
-            if not any("Files" in types for types in page["the drag seen"].values()):
-                raise RuntimeError(f"not tested: the file never came over the page, {seen}")
-            if mac.session():
-                subprocess.run(["osascript", "-e", f'tell application id "{drive.IDENTIFIER}" to quit'], capture_output=True, timeout=30)
-                seen["Quit asks"] = mac.wait("Quit's question", lambda: mac.text("#quit-confirm-title"), 8)
-                mac.press("cancel-quit")
+            if left["errors"]:
+                raise Failed(f"the page broke on it: {seen}")
+            if page != "main":
+                # This window leaves the drag to Tauri, so its page may hear nothing of it.
+                return seen
+            types = [kind for heard in left["the drag seen"].values() for kind in heard["types"]]
+            if ("Files" if what not in ("a link", "text") else "text/uri-list" if what == "a link" else "text/plain") not in types:
+                raise RuntimeError(f"not tested: {what} never came over the page, {seen}")
+            if where is on_the_goal:
+                goes_in = {"a link": "example.com/dragged", "text": "dragged"}.get(what, "")
+                if (goes_in not in left["goal"]) if goes_in else left["goal"]:
+                    raise Failed(f"the goal box has {left['goal']!r}: {seen}")
+            if where is in_a_session:
+                seen["Quit asks"] = asked("Quit", by_quit)
+                seen["the red button asks"] = asked("the red button", by_red_button)
+                equal(bool(mac.session()), True, "the session still runs")
             return seen
 
         def after():
-            mac.script('tell application "System Events" to tell process "Finder" to keystroke "w" using {command down, option down}')
+            mac.script('tell application "Finder" to close every window')
+            drive.close("Safari")
             # A replaced page answers nothing, so nothing can be asked of it.
             mac.stop(), mac.start(), mac.skip_first_run()
             mac.end_session()
         return test, after
 
-    for name, where in (("empty space on Home", on_home), ("the goal box", on_the_goal), ("a session's page", in_a_session)):
-        for file in ("note.txt", "picture.png", "site.html"):
-            mac.check(f"{file} dropped on {name} leaves the app's page", *let_go(file, where))
+    files = ("note.txt", "picture.png", "site.html")
+    for name, where, all_of_it in (
+            ("a session's page", in_a_session, files), ("empty space on Home", on_home, (*files, "a link", "text")), ("the goal box", on_the_goal, (*files, "a link", "text")),
+            ("the heading", on_the_heading, ("a link", "text")), ("a paragraph", on_a_paragraph, ("a link", "text"))):
+        for what in all_of_it:
+            mac.check(f"{what} dropped on {name} leaves the app's page", *let_go(what, where))
+    mac.check("note.txt dropped on the session timer leaves its page", *let_go("note.txt", on_the_timer, "overlay"))
+    mac.check("note.txt dropped on a reminder card leaves its page", *let_go("note.txt", on_the_card, "overlay"))
+    for what, name, where in (("a link", "the heading", on_the_heading), ("site.html", "empty space on Home", on_home)):
+        test, after = let_go(what, where, off=True)
+        mac.control(f"{what} dropped on {name} with the page's refusal taken away", test, "the app's page is gone")
+        after()
 
 
-drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound, round_about=round_about, spelling=spelling, dropped_file=dropped_file)
+drive.SCENARIOS.update(browsers=browsers, notice=notice, page_menu=page_menu, late_sound=late_sound, round_about=round_about, spelling=spelling, new_name=new_name, dropped_file=dropped_file)
 
 if __name__ == "__main__":
     sys.exit(drive.main())

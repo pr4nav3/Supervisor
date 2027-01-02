@@ -39,8 +39,8 @@ jobs:
     strategy:
       matrix:
         include:
-          # The release
-          - { app: release, commit: 7ba874d1716e9bff1a35e2c495e8a68581406dec }
+          # The release with the two repairs of `dropped-file`
+          - { app: repaired, commit: 280bb4d902ec25e50bd5391f532a4fd53b9d8842 }
     runs-on: macos-26
     timeout-minutes: 45
     steps: &build
@@ -85,8 +85,7 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          # What the whole pass left open, never seen on a repaired app first
-          - { os: macos-15, app: release, accessibility: granted, scenarios: late_sound round_about page_menu notice card_buttons double_click chrome spelling dropped_file desktop_clicked main_clicked question_stays permission_changes browsers, script: browsers }
+          - { os: macos-15, app: repaired, accessibility: granted, scenarios: dropped_file new_name permission_changes, script: browsers }
     runs-on: ${{ matrix.os }}
     # Every scenario in one go takes under two hours.
     timeout-minutes: 150
