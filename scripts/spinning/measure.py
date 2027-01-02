@@ -2,11 +2,11 @@
 
   measure.py pick WORKER                      frames for the two situations, from photos/
   measure.py raw WORKER OUT                   the raw outputs of every processor model on every photo
-  measure.py stops WORKER                     can the option hang? stops and starts by the thousand
+  measure.py stops WORKER SECONDS             can the option hang? stops and starts by the thousand
   measure.py pace WORKER DEVICE SITUATION OUT the worker's own main() at 2 looks a second, for a minute
   measure.py all                              everything, in order, with the figures
 """
-import hashlib, json, os, platform, statistics, subprocess, sys, time
+import faulthandler, hashlib, json, os, platform, random, statistics, subprocess, sys, threading, time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,6 +34,23 @@ def load(worker):
 
     detectors.create_session = noted
     return detectors, run_tracker, sessions
+
+
+def watch(count, what):
+    """If count() stands still for 20 seconds: say so with the processor use, which tells a deadlock from a slow look."""
+    def watching():
+        seen, since = count(), time.monotonic()
+        while True:
+            time.sleep(1)
+            if count() != seen:
+                seen, since = count(), time.monotonic()
+            elif time.monotonic() - since > 20:
+                used = time.process_time(); time.sleep(5)
+                print(f"HUNG: {what} stands still after {seen}; the process uses {(time.process_time() - used) / 5:.2f} cores", flush=True)
+                if sys.platform == "darwin":
+                    subprocess.run(["sample", str(os.getpid()), "2", "-mayDie"])
+                faulthandler.dump_traceback(); os._exit(3)
+    threading.Thread(target=watching, daemon=True).start()
 
 
 def frame_of(path):
@@ -90,33 +107,49 @@ def raw(worker, out):
     Path(out).write_text(json.dumps({"sessions": sessions, "faces": faces, "found": found}))
 
 
-def stops(worker):
-    """The smallest model, so the threads stop and start as often as possible, with pauses from none to past any spinning."""
+def stops(worker, seconds):
+    """Two sessions in turn, as in a look, two threads each, and pauses from none to 3 ms, so that a start often
+    meets a thread just going to sleep; then the worker's own two models the same way, for a third of the time."""
     import numpy as np
     d, rt, sessions = load(worker)
-    one, two = (d.create_session(MODELS / "face.onnx", "cpu", rt.THREADS) for _ in range(2))  # the worker has two as well
-    fed = {one.get_inputs()[0].name: np.full([n if isinstance(n, int) else 1 for n in one.get_inputs()[0].shape], 114, np.float32)}
-    right, slowest, runs, end = [v.tobytes() for v in one.run(None, fed)], 0.0, 0, time.monotonic() + 60
-    while time.monotonic() < end:
-        for pause in (0, 0, 0, 0.0001, 0, 0.001, 0, 0.01, 0, 0.1):
-            for session in (one, two):
+    rng, done = random.Random(0), [0]
+    watch(lambda: done[0], "the test for hanging")
+    for files, share in (("face", "face"), 1.0), (("detector", "check"), 0.33):
+        pair, done[0], slowest = [], 0, 0.0
+        for file in files:
+            session = d.create_session(MODELS / f"{file}.onnx", "cpu", rt.THREADS)
+            one = session.get_inputs()[0]
+            fed = {one.name: np.full([1, *one.shape[1:]], 0.4, np.float32)}
+            pair.append((session, fed, [v.tobytes() for v in session.run(None, fed)]))
+        end = time.monotonic() + float(seconds) * share
+        while time.monotonic() < end:
+            for session, fed, right in pair:
                 start = time.monotonic()
                 answer = session.run(None, fed)
-                slowest = max(slowest, time.monotonic() - start); runs += 1
+                slowest = max(slowest, time.monotonic() - start); done[0] += 1
                 assert [v.tobytes() for v in answer] == right
-            time.sleep(pause)
-    print(f"{runs} runs in a minute, none hung, all answers the same; slowest {1000 * slowest:.0f} ms", sessions[0][1:], flush=True)
+                pause = rng.choice((0, rng.uniform(0, 0.0002), rng.uniform(0, 0.003)))
+                if pause > 0.0002:
+                    time.sleep(pause)
+                elif pause:  # shorter than a sleep can be
+                    until = time.perf_counter() + pause
+                    while time.perf_counter() < until: pass
+        print(f"{files[0]} and {files[1]}: {done[0]} stops and starts, none hung, every answer the same; slowest {1000 * slowest:.0f} ms", sessions[-1][1:], flush=True)
 
 
 def pace(worker, device, situation, out):
     import cv2
     import numpy as np
     d, rt, sessions = load(worker)
+    looked = [0]
     frames, starts, looks, checks = np.load(situation + ".npy"), [], [], []
 
     class Camera:
         def __init__(self, *_): pass
         def read(self):
+            if not starts:
+                watch(lambda: looked[0], "a worker")
+            looked[0] += 1
             starts.append((time.monotonic(), time.process_time()))  # the processor time of every thread
             if starts[-1][0] - starts[0][0] > WARM + LENGTH:
                 return False, None
@@ -173,8 +206,9 @@ def everything():
     if not same:
         print("so the figures below only say what it costs, not that it may be used")
     print("\n== can it hang?", flush=True)
-    step("stops", plain); step("stops", changed)
+    step("stops", plain, 40); step("stops", changed, 120)
     runs = {"plain": plain, "changed": changed, "misspelled": wrong}
+    total = 0
     for device, situation in ("cpu", "calm"), ("cpu", "boxes"), ("gpu", "boxes"):
         if device == "gpu" and platform.system() != "Darwin":
             continue
@@ -186,12 +220,13 @@ def everything():
         for name in order:
             load_before = os.getloadavg()[0]
             step("pace", runs[name], device, situation, "pace.json")
-            got = json.loads(Path("pace.json").read_text()); sessions = got.pop("sessions"); kept[name].append(got)
+            got = json.loads(Path("pace.json").read_text()); sessions = got.pop("sessions"); total += name == "changed"; kept[name].append(got)
             print(f"{name:10}", ", ".join(f"{k} {v:.1f}" for k, v in got.items()), f"; load before {load_before:.1f}", [s[1:] for s in sessions] if len(kept[name]) == 1 else "", flush=True)
         for key in ("processor seconds a minute", "middle ms", "95th ms"):
             for name, rows in kept.items():
                 v = [row[key] for row in rows]
                 if v: print(f"  {key}, {name}: mean {statistics.mean(v):.1f}, from {min(v):.1f} to {max(v):.1f} ({len(v)} runs)")
+    print(f"\n{total} worker starts with the option, none hung or failed")
     return 0 if same else 1
 
 
