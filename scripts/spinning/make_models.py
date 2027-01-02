@@ -39,6 +39,11 @@ class Check(torch.nn.Module):
 torch.onnx.export(Check().eval(), torch.full((2, 3, SIZE, SIZE), 114.0), "check32.onnx", input_names=["crop"], output_names=["logit"],
                   dynamic_axes={"crop": {0: "N"}, "logit": {0: "N"}}, opset_version=17, dynamo=False)
 model = float16.convert_float_to_float16(onnx.load("check32.onnx"), keep_io_types=True)
+for node in model.graph.node:  # some versions of the converter leave the network's own casts at full precision; the real one has them halved
+    if node.op_type == "Cast" and node.attribute[0].i == onnx.TensorProto.FLOAT and node.output[0] != "logit":
+        node.attribute[0].i = onnx.TensorProto.FLOAT16
+casts = Counter(onnx.TensorProto.DataType.Name(node.attribute[0].i) for node in model.graph.node if node.op_type == "Cast")
+print("casts, stand-in:", dict(casts), "real: FLOAT16 25, INT64 24, FLOAT 1")
 # The real one's nodes, counted type by type. Anything else would be another network to onnxruntime.
 REAL = dict(Constant=280, Add=85, Unsqueeze=73, Mul=73, MatMul=72, Shape=51, Cast=50, Transpose=49, Gather=38, Div=37, Squeeze=37, Sqrt=36, Concat=28, Reshape=26, LayerNormalization=25,
             Slice=14, Split=12, Softmax=12, Erf=12, Sub=1, Conv=1, ConstantOfShape=1, Equal=1, Where=1, Expand=1, ReduceMean=1, Gemm=1)
