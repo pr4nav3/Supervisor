@@ -464,7 +464,7 @@ function renderRecordingModal(): string {
                 <section class="recording-review">
                   <label>
                     <span>Voice name</span>
-                    <input id="voice-name" maxlength="80" value="${attr(recordedVoice.name)}" placeholder="Mom voice" />
+                    <input id="voice-name" maxlength="80" spellcheck="false" value="${attr(recordedVoice.name)}" placeholder="Mom voice" />
                   </label>
                   ${renderTransport(recordedVoice.path)}
                   <div class="modal-actions">
@@ -508,7 +508,7 @@ function renderVoiceInfoModal(): string {
         <form class="voice-rename" id="voice-rename">
           <label>
             <span>Name <em class="voice-rename-status" aria-live="polite"></em></span>
-            <input id="voice-rename-input" maxlength="80" value="${attr(voice.name)}" autocomplete="off" ${canRename ? "" : "disabled"} />
+            <input id="voice-rename-input" maxlength="80" spellcheck="false" value="${attr(voice.name)}" autocomplete="off" ${canRename ? "" : "disabled"} />
           </label>
         </form>
         <div>

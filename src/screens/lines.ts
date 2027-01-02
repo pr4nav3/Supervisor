@@ -210,7 +210,7 @@ function renderPersonalityPanel(): string {
   if (toneRename) {
     form = `
       <form class="personality-form" id="tone-rename">
-        <input id="tone-rename-input" maxlength="80" value="${attr(toneRename.value)}" aria-label="Personality name" autocomplete="off" />
+        <input id="tone-rename-input" maxlength="80" spellcheck="false" value="${attr(toneRename.value)}" aria-label="Personality name" autocomplete="off" />
         <button class="primary small-button" type="submit">Save</button>
         <button class="small-button" type="button" data-action="cancel-rename-tone">Cancel</button>
       </form>`;
@@ -248,7 +248,7 @@ export function renderNewPersonalityModal(): string {
         <form class="phrase-editor" id="new-tone">
           <label>
             <span>Name</span>
-            <input id="new-tone-input" maxlength="80" value="${attr(newToneDraft)}" placeholder="Coach, dry humor, drill sergeant…" autocomplete="off" autofocus />
+            <input id="new-tone-input" maxlength="80" spellcheck="false" value="${attr(newToneDraft)}" placeholder="Coach, dry humor, drill sergeant…" autocomplete="off" autofocus />
           </label>
           <label>
             <span>Start from</span>

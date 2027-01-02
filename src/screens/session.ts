@@ -335,7 +335,7 @@ function renderSessionReview(review: { items: ReviewItem[]; saving: boolean }): 
   const chips = review.items
     .map((item, index) => {
       const main = item.renaming
-        ? `<input class="review-name" data-review-name="${index}" maxlength="60" value="${attr(item.name)}" aria-label="New name for ${attr(item.label)}" />`
+        ? `<input class="review-name" data-review-name="${index}" maxlength="60" spellcheck="false" value="${attr(item.name)}" aria-label="New name for ${attr(item.label)}" />`
         : `<button class="review-toggle" type="button" data-review-toggle="${index}" aria-pressed="${item.distraction}">
             <span>${escapeHtml(item.name)}${item.name !== item.label ? `<small>was ${escapeHtml(item.label)}</small>` : ""}</span>
             <small>${escapeHtml(formatHours(item.seconds))}</small>
