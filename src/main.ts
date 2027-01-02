@@ -99,6 +99,20 @@ if (!import.meta.env?.DEV) {
     }
   });
 }
+// A file let go on the page would open in its place, and the app would be gone until a restart.
+// Only text and links are taken, and only by a text field.
+for (const type of ["dragover", "drop"] as const) {
+  window.addEventListener(type, (event) => {
+    const { dataTransfer } = event;
+    if (dataTransfer && !dataTransfer.types.includes("Files") && (event.target as Element).matches(":read-write")) {
+      return;
+    }
+    event.preventDefault();
+    if (dataTransfer) {
+      dataTransfer.dropEffect = "none";
+    }
+  });
+}
 // A hidden page's timers run as seldom as once a minute; back in view, it catches up at once.
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
